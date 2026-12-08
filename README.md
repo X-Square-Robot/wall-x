@@ -126,6 +126,24 @@ python -m wall_x.trainer.fsdp_trainer.train_fsdp --config <path/to/config.yml>
 For Wall-OSS-0.5 fine-tuning, normalization, LIBERO evaluation, and open-loop
 WebSocket evaluation instructions, see `workspace/README.md`.
 
+### FAST Action Tokenizer and Custom Code
+
+Some action tokenizers, such as the FAST processor, ship their own Python
+processing module. Wall-X loads action tokenizers with
+`trust_remote_code=False` by default, because the tokenizer path can come from
+files inside a downloaded checkpoint. If you use a FAST tokenizer you trust,
+opt in explicitly for that run:
+
+```bash
+WALLX_TRUST_REMOTE_CODE=1 python -m wall_x.trainer.fsdp_trainer.train_fsdp --config <path/to/config.yml>
+```
+
+The variable applies wherever Wall-X loads the action tokenizer (the model's
+FAST tokenizer and the LeRobot data collator). It is read only from the
+environment, never from training or checkpoint config files. Without it,
+loading a tokenizer that needs custom code stops with an error that names the
+variable.
+
 ## Inference
 
 ### Basic Action Inference

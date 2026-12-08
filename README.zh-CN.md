@@ -73,6 +73,16 @@ python -m wall_x.trainer.fsdp_trainer.train_fsdp --config <path/to/config.yml>
 
 完整 Wall-OSS-0.5 微调、归一化统计、LIBERO 评测和 open-loop WebSocket 评测说明见 `workspace/README.md`。
 
+### FAST action tokenizer 与自定义代码
+
+部分 action tokenizer（例如 FAST processor）自带 Python 处理模块。由于 tokenizer 路径可能来自下载的 checkpoint 内的文件，Wall-X 默认以 `trust_remote_code=False` 加载 action tokenizer。如果你使用的是可信的 FAST tokenizer，请在运行时显式开启：
+
+```bash
+WALLX_TRUST_REMOTE_CODE=1 python -m wall_x.trainer.fsdp_trainer.train_fsdp --config <path/to/config.yml>
+```
+
+该变量对 Wall-X 所有加载 action tokenizer 的位置生效（模型的 FAST tokenizer 和 LeRobot data collator）。它只从环境变量读取，不会从训练配置或 checkpoint 配置文件读取。未开启时，加载需要自定义代码的 tokenizer 会报错，并提示该变量。
+
 ## Fake Inference
 
 `scripts/fake_inference.py` 提供最小推理链路检查，用于确认 checkpoint、训练配置、processor、normalizer 和模型调用可以连通：
