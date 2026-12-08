@@ -16,7 +16,7 @@ Related files are in `workspace/rtx5090/`:
 
 | Item | Requirement |
 |------|------|
-| GPU | NVIDIA RTX 5090（Compute Capability 12.0） |
+| GPU | NVIDIA RTX 5090 (Compute Capability 12.0) |
 | Operating system | Ubuntu 22.04 / 24.04 (recommended) |
 | Python | 3.10 |
 | Driver | NVIDIA driver supporting CUDA 12.x (version >= 550 recommended) |
@@ -58,7 +58,7 @@ conda activate wallx
 
 > **Alternative**: If `conda create -n wallx` reports `Environment paths cannot be immediately nested...`,
 > the local conda directory structure is abnormal. Create the environment at a separate path instead:
-> `conda create --prefix /path/to/conda/envs/wallx python=3.10 -y`，
+> `conda create --prefix /path/to/conda/envs/wallx python=3.10 -y`,
 > Then activate it with `conda activate /path/to/conda/envs/wallx`.
 
 **Always use pip/python from the conda environment** to prevent tools such as pyenv from taking precedence:

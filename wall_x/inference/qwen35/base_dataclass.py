@@ -425,7 +425,7 @@ class RobotStateActionData:
         if isinstance(value, torch.Tensor):
             value = value.detach().cpu().numpy()
 
-        if f"state_{key}" not in self.data:  # TODO： joint angle control
+        if f"state_{key}" not in self.data:  # TODO: joint angle control
             self.logger.warning(f"{key} is not a valid state key, not recorded")
             return
         gt_dim = dof_dims[key] if gt_dim is None else gt_dim

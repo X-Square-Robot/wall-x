@@ -861,7 +861,7 @@ class ActionGenerationMixin(GenerationMixin):
                 with torch.no_grad():
                     cross_entropy_loss.detach()
 
-            # compute action token accuracy（computed uniformly through tokenizer_mixin）
+            # compute action token accuracy (computed uniformly through tokenizer_mixin)
             # if self.tokenizer_mixin is not None and self.action_mapper is not None:
             #     accuracy_dict = self.tokenizer_mixin.compute_accuracy(
             #         logits, labels, self.action_mapper, self.action_token_id_set

@@ -52,7 +52,7 @@ Download these resources locally in advance:
 | Resource | Purpose | Configuration fields |
 |------|------|--------|
 | [wall-oss-0.5](https://huggingface.co/X-Square-Robot/wall-oss-0.5) | Starting point for fine-tuning | `checkpoint.resume_from`, `model.config_path` |
-| [Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) | Processor | `model.processor_path`、`model.pretrained_path` |
+| [Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) | Processor | `model.processor_path`, `model.pretrained_path` |
 
 ```bash
 huggingface-cli download X-Square-Robot/wall-oss-0.5 --local-dir /path/to/wall-oss-0.5
