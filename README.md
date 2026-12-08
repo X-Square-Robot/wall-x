@@ -54,6 +54,10 @@ package installation.
 
 ## Environment Setup
 
+For **Qwen3.5-2606**, follow the dedicated [environment recipe](docs/qwen35_2606/ENVIRONMENT.md)
+before loading the model. It includes the required FLA and causal-conv1d wheels;
+the general setup below does not install that overlay.
+
 Create and activate a conda environment:
 
 ```bash

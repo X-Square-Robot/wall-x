@@ -2056,6 +2056,10 @@ class Qwen3_5Model(Qwen3_5PreTrainedModel):
     _no_split_modules = ["Qwen3_5DecoderLayer", "Qwen3_5VisionBlock"]
 
     def __init__(self, config, use_selective_recompute: bool = False):
+        r"""
+        use_selective_recompute (`bool`, *optional*, defaults to `False`):
+            Enable selective activation recomputation in the vision and text modules.
+        """
         super().__init__(config)
         if config.vision_config.model_type == "qwen3_5_dino_vision":
             # Import lazily: dino_vision reuses weight-fusion helpers from this
@@ -2458,6 +2462,8 @@ class Qwen3_5Model(Qwen3_5PreTrainedModel):
         **kwargs: Unpack[TransformersKwargs],
     ) -> tuple | Qwen3_5ModelOutputWithPast:
         r"""
+        mm_token_type_ids (`torch.IntTensor` of shape `(batch_size, sequence_length)`, *optional*):
+            Modality IDs for each input token: text (0), image (1), or video (2).
         image_grid_thw (`torch.LongTensor` of shape `(num_images, 3)`, *optional*):
             The temporal, height and width of feature shape of each image in LLM.
         video_grid_thw (`torch.LongTensor` of shape `(num_videos, 3)`, *optional*):

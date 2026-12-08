@@ -1,8 +1,13 @@
 # Qwen3.5-2606 environment
 
 Use a new Linux x86_64 environment for the desktop 2606 SDPA/AdamW path.
-The versions below were inspected in an existing development environment on
-2026-12-08; that environment was not modified.
+The inference recipe was installed into a new isolated environment on 2026-12-08
+and loaded the standard-vision takeover checkpoint. See
+[FRESH_INSTALL_VALIDATION.md](FRESH_INSTALL_VALIDATION.md) for results and limits.
+The optional desktop training overlay (`requirements-qwen35-training.txt` plus
+`lerobot==0.4.4 --no-deps`) was also installed into the same isolated
+environment and verified with a 2-step single-GPU FSDP2 training, checkpoint
+save, and offline reload check (see [FRESH_INSTALL_VALIDATION.md](FRESH_INSTALL_VALIDATION.md)).
 
 ## Reference versions
 
@@ -33,23 +38,43 @@ conda create -n wallx_qwen35_2606 python=3.10.22 pip=24.3.1 -y
 conda activate wallx_qwen35_2606
 cd /path/to/wall-x
 export RELEASE_WORK=/path/to/release-work
-mkdir -p "$RELEASE_WORK"
+mkdir -p "$RELEASE_WORK/tmp"
+export TMPDIR="$RELEASE_WORK/tmp"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONNOUSERSITE=1
 export PIP_CACHE_DIR="$RELEASE_WORK/pip-cache"
 export HF_HOME="$RELEASE_WORK/hf-cache"
-export TORCH_EXTENSIONS_DIR="$RELEASE_WORK/torch-extensions"
-export TRITON_CACHE_DIR="$RELEASE_WORK/triton-cache"
+
+# Keep JIT compilation caches on local disk, not a shared filesystem.
+export WALLX_LOCAL_CACHE="$(mktemp -d /tmp/wallx-qwen35-XXXXXX)"
+mkdir -p "$WALLX_LOCAL_CACHE/tmp"
+export TORCH_EXTENSIONS_DIR="$WALLX_LOCAL_CACHE/torch-extensions"
+export TRITON_CACHE_DIR="$WALLX_LOCAL_CACHE/triton"
+export TORCHINDUCTOR_CACHE_DIR="$WALLX_LOCAL_CACHE/inductor"
 
 # Install the matching GPU torch family FIRST.
 python -m pip install torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0 \
   --index-url https://download.pytorch.org/whl/cu128
 python -m pip install setuptools==84.0.0 wheel==0.48.0 ninja==1.13.2 packaging==25.0
+
+# This wheel targets CPython 3.10, Linux x86_64, torch 2.10 CUDA 12, CXX11 ABI.
+python - <<'PY'
+import platform, sys, torch
+assert sys.version_info[:2] == (3, 10)
+assert platform.system() == "Linux" and platform.machine() == "x86_64"
+assert torch.__version__.startswith("2.10.") and torch.version.cuda.startswith("12.")
+assert torch.compiled_with_cxx11_abi()
+PY
+python -m pip install --no-deps \
+  "https://github.com/Dao-AILab/causal-conv1d/releases/download/v1.6.2.post1/causal_conv1d-1.6.2.post1+cu12torch2.10cxx11abiTRUE-cp310-cp310-linux_x86_64.whl#sha256=659bb399a79bfcab771e7af355df64bdc29458c308321d7711b4363c0ca89345"
 python -m pip install --no-build-isolation \
   -r requirements.txt -r requirements-qwen35.txt
 
 # Optional editable install, skipping WALL-X's upstream CUDA operator build.
 WALLX_BUILD_CUDA=0 python -m pip install --no-build-isolation --no-deps -e .
+
+# After package installation, use local scratch for runtime compilation too.
+export TMPDIR="$WALLX_LOCAL_CACHE/tmp"
 ```
 
 The torch command follows the [official PyTorch 2.10 wheel matrix](https://pytorch.org/get-started/previous-versions/#v2100).
@@ -57,12 +82,31 @@ The GPU add-on pins FLA, causal-conv1d, einops, PyAV and Hub. Base requirements
 retain some ranges: this is a pinned core recipe, **not a full transitive lock**.
 Record resolved versions after installation.
 
-The [causal-conv1d 1.6.2.post1 build script](https://github.com/Dao-AILab/causal-conv1d/blob/v1.6.2.post1/setup.py)
-imports torch. Install torch and the build helpers first; use
-`--no-build-isolation`. Its installer may obtain an upstream wheel or attempt
-local compilation. If no matching wheel is available, provision and separately
-validate a toolkit/compiler suitable for the installed torch. An already
-installed binary does not establish that a fresh local build will succeed.
+The [upstream causal-conv1d wheel](https://github.com/Dao-AILab/causal-conv1d/releases/tag/v1.6.2.post1)
+is installed directly and checked against its published SHA-256. This avoids
+local compilation. The PyPI source installer probes `nvcc` before its custom
+wheel download step; a CUDA-enabled torch installation alone does not satisfy
+that bootstrap. Do not skip the direct-wheel step on a driver-only machine.
+For another Python, architecture, torch version or ABI, select a matching
+upstream wheel or separately validate a compatible source-build toolchain.
+Keep the wheel installation before the requirements command.
+
+Allow sufficient space for several GiB of CUDA downloads and installed packages.
+The recipe keeps downloads and package-installation temporary files under
+`RELEASE_WORK`. Conda environment and package-cache locations also need free space.
+JIT caches and runtime compiler scratch use a separate **local** directory:
+the fresh validation encountered `OSError: [Errno 116] Stale file handle`
+during Triton compilation with a cache on CPFS. Re-export the local cache
+variables in every serving or training job. Reusing a validated local cache
+avoids repeated compilation; the fresh test starts with an empty directory.
+
+If pip appears stalled, retry with `-v --timeout 30 --retries 2` and inspect
+download progress before changing package versions. On slow networks, download
+the same wheels separately, verify their upstream SHA-256 digests, then install
+the local files. A public PyPI mirror can also be selected for Python packages;
+keep the explicit PyTorch cu128 index and the matching upstream causal-conv1d
+wheel. Download transport does not justify reusing another environment's
+`site-packages`.
 
 `WALLX_BUILD_CUDA=0` skips only WALL-X's upstream extension, not causal-conv1d
 or FLA/Triton. After validating a toolchain in a separate build environment,
@@ -79,6 +123,37 @@ For source execution without editable installation, use
 Use `model.attn_implementation: sdpa` and
 `hyperparams.optimizer.optimizer_type: adamw`. **FlashAttn and DMuon are not
 required for this path.** FLA is a separate linear-attention dependency.
+
+## Verify inference before adding training packages
+
+From the checkout, with the new environment and local cache variables active:
+
+```bash
+python -m pip check
+python - <<'PY'
+import site, sys, torch
+from causal_conv1d import causal_conv1d_fn
+from wall_x.inference.qwen35.runtime import Runtime
+from wall_x.inference.qwen35.policy import Policy
+assert not site.ENABLE_USER_SITE
+assert torch.cuda.is_available()
+print("Python:", sys.executable)
+print("Torch / CUDA:", torch.__version__, torch.version.cuda)
+print("GPU:", torch.cuda.get_device_name())
+PY
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+python scripts/check_qwen35_2606.py \
+  --checkpoint-path /path/to/complete-2606-checkpoint \
+  --device cuda:0 --output "$RELEASE_WORK/candidate.npz"
+```
+
+For inference alone, `pip check` must pass. LeRobot is not required.
+The numerical check loads local checkpoint assets, runs three seeded cases,
+and checks finite actions and desktop serialization. Comparison against a
+reference implementation is described in [README.md](README.md#offline-numerical-check).
+Use the same device mapping, kernels, precision settings, and cache conditions
+for both sides; retained golden files do not by themselves establish portability
+across execution environments.
 
 ## Optional desktop training dependencies
 
@@ -189,9 +264,12 @@ Audit evidence is kept outside the repository in an external
 - Exact inspected metadata and video-library versions are retained in
   `installed-metadata.json`, `existing-pip-check.txt` and `video-runtime.json`.
 
-No full fresh GPU provisioning, CUDA extension build, full video scan or
-training run was performed in this audit. The reference environment was not
-modified. Existing training/inference results are described in
+The earlier audit above did not perform fresh GPU provisioning, a CUDA
+extension build, a full video scan or a training run. Subsequent fresh GPU
+inference installation, checkpoint loading, and 2-step training-overlay
+validation evidence are recorded in
+[FRESH_INSTALL_VALIDATION.md](FRESH_INSTALL_VALIDATION.md).
+The reference environment was not modified. Existing training/inference results are described in
 [TRAINING.md](TRAINING.md) and [VALIDATION.md](VALIDATION.md), separately from
 fresh-environment validation. Use [POSTTRAINING.md](POSTTRAINING.md) for launch
 and checkpoint instructions.
