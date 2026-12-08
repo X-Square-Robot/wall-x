@@ -33,6 +33,18 @@ def _server_model_config_to_infer_kwargs(model_config) -> dict:
 
 
 def get_wallx_policy(model_config, image_passing_mode, serialize_actions=True):
+    from wall_x.inference.qwen35.infer_config import is_qwen35_checkpoint
+
+    if is_qwen35_checkpoint(model_config.checkpoint_path):
+        from wall_x.inference.qwen35.infer_config import InferConfig as Qwen35Config
+        from wall_x.inference.qwen35.policy import Policy as Qwen35Policy
+
+        if model_config.cfg_scale is not None:
+            raise ValueError("CFG is not supported by the 2606 inference policy")
+        config = Qwen35Config(**{
+            key: value for key, value in vars(model_config).items() if value is not None
+        })
+        return Qwen35Policy(config, image_passing_mode, serialize_actions)
     from wall_x._vendor.harrix.serving.policy.wall_x_policy import WallXPolicy
     from wall_x._vendor.harrix.serving._wallx_infer.infer_config import InferConfig
 
@@ -72,6 +84,7 @@ class ServerModelConfig:
     turtle_as_desktop: bool = (
         False  # use turtle platform as desktop with fixed base/head/camera/height
     )
+    ex001_as_desktop: bool = False
     action_horizon: int = 32  # specify the correct horizon for the model
     action_dim: int | None = None
     model_device: str = "cuda"
@@ -122,7 +135,7 @@ class Args:
     image_passing_mode: str = "base64"  # ["numpy", "base64"]
 
     # Model type
-    model_type: str = "wallx"  # OSS supports qwen2.5 Wall-X only
+    model_type: str = "wallx"  # Checkpoint metadata selects Qwen2.5 or Qwen3.5-2606
 
     # Serialize actions via robot_preprocessor (True for robot control, False for raw output)
     serialize_actions: bool = True
@@ -193,6 +206,12 @@ def create_policy(args: Args):
             f"Unsupported model type: {args.model_type!r}. "
             "The public package only supports model_type='wallx'."
         )
+    from wall_x.inference.qwen35.infer_config import is_qwen35_checkpoint
+
+    if is_qwen35_checkpoint(model_config.checkpoint_path) and (
+        args.enable_cuda_graph or args.enable_experimental_engine
+    ):
+        raise ValueError("CUDA graphs and the experimental engine are not supported by the 2606 policy")
     policy = get_wallx_policy(
         model_config, args.image_passing_mode, args.serialize_actions
     )

@@ -8,6 +8,7 @@ OPS_DIR = Path("wall_x") / "model" / "core" / "ops"
 CSRC_DIR = OPS_DIR / "csrc"
 
 PUBLIC_SCRIPTS = [
+    "scripts/check_qwen35_2606.py",
     "scripts/compute_norm_stats.py",
     "scripts/draw_openloop_plot.py",
     "scripts/fake_inference.py",

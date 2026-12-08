@@ -199,3 +199,9 @@ If you find WALL-OSS models useful, please cite:
   year    = {2025}
 }
 ```
+
+## Qwen3.5-2606 inference
+
+For the single-head Qwen3.5-2B takeover checkpoint, see the
+[2606 inference guide](docs/qwen35_2606/README.md) for checkpoint-local loading,
+desktop serving, and fixed-input numerical validation.
