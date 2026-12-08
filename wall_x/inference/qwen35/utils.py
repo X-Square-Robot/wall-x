@@ -1,8 +1,9 @@
+import threading
+from collections import deque
+
 import numpy as np
 from scipy.signal import savgol_filter
 from scipy.spatial.transform import Rotation as R  # TODO: convert to a numba function
-from collections import deque
-import threading
 
 from wall_x.inference.qwen35.logger import InferLogger
 

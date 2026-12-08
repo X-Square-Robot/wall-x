@@ -200,8 +200,16 @@ If you find WALL-OSS models useful, please cite:
 }
 ```
 
-## Qwen3.5-2606 inference
+## Qwen3.5-2606 desktop inference and post-training
 
 For the single-head Qwen3.5-2B takeover checkpoint, see the
 [2606 inference guide](docs/qwen35_2606/README.md) for checkpoint-local loading,
 desktop serving, and fixed-input numerical validation.
+
+The 2606 path also provides a [post-training guide](docs/qwen35_2606/POSTTRAINING.md),
+a [pinned environment recipe](docs/qwen35_2606/ENVIRONMENT.md), and
+[release packaging instructions](docs/qwen35_2606/RELEASE.md).
+Use the public config generator and scripts/run_qwen35_training.sh for local
+or DLC training. W&B is optional. The 2606 path uses SDPA/FLA; set
+WALLX_BUILD_CUDA=0 when installing to skip the separate upstream CUDA extension.
+The upstream default build remains unchanged.

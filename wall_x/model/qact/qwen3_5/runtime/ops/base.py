@@ -11,10 +11,10 @@ _kernels_lock = threading.Lock()
 
 
 def load_kernels():
-    """The compiled wall_x CUDA operators (``_cuda_wrappers``), or None.
+    """Resolve optional kernels; this port deliberately ships a disabled adapter.
 
-    They are built by ``setup.py`` from ``csrc/``. Without a build (or when the
-    build fails to load) every operator runs its PyTorch fallback.
+    The public Qwen3.5 path uses PyTorch/FLA. Building the upstream Qwen2.5
+    extension does not enable this separate runtime's custom operators.
     """
     global _kernels, _kernels_loaded
     if _kernels_loaded:
@@ -29,7 +29,9 @@ def load_kernels():
 
                     _kernels = _cuda_wrappers
                 else:
-                    logger.info("wall_x CUDA operators not built; using PyTorch fallbacks")
+                    logger.info(
+                        "2606 custom CUDA operators are not shipped; using PyTorch fallbacks"
+                    )
             except Exception as exc:  # built but unusable: fall back, but say so
                 logger.warning("wall_x CUDA operators failed to load: %s", exc)
                 _kernels = None
@@ -122,7 +124,10 @@ class OpsProxy:
 
     def has_external_accel(self) -> bool:
         """Public capability query: is a CUDA kernel available for this op?"""
-        return self._probe_external_accel() is not None or self._get_cuda_kernel() is not None
+        return (
+            self._probe_external_accel() is not None
+            or self._get_cuda_kernel() is not None
+        )
 
     def available_backends(self):
         """Return available backend names for this operator."""

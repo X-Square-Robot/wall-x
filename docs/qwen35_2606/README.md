@@ -6,12 +6,14 @@ The Qwen3.5 model and preprocessing originate from
 Qwen3.5-2B takeover checkpoint's continuous-action Flow path, with 26 action
 channels, state-string input, and 32-step desktop action chunks.
 
-The upstream Qwen2.5 model and training stack are unchanged. Qwen3.5 runtime
+The upstream Qwen2.5 model and its data path are unchanged. Qwen3.5 runtime
 operators live below its model package to avoid replacing Qwen2.5 operator
 contracts. This first port uses PyTorch operators, SDPA, and FLA's GatedDeltaNet
 kernels. It does not build a second set of custom CUDA operators. DINO/refiner
 support code retained as model import dependencies is not a supported deployment
-mode. Dual-head, discrete AR decoding, RTC, and training are outside this port.
+mode. Dual-head, discrete AR decoding, and RTC are outside this port.
+Desktop Flow post-training is documented in [POSTTRAINING.md](POSTTRAINING.md).
+Implementation and completed training checks are recorded in [TRAINING.md](TRAINING.md).
 
 ## Checkpoint contents
 
@@ -34,10 +36,9 @@ must not be used to deploy the original desktop checkpoint.
 
 ## Environment
 
-Use the repository's base dependencies plus requirements-qwen35.txt. Install
-PyTorch matching your CUDA driver before installing FLA/causal-conv1d. The
-validated versions and numerical results are recorded in VALIDATION.md after
-running the checks. This port always uses the validated PIL preprocessing path; the shared
+Follow [ENVIRONMENT.md](ENVIRONMENT.md) for pinned dependencies and installation.
+The validated numerical path is recorded in [VALIDATION.md](VALIDATION.md).
+This port always uses the validated PIL preprocessing path; the shared
 launcher's ENABLE_FAST_PREPROCESS flag does not change Qwen3.5 preprocessing.
 GPU image resizing and CUDA graphs are not part of this port.
 
@@ -84,3 +85,9 @@ different output path, then run the port with --compare /tmp/reference.npz.
 The reference run uses the same explicit checkpoint compatibility loader; this
 is an implementation-parity check, not proof of task success or comparison to
 an unavailable private deployment server.
+
+## Release and packaging
+
+See [RELEASE.md](RELEASE.md) for source/wheel packaging, checkpoint inventory,
+SHA-256 manifests and model-card requirements. Public weights are not included
+in this code repository; use an approved complete 2606 bundle.

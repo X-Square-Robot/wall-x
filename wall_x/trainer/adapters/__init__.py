@@ -6,6 +6,7 @@ from wall_x.trainer.adapters.base_adapter import ModelAdapter
 from wall_x.trainer.adapters.vla_model_adapter import VLAdapter
 
 _ADAPTER_SPECS = {
+    "qwen3_5": ("wall_x.model.qact.qwen3_5.adapter", "Qwen3_5Adapter"),
     "qwen2_5": ("wall_x.model.qact.qwen2_5.adapter", "Qwen2_5Adapter"),
 }
 _ADAPTER_CLASS_EXPORTS = {

@@ -30,9 +30,9 @@ if args.reference_repo:
 else:
     sys.path.insert(0, str(root))
 
-from wall_x.inference.qwen35.infer_config import InferConfig
-from wall_x.inference.qwen35.runtime import Runtime
-from wall_x.inference.qwen35.robot import DesktopRobotPreprocessor
+from wall_x.inference.qwen35.infer_config import InferConfig  # noqa: E402
+from wall_x.inference.qwen35.robot import DesktopRobotPreprocessor  # noqa: E402
+from wall_x.inference.qwen35.runtime import Runtime  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 torch.set_num_threads(8)

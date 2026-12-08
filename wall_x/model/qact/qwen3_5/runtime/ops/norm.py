@@ -5,6 +5,7 @@ import logging
 
 import torch
 import torch.nn.functional as F
+
 from wall_x.model.qact.qwen3_5.runtime.ops.base import OpsProxy
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,6 @@ class AddRMSNormOp(OpsProxy):
     where sum_output = residual + input (materialized, reused by the next
     residual add) and norm_output = RMSNorm(sum_output) * weight_effective.
     The external_accel backward reuses the forward's saved rstd (fast path for
-    hidden_size <= 4096). See docs qwen35_mfu_report (AddRMSNorm fast backward).
     """
 
     @property
@@ -112,7 +112,6 @@ class GatedRMSNormOp(OpsProxy):
 
     Prefers the external_accel fused kernel when the loaded build provides it
     forces the PyTorch fallback below.
-    See docs qwen35_mfu_report (GatedDeltaNet gated RMSNorm via external_accel).
     """
 
     @property

@@ -5,6 +5,7 @@ from typing import Optional, Tuple
 
 import torch
 import torch.nn.functional as F
+
 from wall_x.model.qact.qwen3_5.runtime.ops.base import OpsProxy
 
 logger = logging.getLogger(__name__)
@@ -155,7 +156,9 @@ class GetRopeIndexOp(OpsProxy):
 
     def _get_cuda_kernel(self):
         try:
-            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import GetRopeIndex
+            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import (
+                GetRopeIndex,
+            )
 
             return GetRopeIndex()
         except ImportError:
@@ -266,7 +269,9 @@ class GetWindowIndexOp(OpsProxy):
 
     def _get_cuda_kernel(self):
         try:
-            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import get_window_index_cuda
+            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import (
+                get_window_index_cuda,
+            )
 
             return get_window_index_cuda
         except ImportError:

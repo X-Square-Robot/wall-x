@@ -1,9 +1,9 @@
 import logging
 import os
+from typing import Optional
 
 import numpy as np
 import torch
-from typing import Optional
 from torchdiffeq import odeint
 
 from wall_x.model.qact.qwen3_5.runtime.refiner import RefinerConfig, refine
@@ -12,7 +12,6 @@ logger = logging.getLogger(__name__)
 
 
 class Qwen3_5VLAInferenceMixin:
-
     @torch.no_grad()
     def generate_text(
         self,
@@ -34,8 +33,8 @@ class Qwen3_5VLAInferenceMixin:
         re_generate: bool = False,
         **kwargs,
     ):
-        """生成文本（VQA），参考 Qwen2.5 的 generate_text 实现。"""
-        # 截取 prefix 部分
+        """Generate VQA text using the Qwen2.5 generate_text convention."""
+        # Select the prefix.
         if prefix_length is not None:
             input_ids, _gt_output_ids = (
                 input_ids[:, :prefix_length],
@@ -67,7 +66,7 @@ class Qwen3_5VLAInferenceMixin:
             "dof_mask": dof_mask,
             "agent_pos_mask": agent_pos_mask,
         }
-        # 移除 None 值，避免传入不必要的参数
+        # Omit None values instead of forwarding unused arguments.
         batch = {k: v for k, v in batch.items() if v is not None}
 
         predict_output_ids = self.generate(

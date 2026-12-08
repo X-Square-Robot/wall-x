@@ -1,4 +1,11 @@
-# Additional dependencies for the isolated Qwen3.5-2606 inference path.
+# Qwen3.5-2606 overlay: install AFTER torch/torchvision/torchaudio cu128.
+# Use with requirements.txt; see docs/qwen35_2606/ENVIRONMENT.md.
+# causal-conv1d's build imports torch: use pip --no-build-isolation.
+# FLA is linear attention, not the optional flash-attn package.
 flash-linear-attention==0.5.2
+fla-core==0.5.2
 causal-conv1d==1.6.2.post1
-einops>=0.7,<0.9
+einops==0.8.2
+# Pin otherwise unconstrained video/Hub dependencies to the observed runtime.
+av==17.1.0
+huggingface-hub==1.33.0

@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 import torch
 
-from wall_x.inference.qwen35.infer_config import is_qwen35_checkpoint
 from wall_x.inference.qwen35.dataset_v2 import inject_dataset_v2_state_strings
+from wall_x.inference.qwen35.infer_config import is_qwen35_checkpoint
 from wall_x.inference.qwen35.runtime import load_flow_weights
 
 
@@ -72,8 +72,8 @@ def test_load_rejects_shape_mismatch():
 
 def test_qwen25_policy_dispatch_stays_on_upstream_path(monkeypatch, tmp_path):
     from wall_x._vendor.harrix.serving import launch_serving as launch
-    from wall_x._vendor.harrix.serving.policy import wall_x_policy
     from wall_x._vendor.harrix.serving._wallx_infer import infer_config
+    from wall_x._vendor.harrix.serving.policy import wall_x_policy
 
     (tmp_path / "config.json").write_text(json.dumps({"model_type": "qwen2_5_vl"}))
     sentinel = object()
@@ -92,7 +92,9 @@ def test_qwen25_policy_dispatch_stays_on_upstream_path(monkeypatch, tmp_path):
 
 def test_sync_policy_decodes_rgb_without_mutating_request():
     import base64
+
     import cv2
+
     from wall_x.inference.qwen35.policy import Policy
 
     policy = object.__new__(Policy)

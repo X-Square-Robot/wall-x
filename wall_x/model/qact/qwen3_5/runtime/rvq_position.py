@@ -9,7 +9,6 @@ import torch
 
 from wall_x.model.qact.qwen3_5.runtime.ops.seq_rvq import qwen35_rvq_position_ids
 
-
 RVQ_POSITION_ENCODINGS = frozenset({"text_1d", "time_level_2d"})
 RVQ_TOKEN_LAYOUTS = frozenset({"time_major", "layer_major"})
 
@@ -209,7 +208,7 @@ class RVQPositionMapper:
             raise ValueError(f"input_ids must have shape [B,L], got {input_ids.shape}")
         if position_ids.ndim != 3 or position_ids.shape[0] not in (3, 4):
             raise ValueError(
-                "position_ids must have shape [3|4,B,L], got " f"{position_ids.shape}"
+                f"position_ids must have shape [3|4,B,L], got {position_ids.shape}"
             )
         if tuple(position_ids.shape[-2:]) != tuple(input_ids.shape):
             raise ValueError(

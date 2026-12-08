@@ -208,7 +208,10 @@ def _save_training_checkpoint_metadata(
         torch.save(grad_scaler.state_dict(), os.path.join(ckpt_path, "grad_scaler.pt"))
 
     with open(os.path.join(ckpt_path, "config.yml"), "w") as f:
-        yaml.dump(config, f, default_flow_style=False, allow_unicode=True)
+        # Layout dictionaries define action channel order; never alphabetize them.
+        yaml.safe_dump(
+            config, f, default_flow_style=False, allow_unicode=True, sort_keys=False
+        )
 
     model_cfg = _dict_section(config, "model")
     data_cfg = _dict_section(config, "data")

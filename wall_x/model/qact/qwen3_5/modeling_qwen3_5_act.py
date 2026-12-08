@@ -1,71 +1,68 @@
+from dataclasses import dataclass
+from typing import Optional
+
 import torch
 import torch.nn as nn
 import torch.utils.checkpoint as cp
 from torch.nn import CrossEntropyLoss
-from dataclasses import dataclass
-from typing import Optional
-
-
-from . import initialization as init
+from transformers.cache_utils import Cache
+from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.modeling_outputs import (
     BaseModelOutputWithPast,
     BaseModelOutputWithPooling,
     ModelOutput,
 )
-from transformers.cache_utils import Cache
 from transformers.processing_utils import Unpack
 from transformers.utils import TransformersKwargs
-from transformers.modeling_layers import GradientCheckpointingLayer
 
 from wall_x.model.qact.qwen3_5.configuration_qwen3_5 import (
-    Qwen3_5TextConfig,
     Qwen3_5Config,
-)
-from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import (
-    Qwen3_5RMSNorm,
-    Qwen3_5AdaptiveRMSNorm,
-)
-from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import Qwen3_5TextRotaryEmbedding
-from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import (
-    Qwen3_5VisionModel,
-    Qwen3_5TextModel,
-    create_causal_mask,
-    Qwen3_5DynamicCache,
-)
-from wall_x.model.qact.qwen3_5.qwen3_5_vla_vision import (
-    Qwen3_5VLAVisionConfig,
-    Qwen3_5VLAVisionModel,
+    Qwen3_5TextConfig,
 )
 from wall_x.model.qact.qwen3_5.dino_vision import Qwen3_5DinoVisionModel
 from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import (
-    Qwen3_5Model,
+    Qwen3_5AdaptiveRMSNorm,
+    Qwen3_5DynamicCache,
+    Qwen3_5ForConditionalGeneration,
     Qwen3_5MLP,
     Qwen3_5MLP_VLA,
-    Qwen3_5ForConditionalGeneration,
+    Qwen3_5Model,
+    Qwen3_5RMSNorm,
+    Qwen3_5TextModel,
+    Qwen3_5TextRotaryEmbedding,
+    Qwen3_5VisionModel,
+    create_causal_mask,
 )
+from wall_x.model.qact.qwen3_5.qwen3_5_inference_mixin import Qwen3_5VLAInferenceMixin
 from wall_x.model.qact.qwen3_5.qwen3_5_vla_attention import (
     Qwen3_5_VLA_Attention,
     Qwen3_5_VLA_GatedDeltaNet,
     _flash_mask_ki_prefix_lens,
 )
-from wall_x.model.qact.qwen3_5.runtime.vla_mixin import (
-    ActionModelMixMin,
-    ActionGenerationMixin,
-)
-from wall_x.model.qact.qwen3_5.runtime.attention.selector import (
-    ATTENTION_TYPES_WITH_2D_MASK,
-    ATTENTION_TYPES_WITH_FLASH_MASK,
+from wall_x.model.qact.qwen3_5.qwen3_5_vla_vision import (
+    Qwen3_5VLAVisionConfig,
+    Qwen3_5VLAVisionModel,
 )
 from wall_x.model.qact.qwen3_5.runtime.action.layout import (
     TwoExpertLayout,
     prepare_two_expert_layout,
     prepare_two_expert_layout_packed,
 )
-from wall_x.model.qact.qwen3_5.runtime.ops.packed_position_ids import packed_position_ids
 from wall_x.model.qact.qwen3_5.runtime.action.processor import ActionProcessor
+from wall_x.model.qact.qwen3_5.runtime.attention.selector import (
+    ATTENTION_TYPES_WITH_2D_MASK,
+    ATTENTION_TYPES_WITH_FLASH_MASK,
+)
+from wall_x.model.qact.qwen3_5.runtime.ops.packed_position_ids import (
+    packed_position_ids,
+)
 from wall_x.model.qact.qwen3_5.runtime.refiner import RefinerConfig, install_twins
-from wall_x.model.qact.qwen3_5.qwen3_5_inference_mixin import Qwen3_5VLAInferenceMixin
+from wall_x.model.qact.qwen3_5.runtime.vla_mixin import (
+    ActionGenerationMixin,
+    ActionModelMixMin,
+)
 
+from . import initialization as init
 
 _QWEN35_DMUON_BLOCKED_NAME_PARTS = (
     "embed_tokens",
@@ -550,15 +547,16 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                     "Qwen3.5 packing currently requires one packed row per batch"
                 )
             if use_cache or past_key_values is not None:
-                raise RuntimeError("Qwen3.5 packing is training-only and has no cache support")
+                raise RuntimeError(
+                    "Qwen3.5 packing is training-only and has no cache support"
+                )
             if position_ids_were_none or position_ids.ndim != 3:
                 raise RuntimeError(
                     "Packed Qwen3.5 requires Wall-X-built 3-D mRoPE position_ids"
                 )
             if (
                 "full_attention" in self.config.layer_types
-                and self.config._attn_implementation
-                not in ATTENTION_TYPES_WITH_2D_MASK
+                and self.config._attn_implementation not in ATTENTION_TYPES_WITH_2D_MASK
                 and self.config._attn_implementation
                 not in ATTENTION_TYPES_WITH_FLASH_MASK
             ):
@@ -860,7 +858,9 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                 "Qwen3.5 packing requires input_ids; precomputed inputs_embeds "
                 "cannot be extended safely for packed DP synchronization"
             )
-        if packing_active and (past_key_values is not None or cache_position is not None):
+        if packing_active and (
+            past_key_values is not None or cache_position is not None
+        ):
             raise RuntimeError("Qwen3.5 sequence packing does not support cache")
         if packing_active and input_ids.shape[0] != 1:
             raise NotImplementedError("Qwen3.5 packing requires batch size 1")
@@ -1001,9 +1001,7 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     processor_sample_time = torch.cat(
                         (
                             processor_sample_time,
-                            processor_sample_time.new_zeros(
-                                (1, dummy_action_horizon)
-                            ),
+                            processor_sample_time.new_zeros((1, dummy_action_horizon)),
                         ),
                         dim=0,
                     )
@@ -1132,7 +1130,10 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             )
             inputs_embeds = inputs_embeds.masked_scatter(video_mask, video_embeds)
 
-        if packing_dp_dummy and not self.config.vla_config.use_state_string_representation:
+        if (
+            packing_dp_dummy
+            and not self.config.vla_config.use_state_string_representation
+        ):
             proprio_dim = int(self.action_processor.propri_dim)
             dummy_proprio = inputs_embeds.new_zeros(
                 (1, 1, proprio_dim), dtype=torch.float32
@@ -1540,13 +1541,11 @@ class Qwen3_5_VLAForConditionalGeneration(
             for i in idxs:
                 if not 0 <= i < num_layers:
                     raise ValueError(
-                        f"recompute override layer {i} out of range "
-                        f"[0, {num_layers})"
+                        f"recompute override layer {i} out of range [0, {num_layers})"
                     )
                 if i in assigned:
                     raise ValueError(
-                        f"decoder layer {i} matched by more than one "
-                        "recompute override"
+                        f"decoder layer {i} matched by more than one recompute override"
                     )
                 assigned[i] = override.mode
 
@@ -1625,9 +1624,99 @@ class Qwen3_5_VLAForConditionalGeneration(
         use_dmuon: bool = False,
         dmuon_owner_kwargs=None,
     ):
-        raise NotImplementedError("The isolated 2606 port supports inference only.")
+        """Wrap with FSDP2: per-decoder-layer + single vision-tower fully_shard
+        with bf16 ``mp_policy``; layernorms and ``action_processor`` leaves get
+        nested fully_shard with fp32 mp_policy to preserve fp32 forward
+        (matching the prior FSDP1 NO_SHARD + fp32_policy layout).
+
+        Inner fp32 wraps must precede outer wraps so the nested policy
+        survives. ``mesh`` and ``mp_policy`` are required (produced by
+        ``FSDPStrategy._build_fsdp2_layout``). Pre-migration FSDP1 hardcoded
+        ``SHARD_GRAD_OP``; the new path honors
+        ``distributed.fsdp.sharding_strategy``, so active runs wanting that
+        throughput should set it to ``shard_grad_op`` explicitly.
+        """
+        from torch.distributed.fsdp import MixedPrecisionPolicy, fully_shard
+
+        if use_dmuon:
+            raise ValueError("2606 training currently supports AdamW only")
+
+        fp32_mp = MixedPrecisionPolicy(
+            param_dtype=torch.float32,
+            reduce_dtype=torch.float32,
+            cast_forward_inputs=False,
+        )
+        shard_kwargs = dict(
+            mesh=mesh,
+            mp_policy=mp_policy,
+            reshard_after_forward=reshard_after_forward,
+        )
+        if offload_policy is not None:
+            shard_kwargs["offload_policy"] = offload_policy
+        fp32_shard_kwargs = dict(shard_kwargs, mp_policy=fp32_mp)
+
+        # Layernorm leaves inside decoder layers / vision blocks /
+        # text model.norm — wrap with fp32 BEFORE wrapping their parents.
+        # AdaRMSNorm stays in its decoder layer's bf16 group: its cond is cast to
+        # the activation dtype, matching the pure-DMuon compute layout.
+        for module_name, module in list(self.named_modules()):
+            for child_name, child in list(module.named_children()):
+                if isinstance(child, Qwen3_5AdaptiveRMSNorm):
+                    continue
+                if any(
+                    k in child_name.lower()
+                    for k in ("input_layernorm", "post_attention_layernorm")
+                ) or ("norm" in child_name.lower() and module_name.endswith("model")):
+                    print(
+                        f"[FSDP2] fully_shard fp32 layernorm: {module_name}.{child_name}"
+                    )
+                    fully_shard(child, **fp32_shard_kwargs)
+
+        # action_processor leaves: same fp32 treatment as layernorms.
+        for name, module in list(self.named_modules()):
+            if not any(
+                k in name.lower() for k in ("action_preprocessor", "action_processor")
+            ):
+                continue
+            if any(True for _ in module.children()):
+                continue  # only leaves
+            print(f"[FSDP2] fully_shard fp32 action_processor leaf: {name}")
+            fully_shard(module, **fp32_shard_kwargs)
+
+        # Each text decoder layer: bf16 mp_policy from strategy.
+        if hasattr(self, "model") and hasattr(self.model, "language_model"):
+            for idx, layer in enumerate(self.model.language_model.layers):
+                fully_shard(layer, **shard_kwargs)
+                if idx == 0:
+                    print(
+                        f"[FSDP2] fully_shard model.language_model.layers.* "
+                        f"(bf16, reshard_after_forward={reshard_after_forward})"
+                    )
+
+        # The vision tower is sharded as one unit to avoid per-block all-gather
+        # launch overhead and rank drift observed in the old per-block layout.
+        if hasattr(self, "model") and hasattr(self.model, "visual"):
+            fully_shard(self.model.visual, **shard_kwargs)
+            print("[FSDP2] fully_shard model.visual (bf16)")
+
+        tie_word_embeddings = getattr(self.config, "tie_word_embeddings", False)
+        if not tie_word_embeddings:
+            embed_tokens = getattr(self.model.language_model, "embed_tokens", None)
+            if embed_tokens is not None:
+                fully_shard(embed_tokens, **shard_kwargs)
+                print("[FSDP2] fully_shard model.language_model.embed_tokens (bf16)")
+            if getattr(self, "lm_head", None) is not None:
+                fully_shard(self.lm_head, **shard_kwargs)
+                print("[FSDP2] fully_shard lm_head (bf16)")
+
+        # Root: covers any params not in a nested fully_shard.
+        print("[FSDP2] fully_shard root (bf16)")
+        fully_shard(self, **shard_kwargs)
+        return self
 
     def convert_to_dmuon(
         self, *, mesh, reshard_after_forward: bool = False, dmuon_owner_kwargs=None
     ):
-        raise NotImplementedError("The isolated 2606 port supports inference only.")
+        raise NotImplementedError(
+            "The 2606 training bridge supports AdamW with FSDP2; DMuon is not ported."
+        )

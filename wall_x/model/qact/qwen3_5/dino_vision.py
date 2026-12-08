@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
-
 import torch
 import torch.nn as nn
 from transformers import AutoModel
 from transformers.modeling_outputs import BaseModelOutputWithPooling
 from transformers.models.dinov3_vit import modeling_dinov3_vit as _dinov3
 
-from wall_x.model.qact.qwen3_5.runtime.ops import rope, scaled_add_layernorm, silu_and_mul
-from wall_x.model.qact.qwen3_5.runtime.ops.slim_flash import SLIM_FA3_AVAILABLE as _SLIM_FA3
+from wall_x.model.qact.qwen3_5.runtime.ops import (
+    rope,
+    scaled_add_layernorm,
+    silu_and_mul,
+)
+from wall_x.model.qact.qwen3_5.runtime.ops.slim_flash import (
+    SLIM_FA3_AVAILABLE as _SLIM_FA3,
+)
 from wall_x.model.qact.qwen3_5.runtime.ops.slim_flash import SlimFA3, SlimFA3Varlen
 
 # Direct flash-attention library binding for the DINO tower. The transformers

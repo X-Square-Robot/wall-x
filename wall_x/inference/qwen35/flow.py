@@ -7,18 +7,12 @@ from PIL import Image
 from qwen_vl_utils.vision_process import smart_resize as qwen_smart_resize
 from transformers import BatchFeature
 
-
-from wall_x._vendor.x2robot_utils.text_templates import (
-    preprocesser_call,
-    get_prologue_with_embodied_information,
-)
 from wall_x._vendor.x2robot_utils.text_templates import (
     _PUBLIC_CAMERA_LABELS as _CAM_NAME_MAPPING,
 )
-
-from wall_x.inference.qwen35.infer_config import (
-    resolve_embodiment_type,
-    resolve_prompt_dataset_family,
+from wall_x._vendor.x2robot_utils.text_templates import (
+    get_prologue_with_embodied_information,
+    preprocesser_call,
 )
 from wall_x.inference.qwen35.dataset_v2 import (
     InferenceDataConfig,
@@ -26,8 +20,11 @@ from wall_x.inference.qwen35.dataset_v2 import (
     inject_dataset_v2_state_strings,
     replace_state_schema_placeholder,
 )
-
-from wall_x.utils.timers import timer, ScopeTimer
+from wall_x.inference.qwen35.infer_config import (
+    resolve_embodiment_type,
+    resolve_prompt_dataset_family,
+)
+from wall_x.utils.timers import ScopeTimer, timer
 
 
 def move_to_cuda(obj, device="cuda"):
@@ -125,9 +122,11 @@ class FlowMethods:
                 image_inputs.extend(current_image_inputs)
                 all_image_sizes.extend(
                     [
-                        image_i.size
-                        if isinstance(image_i, Image.Image)
-                        else (image_i.shape[1], image_i.shape[0])
+                        (
+                            image_i.size
+                            if isinstance(image_i, Image.Image)
+                            else (image_i.shape[1], image_i.shape[0])
+                        )
                         for image_i in current_image_inputs
                     ]
                 )
@@ -390,7 +389,10 @@ class FlowMethods:
                 self.config.data_config, "dataset_type", ""
             ) == "x2robot_v2" or getattr(
                 self.config.data_config, "vision_processor_type", ""
-            ) in ("qwen3", "qwen3_5")
+            ) in (
+                "qwen3",
+                "qwen3_5",
+            )
             resize_fn = (
                 dataset_v2_smart_resize if use_dataset_resize else qwen_smart_resize
             )

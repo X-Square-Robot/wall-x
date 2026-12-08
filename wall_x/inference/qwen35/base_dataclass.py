@@ -1,12 +1,14 @@
-from wall_x.inference.qwen35.infer_config import InferConfig
-from typing import Optional, List
 from dataclasses import dataclass, field
+from typing import List, Optional
+
 import numpy as np
 import torch
+
 import wall_x.inference.qwen35.geometry as data_utils
 from wall_x.inference.qwen35 import body_frame
-from wall_x.inference.qwen35.logger import InferLogger
 from wall_x.inference.qwen35.dataset_v2 import resolve_relative_action_frame
+from wall_x.inference.qwen35.infer_config import InferConfig
+from wall_x.inference.qwen35.logger import InferLogger
 
 dof_dims = {
     "left_ee_cartesian_pos": 3,

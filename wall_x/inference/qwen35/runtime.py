@@ -3,11 +3,14 @@
 import copy
 import logging
 from pathlib import Path
+
 from safetensors import safe_open
 from safetensors.torch import load_file
 from transformers import AutoProcessor
-from wall_x.model.qact.qwen3_5 import Qwen3_5Config, Qwen3_5_VLAForConditionalGeneration
+
+from wall_x.model.qact.qwen3_5 import Qwen3_5_VLAForConditionalGeneration, Qwen3_5Config
 from wall_x.model.qact.qwen3_5.runtime.action.normalizer import Normalizer
+
 from .flow import FlowMethods
 
 logger = logging.getLogger(__name__)

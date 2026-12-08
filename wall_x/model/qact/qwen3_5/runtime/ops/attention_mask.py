@@ -2,16 +2,20 @@ import logging
 
 import torch
 
-logger = logging.getLogger(__name__)
-
 # ops is the sole boundary that touches the compiled kernels: look them up here
 # (capability-based — present in the build => used) and expose the operators
 # (kernel + PyTorch fallback) so higher layers import only from ops.
 from wall_x.model.qact.qwen3_5.runtime.ops.base import load_kernels
 
+logger = logging.getLogger(__name__)
+
 _kernels = load_kernels()
-_external_accel_update_flash_mask = getattr(_kernels, "qwen35_update_joint_attention_flash_mask", None)
-_external_accel_update_position_ids = getattr(_kernels, "qwen35_update_position_ids", None)
+_external_accel_update_flash_mask = getattr(
+    _kernels, "qwen35_update_joint_attention_flash_mask", None
+)
+_external_accel_update_position_ids = getattr(
+    _kernels, "qwen35_update_position_ids", None
+)
 
 
 def _handle_external_accel_attention_mask_error(exc):
@@ -91,14 +95,13 @@ def update_position_ids(position_ids, moe_token_types, positional_masks):
                     :, bs_i, start_flow_pos[bs_i] :
                 ] - diff.unsqueeze(-1)
 
-    # 修复: K 个 flow block 共享 baseline 位置(数据驱动多样本 A′)。dataset 把 input_ids
-    # tile 成 K 个 flow block 但不产出 position_ids; compute_3d 在【扩展后】序列上算出递增
-    # 位置 → K 个并行去噪样本拿到各不相同的 RoPE 位置, 破坏"同一段轨迹的并行样本共享
-    # baseline"。用 dataset 提供的 flow_block_id 把每个 block reset 成 block 0 的位置; 在
-    # rope_gap 之前(gap 是各 block 基于自身 rtc_pinned 的后续修饰)。
-    # 注: 仅在会运行 _update_position_ids 的注意力实现下生效(flash_mask / sdpa /
-    # flash_attention_2_ki / flash_attention_2_triton); 普通 flash_attention_2 本就不支持
-    # 多样本(flow block 无隔离), 见 docs/multisample_rtc_attention_support.md。
+    # Parallel Flow blocks share baseline RoPE positions. Tiling input_ids
+    # without position_ids makes compute_3d assign increasing positions to
+    # each block. Use flow_block_id to reset every block to block 0 before
+    # applying rope_gap, which can depend on each block's rtc_pinned mask.
+    # This applies only to backends that call _update_position_ids. Plain
+    # flash_attention_2 does not isolate parallel Flow blocks. Multi-sample
+    # and RTC training are outside the public 2606 training recipe.
     flow_block_id = positional_masks.get("flow_block_id")
     if flow_block_id is not None:
         for bs_i in range(new_position_ids.shape[1]):

@@ -20,10 +20,10 @@ class ModelConfig:
     ar_loss_weight: float = 1.0
 
 
-@register_model_config("qwen2_5")
+@register_model_config("qwen2_5", "qwen3_5")
 @dataclass
 class QActModelConfig(ModelConfig):
-    """QAct model config for the Qwen2.5 VLA path."""
+    """Shared configuration for Qwen2.5 and Qwen3.5 VLA adapters."""
 
     config_path: str = ""
     processor_path: str = ""

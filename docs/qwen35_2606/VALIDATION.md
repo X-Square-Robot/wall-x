@@ -1,6 +1,6 @@
 # Validation record
 
-Validated on 2026-12-08. This is an inference-only port.
+Validated on 2026-12-08. The initial port covered inference; the subsequent desktop training bridge is documented in TRAINING.md.
 
 ## Revisions and checkpoint
 
@@ -74,7 +74,36 @@ are also part of the final verification.
 
 ## Boundaries
 
-Training and optimizer integration, LIBERO evaluation, dual-head/TR072 models,
+LIBERO evaluation, dual-head/TR072 models,
 RTC, AR decoding, DINO/refiner deployment, CUDA graphs, and new custom CUDA
 operators are not provided by this port. Do not reuse a LIBERO fine-tuning
 configuration to serve the original desktop checkpoint.
+
+## Release preparation, 2026-12-08
+
+The public training template and launch/configuration tools do not reference
+personal checkpoint/dataset directories or a private W&B service. The personal
+training recipes and external DLC wrappers were retained without content
+changes and are excluded from the code package.
+
+A separate Python environment without PyTorch built both the source
+distribution and pure-Python wheel with WALLX_BUILD_CUDA=0. All 12 release-tool
+tests passed, including distribution inventory, DLC node/rank mapping,
+argument quoting, opt-in W&B, overwrite refusal and checksum corruption checks.
+The wheel was installed in that environment and its configuration generator,
+launcher dry-run and bundle manifest tool worked outside the source checkout.
+
+These packaging checks do not establish fresh GPU dependency provisioning.
+The final existing-environment test suite passed: 40 passed, 1 skipped. The
+skip requires the unavailable upstream CUDA RMSNorm extension. This includes
+two rank-zero logging checks; worker ranks no longer race to open the same log.
+The environment audit is separate evidence. ENVIRONMENT.md documents the intentional LeRobot
+dependency-metadata exceptions; do not treat pip-check failures as universally
+acceptable.
+
+Source and wheel builds are local review artifacts, not uploaded releases.
+A public model download URL, approved model license and completed model card
+remain necessary before publishing weights. The two inherited RTX 5090
+documents at workspace/rtx5090/README.md and workspace/rtx5090/local/NOTES.md
+still contain Chinese and remain a separate documentation follow-up.
+No claim of an entirely English repository is made yet.

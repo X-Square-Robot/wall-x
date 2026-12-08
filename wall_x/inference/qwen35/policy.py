@@ -3,12 +3,15 @@
 import base64
 import logging
 import time
+
 import cv2
 import numpy as np
 import torch
+
 from wall_x._vendor.harrix.serving.websocket_policy_server import BasePolicy
-from .runtime import Runtime
+
 from .robot import DesktopRobotPreprocessor, EX001RobotPreprocessor
+from .runtime import Runtime
 
 logger = logging.getLogger(__name__)
 

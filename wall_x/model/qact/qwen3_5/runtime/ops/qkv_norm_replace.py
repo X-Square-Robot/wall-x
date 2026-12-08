@@ -25,9 +25,8 @@ Returns ``(query, key, value, gate)`` with shapes
 
 import torch
 
-from wall_x.model.qact.qwen3_5.runtime.ops.norm import rmsnorm as _rmsnorm
-
 from wall_x.model.qact.qwen3_5.runtime.ops.base import load_kernels
+from wall_x.model.qact.qwen3_5.runtime.ops.norm import rmsnorm as _rmsnorm
 
 _kernel = getattr(load_kernels(), "qwen35_vla_qkv_norm_replace_kernel", None)
 

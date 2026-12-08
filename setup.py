@@ -1,7 +1,7 @@
+import os
 from pathlib import Path
 
 from setuptools import find_packages, setup
-from torch.utils.cpp_extension import BuildExtension, CUDAExtension
 
 ROOT = Path(__file__).resolve().parent
 OPS_DIR = Path("wall_x") / "model" / "core" / "ops"
@@ -9,6 +9,9 @@ CSRC_DIR = OPS_DIR / "csrc"
 
 PUBLIC_SCRIPTS = [
     "scripts/check_qwen35_2606.py",
+    "scripts/prepare_qwen35_2606_config.py",
+    "scripts/run_qwen35_training.sh",
+    "scripts/check_qwen35_release.py",
     "scripts/compute_norm_stats.py",
     "scripts/draw_openloop_plot.py",
     "scripts/fake_inference.py",
@@ -26,6 +29,8 @@ def read_readme() -> str:
 
 
 def build_ext_modules():
+    from torch.utils.cpp_extension import CUDAExtension
+
     binding = CSRC_DIR / "binding.cu"
     if not (ROOT / binding).exists():
         raise RuntimeError(
@@ -53,6 +58,39 @@ def build_ext_modules():
     ]
 
 
+# Preserve the upstream default. The 2606 PyTorch/FLA path can opt out of
+# unrelated CUDA extensions, including when building on a CPU-only host.
+build_cuda = os.environ.get("WALLX_BUILD_CUDA", "1")
+if build_cuda not in {"0", "1"}:
+    raise ValueError("WALLX_BUILD_CUDA must be 0 or 1")
+extensions, commands = [], {}
+if build_cuda == "1":
+    from torch.utils.cpp_extension import BuildExtension
+
+    extensions = build_ext_modules()
+    commands = {"build_ext": BuildExtension.with_options(use_ninja=True)}
+
+release_data = [
+    ("share/wall_x/train_configs", ["train_configs/qwen35_2606_posttrain.yml"]),
+    ("share/wall_x/train_configs/assets", ["train_configs/assets/2606_ex_normal.json"]),
+    (
+        "share/wall_x/docs/qwen35_2606",
+        [
+            str(p.relative_to(ROOT))
+            for p in sorted((ROOT / "docs/qwen35_2606").glob("*.md"))
+        ],
+    ),
+    (
+        "share/wall_x",
+        [
+            "requirements.txt",
+            "requirements-qwen35.txt",
+            "requirements-qwen35-training.txt",
+            "THIRD_PARTY_NOTICES.md",
+        ],
+    ),
+]
+
 setup(
     name="wall_x",
     version="1.1.0",
@@ -64,8 +102,9 @@ setup(
     python_requires=">=3.10",
     packages=find_packages(exclude=("tests", "tests.*")),
     scripts=PUBLIC_SCRIPTS,
-    ext_modules=build_ext_modules(),
-    cmdclass={"build_ext": BuildExtension.with_options(use_ninja=True)},
+    data_files=release_data,
+    ext_modules=extensions,
+    cmdclass=commands,
     classifiers=[
         "Development Status :: 4 - Beta",
         "Intended Audience :: Developers",

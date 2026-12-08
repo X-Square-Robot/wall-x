@@ -1,43 +1,44 @@
-from transformers.integrations import use_kernelized_func
+from typing import Callable
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Callable
-
 from transformers.activations import ACT2FN
+from transformers.integrations import use_kernelized_func
 from transformers.utils import logging
 from transformers.utils.import_utils import (
     is_causal_conv1d_available,
     is_flash_linear_attention_available,
 )
+
 from wall_x.model.qact.qwen3_5.configuration_qwen3_5 import Qwen3_5Config
 from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import (
+    ALL_ATTENTION_FUNCTIONS,
+    Cache,
+    FlashAttentionKwargs,
+    Qwen3_5DynamicCache,
     Qwen3_5RMSNorm,
     Qwen3_5RMSNormGated,
-    apply_rotary_pos_emb,
-    Qwen3_5DynamicCache,
-    apply_mask_to_padding_states,
-)
-from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import (
-    ALL_ATTENTION_FUNCTIONS,
-    FlashAttentionKwargs,
-    Cache,
     Unpack,
+    apply_mask_to_padding_states,
+    apply_rotary_pos_emb,
     eager_attention_forward,
     is_fast_path_available,
-)
-from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import (
     torch_causal_conv1d_update,
     torch_chunk_gated_delta_rule,
     torch_recurrent_gated_delta_rule,
 )
-from wall_x.model.qact.qwen3_5.runtime.action.layout import TwoExpertLayout, prepare_two_expert_layout
-from wall_x.model.qact.qwen3_5.runtime.ops.attention_mask import find_first_last_ones
-from wall_x.model.qact.qwen3_5.runtime.ops import two_expert_pack, two_expert_unpack
-from wall_x.model.qact.qwen3_5.runtime.ops.qkv_norm_replace import qkv_norm_replace
+from wall_x.model.qact.qwen3_5.runtime.action.layout import (
+    TwoExpertLayout,
+    prepare_two_expert_layout,
+)
 from wall_x.model.qact.qwen3_5.runtime.ops import gated_rmsnorm as gated_rmsnorm_op
-from wall_x.model.qact.qwen3_5.runtime.ops.gated_delta import preprocess_gated_delta_inputs
-
+from wall_x.model.qact.qwen3_5.runtime.ops import two_expert_pack, two_expert_unpack
+from wall_x.model.qact.qwen3_5.runtime.ops.attention_mask import find_first_last_ones
+from wall_x.model.qact.qwen3_5.runtime.ops.gated_delta import (
+    preprocess_gated_delta_inputs,
+)
+from wall_x.model.qact.qwen3_5.runtime.ops.qkv_norm_replace import qkv_norm_replace
 
 if is_causal_conv1d_available():
     from causal_conv1d import causal_conv1d_fn, causal_conv1d_update
@@ -47,6 +48,7 @@ else:
 if is_flash_linear_attention_available():
     from fla.modules import FusedRMSNormGated
     from fla.ops.gated_delta_rule import fused_recurrent_gated_delta_rule
+
     try:
         from fla.modules.conv.causal_conv1d import causal_conv1d as _fla_causal_conv1d
     except Exception:
@@ -222,7 +224,6 @@ def _flash_mask_attention_forward(
     # num_heads, so no repeat_kv materialization is needed. This is a hard
     # requirement on the pinned internal flashmask build; an older build fails
     # loudly here with a head-count kernel error (upgrade flashmask if so).
-    # See docs qwen35_mfu_report (FlashMask native GQA).
 
     # flash_mask_attn_func expects [B, seq_len, num_heads, head_dim]
     # but query/key/value arrive as [B, num_heads, seq_len, head_dim]
@@ -234,7 +235,6 @@ def _flash_mask_attention_forward(
     # native GQA, flash_mask requires startend_row_indices' head dim to equal
     # num_heads_k (= key's head count), not the query head count. When native
     # GQA is disabled, key was repeated to num_heads so key.shape[2] == num_heads
-    # and this is unchanged. See docs qwen35_mfu_report (mask at KV head count).
     if attention_mask is not None and attention_mask.shape[1] == 1:
         num_heads_k = key.shape[2]
         attention_mask = attention_mask.expand(-1, num_heads_k, -1, -1).contiguous()
@@ -404,7 +404,6 @@ class Qwen3_5_VLA_Attention(nn.Module):
         # and replaces the action-token rows with the action expert's, emitting a
         # FlashMask-friendly layout. `qkv_norm_replace` dispatches to the external_accel
         # kernel when available (and CUDA), else the PyTorch fallback in ops —
-        # both bit-exact. See docs qwen35_mfu_report (VLA qkv-norm-replace).
         if (
             action_layout is not None
             and action_embeds is not None
@@ -464,9 +463,7 @@ class Qwen3_5_VLA_Attention(nn.Module):
             key_states = self.k_norm(
                 text_k.view(*input_shape, num_kv_heads, self.head_dim)
             )
-            value_states = text_v.view(
-                *input_shape, num_kv_heads, self.head_dim
-            )
+            value_states = text_v.view(*input_shape, num_kv_heads, self.head_dim)
 
             action_shape = action_embeds.shape[:-1]
             action_query, action_gate = torch.chunk(
@@ -481,9 +478,7 @@ class Qwen3_5_VLA_Attention(nn.Module):
             action_key = self.k_norm_action(
                 action_k.view(*action_shape, num_kv_heads, self.head_dim)
             )
-            action_value = action_v.view(
-                *action_shape, num_kv_heads, self.head_dim
-            )
+            action_value = action_v.view(*action_shape, num_kv_heads, self.head_dim)
             query_states = _replace_action_tokens(
                 query_states, action_query, action_layout
             )
@@ -647,7 +642,6 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
 
         # Prefer external_accel fused gated RMSNorm (Qwen3_5RMSNormGated → gated_rmsnorm
         # op). fla's FusedRMSNormGated only when explicitly requested + available.
-        # See docs qwen35_mfu_report (GatedDeltaNet gated RMSNorm via external_accel).
         # Capability chain: external_accel gated_rmsnorm when the loaded build
         # provides it; otherwise fla's fused kernel when installed; otherwise
         # the wrapper's PyTorch fallback. No switches — availability decides.
@@ -741,7 +735,7 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
     ):
         linear_attention_mask = attention_mask
         if not self.action_linear_attention and action_mask is not None:
-            # 将action token的位置视为padding token进行处理，和 padding mask 合并后只 mask 一次。
+            # Treat action tokens as padding and combine masks before applying them once.
             action_padding_mask = ~action_mask
             linear_attention_mask = (
                 action_padding_mask
@@ -789,7 +783,7 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
         a = self.in_proj_a(hidden_states)
 
         # MoT: replace action token projections with action-specific projections
-        # To Starrick: 待优化
+        # TODO: optimize this path.
         output_action = None
         if action_embeds is not None and action_mask is not None:
             if action_layout is not None:
@@ -845,9 +839,7 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
                     weight=self.conv1d.weight.squeeze(1),
                     bias=self.conv1d.bias,
                     activation=self.activation,
-                    seq_idx=_pack_seq_idx(
-                        pack_cu_seqlens, seq_len, mixed_qkv.device
-                    ),
+                    seq_idx=_pack_seq_idx(pack_cu_seqlens, seq_len, mixed_qkv.device),
                 )
             else:
                 if pack_cu_seqlens is not None:

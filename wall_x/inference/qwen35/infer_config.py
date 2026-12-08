@@ -4,10 +4,12 @@ import copy
 import json
 from pathlib import Path
 from types import SimpleNamespace
+
 import yaml
+
 from .dataset_v2 import (
-    normalize_dataset_config_for_inference,
     build_inference_data_config,
+    normalize_dataset_config_for_inference,
     validate_inference_data_semantics,
 )
 
@@ -59,7 +61,7 @@ class InferConfig:
         raw = copy.deepcopy(saved)
         task = raw.get("task", {})
         raw.update(task)
-        raw["data"] = {**task, **raw.get("data", {})}
+        raw["data"] = {**task, **raw.get("_raw_data", {}), **raw.get("data", {})}
         raw["model"]["processor_path"] = str(root)
         raw["processor_path"] = str(root)
         # Flow inference never instantiates the private discrete action codec.

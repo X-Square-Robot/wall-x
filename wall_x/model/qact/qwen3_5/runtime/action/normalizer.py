@@ -497,7 +497,6 @@ def _list_v2_end_effector_types(ds_stats, min_key, delta_key):
     scopes = []
 
     for key, value in ds_stats.items():
-
         # ---------------------------------------------------------
         # Flat / legacy:
         #

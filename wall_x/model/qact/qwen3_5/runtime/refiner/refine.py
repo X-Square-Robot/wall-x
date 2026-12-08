@@ -55,7 +55,9 @@ class RefinerConfig:
             return cls()
         if isinstance(raw, RefinerConfig):
             return raw
-        get = raw.get if isinstance(raw, dict) else (lambda k, d=None: getattr(raw, k, d))
+        get = (
+            raw.get if isinstance(raw, dict) else (lambda k, d=None: getattr(raw, k, d))
+        )
         cfg = cls(
             enabled=bool(get("enabled", False)),
             num_steps=None if get("num_steps") is None else int(get("num_steps")),
@@ -68,9 +70,7 @@ class RefinerConfig:
         if cfg.refine_loops < 1:
             raise ValueError("vla_config.refiner.refine_loops must be >= 1")
         if not cfg.refine_step_scale > 0.0:
-            raise ValueError(
-                "vla_config.refiner.refine_step_scale must be positive"
-            )
+            raise ValueError("vla_config.refiner.refine_step_scale must be positive")
         return cfg
 
 

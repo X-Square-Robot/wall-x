@@ -1,6 +1,5 @@
 import torch
 import torch.nn as nn
-
 from transformers.activations import ACT2FN
 
 from wall_x.model.qact.qwen3_5.runtime.action.layout import (
@@ -10,8 +9,11 @@ from wall_x.model.qact.qwen3_5.runtime.action.layout import (
     prepare_two_expert_layout,
     resolve_two_expert_action_ranges,
 )
-from wall_x.model.qact.qwen3_5.runtime.ops import silu_and_mul, two_expert_pack, two_expert_unpack
-
+from wall_x.model.qact.qwen3_5.runtime.ops import (
+    silu_and_mul,
+    two_expert_pack,
+    two_expert_unpack,
+)
 
 __all__ = [
     "TwoExpertLayout",

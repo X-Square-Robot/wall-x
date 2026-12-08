@@ -1,0 +1,170 @@
+# Desktop 2606 Flow post-training template. Generate an absolute-path copy with
+# scripts/prepare_qwen35_2606_config.py before launching.
+# Effective batch = GPU count * 4 * 2; 24 GPUs give 192 observations/update.
+model_type: qwen3_5
+task:
+  dof_config:
+    master_left_ee_cartesian_pos_relative: 3
+    master_left_ee_rotation_6D_relative: 6
+    master_left_gripper: 1
+    master_right_ee_cartesian_pos_relative: 3
+    master_right_ee_rotation_6D_relative: 6
+    master_right_gripper: 1
+    velocity_decomposed: 3
+    height: 1
+    head_actions: 2
+  agent_pos_config:
+    follow_left_ee_cartesian_pos: 3
+    follow_left_ee_rotation_6D: 6
+    follow_left_gripper: 1
+    follow_right_ee_cartesian_pos: 3
+    follow_right_ee_rotation_6D: 6
+    follow_right_gripper: 1
+    velocity_decomposed: 3
+    height: 1
+    head_actions: 2
+  action_horizon: 32
+  action_horizon_flow: 32
+  use_state_string_representation: true
+model:
+  backbone: qwen3_5
+  config_path: /path/to/checkpoint/config.json
+  processor_path: /path/to/checkpoint
+  pretrained_path: /path/to/checkpoint/model.safetensors
+  attn_implementation: sdpa
+  use_ema: false
+  flow_loss_weight: 1.0
+  ar_loss_weight: 0.0
+  new_special_tokens:
+  - <point>
+  - </point>
+  - <box>
+  - </box>
+hyperparams:
+  num_epoch: 100
+  batch_size_per_gpu: 4
+  gradient_accumulation_steps: 2
+  seed: 10222
+  optimizer:
+    optimizer_type: adamw
+    learning_rate: 2.0e-05
+    max_grad_norm: 1.0
+    enable_grad_clip: true
+    betas:
+    - 0.9
+    - 0.95
+    weight_decay: 1.0e-08
+    eps: 1.0e-08
+  scheduler:
+    scheduler_type: cosine
+    num_warmup_steps: 1000
+    num_training_steps: 30000
+    min_lr: 2.0e-06
+distributed:
+  use_fsdp: true
+  use_mixed_precision: true
+  bf16: true
+  use_gradient_checkpointing: true
+data:
+  dataset_type: lerobot
+  lerobot_config:
+    repo_id: ex_normal
+    sources:
+    - root: /path/to/lerobot_dataset
+  key_mappings:
+    camera:
+      observation.images.faceImg: face_view
+      observation.images.leftImg: left_wrist_view
+      observation.images.rightImg: right_wrist_view
+    state: observation.state
+    action: action
+  norm_stats_path: train_configs/assets/2606_ex_normal.json
+  train_test_split: 0.95
+  num_workers: 0
+  resolution:
+    face_view: 224
+    left_wrist_view: 224
+    right_wrist_view: 224
+  image_factor: 32
+  min_pixels: 4096
+  max_pixels: 16777216
+  max_seq_length: 780
+  padding_side: right
+  state_bins: 256
+  instruction: Describe your desktop manipulation task.
+  use_state_string_representation: true
+  action_horizon_flow: 32
+  num_flow_samples: 1
+  noise_scheduler:
+    beta_alpha: 1.5
+    beta_beta: 1.0
+    s: 0.999
+  dataset_config_effective:
+    dataset:
+      window:
+        action_horizon: 32
+        history_length: 0
+      processors:
+        text:
+          type: wallx_task_instruction
+          params:
+            use_embodied_prompt_ratio: 1.0
+            action_chunk_size: 32
+            put_ar_predict_in_postfix: false
+            use_relative_action: true
+            max_instruction_words: 256
+        vision:
+          type: qwen3_5
+          params:
+            resolution:
+              face_view: 224
+              left_wrist_view: 224
+              right_wrist_view: 224
+        action:
+          type: default
+          params:
+            obs_action_keys:
+            - follow_left_ee_cartesian_pos
+            - follow_left_ee_rotation_6D
+            - follow_left_gripper
+            - follow_right_ee_cartesian_pos
+            - follow_right_ee_rotation_6D
+            - follow_right_gripper
+            - velocity_decomposed
+            - height
+            - head_actions
+            predict_action_keys:
+            - master_left_ee_cartesian_pos_relative
+            - master_left_ee_rotation_6D_relative
+            - master_left_gripper
+            - master_right_ee_cartesian_pos_relative
+            - master_right_ee_rotation_6D_relative
+            - master_right_gripper
+            - velocity_decomposed
+            - height
+            - head_actions
+            relative_action_frame: base
+        epilogue:
+          type: wallx
+          params:
+            use_state_string_representation: true
+            state_bins: 256
+            max_seq_length: 780
+            padding_side: right
+            enable_image_history: false
+logging:
+  log_name: qwen35_2606_posttrain
+  log_project: wall_x
+  use_wandb: false
+  log_interval: 10
+  save_interval: 2000
+  val_interval: 1000000
+  epoch_save_interval: 1
+  log_entity: null
+checkpoint:
+  save_path: ./outputs/qwen35_2606_posttrain
+  resume_from: null
+debug:
+  profile: false
+  nvtx: false
+  enable_mfu: false

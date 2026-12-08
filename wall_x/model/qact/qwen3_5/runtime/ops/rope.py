@@ -4,6 +4,7 @@ import logging
 from typing import List
 
 import torch
+
 from wall_x.model.qact.qwen3_5.runtime.ops.base import OpsProxy
 
 logger = logging.getLogger(__name__)
@@ -88,14 +89,12 @@ class RoPEOp(OpsProxy):
         q/k are the FULL head tensors ([..., head_dim]); cos/sin are the compact
         half-dim (rotary_dim // 2). Falls back to slice + rope + cat when the
         external_accel ``.full`` kernel is unavailable.
-        See docs qwen35_mfu_report (RoPE full fused kernel).
         """
         if self._resolved_fn is None:
             self._resolve()
         # external_accel rope_full fuses the rotary-prefix rotation and pass-through
         # copy into one kernel. Verified numerically equal to a pure-PyTorch
         # partial-rotary reference (bf16 tolerance). Used whenever the loaded
-        # backend provides .full. See docs qwen35_mfu_report (RoPE full).
         use_external_accel_full = hasattr(self._resolved_fn, "full")
         if use_external_accel_full:
             try:

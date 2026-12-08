@@ -1,11 +1,9 @@
-from typing import Optional, Union, Dict
-
-from packaging import version
-
-from transformers.modeling_utils import AttentionInterface
-from transformers.utils import logging, is_torch_xla_available
+from typing import Dict, Optional, Union
 
 import torch
+from packaging import version
+from transformers.modeling_utils import AttentionInterface
+from transformers.utils import is_torch_xla_available, logging
 
 ALL_ATTENTION_FUNCTIONS: AttentionInterface = AttentionInterface()
 logger = logging.get_logger(__name__)
@@ -25,7 +23,6 @@ ATTENTION_TYPES_WITH_FLASH_MASK = ["flash_mask", "flash_mask_ki"]
 
 
 class AttentionsSelectorMixin:
-
     @classmethod
     def _autoset_attn_implementation(
         cls,
