@@ -1639,7 +1639,7 @@ class Qwen3_5_VLAForConditionalGeneration(
         from torch.distributed.fsdp import MixedPrecisionPolicy, fully_shard
 
         if use_dmuon:
-            raise ValueError("2606 training currently supports AdamW only")
+            raise ValueError("Qwen3.5 training currently supports AdamW only")
 
         fp32_mp = MixedPrecisionPolicy(
             param_dtype=torch.float32,
@@ -1718,5 +1718,5 @@ class Qwen3_5_VLAForConditionalGeneration(
         self, *, mesh, reshard_after_forward: bool = False, dmuon_owner_kwargs=None
     ):
         raise NotImplementedError(
-            "The 2606 training bridge supports AdamW with FSDP2; DMuon is not ported."
+            "The Qwen3.5 training bridge supports AdamW with FSDP2; DMuon is not ported."
         )

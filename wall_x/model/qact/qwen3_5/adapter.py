@@ -1,4 +1,4 @@
-"""Training bridge for the standard-vision 2606 Flow model."""
+"""Training bridge for the standard-vision Qwen3.5 Flow model."""
 
 import copy
 from pathlib import Path
@@ -37,7 +37,7 @@ class Qwen3_5Adapter(VLAdapter):
         processor.tokenizer.padding_side = self.cfg.data.padding_side
         ids = processor.tokenizer.convert_tokens_to_ids(list(SPECIAL_TOKENS))
         if ids != list(range(248077, 248083)):
-            raise ValueError(f"Unexpected 2606 VLA token IDs: {ids}")
+            raise ValueError(f"Unexpected Qwen3.5 VLA token IDs: {ids}")
         return result
 
     def build_model_config(self):
@@ -48,7 +48,7 @@ class Qwen3_5Adapter(VLAdapter):
         initial = self.cfg.model.pretrained_path
         if not initial or not Path(initial).is_file():
             raise ValueError(
-                "2606 training requires model.pretrained_path pointing to model.safetensors"
+                "Qwen3.5 training requires model.pretrained_path pointing to model.safetensors"
             )
         with safe_open(initial, framework="pt", device="cpu") as weights:
             config.text_config.vocab_size = weights.get_slice(
@@ -56,7 +56,7 @@ class Qwen3_5Adapter(VLAdapter):
             ).get_shape()[0]
         if self.cfg.model.ar_loss_weight != 0:
             raise ValueError(
-                "The 2606 LeRobot bridge supports Flow-only training (ar_loss_weight: 0)"
+                "The Qwen3.5 LeRobot bridge supports Flow-only training (ar_loss_weight: 0)"
             )
         return config
 
@@ -104,7 +104,7 @@ class Qwen3_5Adapter(VLAdapter):
     @staticmethod
     def log_attention_implementation(logger, model):
         logger.info(
-            "2606 training: standard vision, SDPA, Flow-only, preserved checkpoint vocabulary"
+            "Qwen3.5 training: standard vision, SDPA, Flow-only, preserved checkpoint vocabulary"
         )
 
     def init_validation(self, *args, **kwargs):

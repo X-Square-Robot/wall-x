@@ -8,7 +8,7 @@
 # Transformers 5.2 (Hub>=1.3), and its av<16 cap excludes the observed av17.1.
 # A normal "pip install lerobot" / lerobot[wallx] is NOT this environment.
 # pip check will report the documented LeRobot omissions/conflicts.
-# See docs/qwen35_2606/ENVIRONMENT.md for scope and validation evidence.
+# See docs/qwen35/ENVIRONMENT.md for scope and validation evidence.
 #
 # Direct import graph: lerobot.datasets.{lerobot_dataset,utils,video_utils}
 # also needs torch/torchvision: install cu128 for GPU runs, CPU wheels for CI.

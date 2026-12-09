@@ -8,8 +8,8 @@ OPS_DIR = Path("wall_x") / "model" / "core" / "ops"
 CSRC_DIR = OPS_DIR / "csrc"
 
 PUBLIC_SCRIPTS = [
-    "scripts/check_qwen35_2606.py",
-    "scripts/prepare_qwen35_2606_config.py",
+    "scripts/check_qwen35.py",
+    "scripts/prepare_qwen35_config.py",
     "scripts/run_qwen35_training.sh",
     "scripts/check_qwen35_release.py",
     "scripts/compute_norm_stats.py",
@@ -58,7 +58,7 @@ def build_ext_modules():
     ]
 
 
-# Preserve the upstream default. The 2606 PyTorch/FLA path can opt out of
+# Preserve the upstream default. The Qwen3.5 PyTorch/FLA path can opt out of
 # unrelated CUDA extensions, including when building on a CPU-only host.
 build_cuda = os.environ.get("WALLX_BUILD_CUDA", "1")
 if build_cuda not in {"0", "1"}:
@@ -71,13 +71,13 @@ if build_cuda == "1":
     commands = {"build_ext": BuildExtension.with_options(use_ninja=True)}
 
 release_data = [
-    ("share/wall_x/train_configs", ["train_configs/qwen35_2606_posttrain.yml"]),
-    ("share/wall_x/train_configs/assets", ["train_configs/assets/2606_ex_normal.json"]),
+    ("share/wall_x/train_configs", ["train_configs/qwen35_posttrain.yml"]),
+    ("share/wall_x/train_configs/assets", ["train_configs/assets/qwen35_ex_normal.json"]),
     (
-        "share/wall_x/docs/qwen35_2606",
+        "share/wall_x/docs/qwen35",
         [
             str(p.relative_to(ROOT))
-            for p in sorted((ROOT / "docs/qwen35_2606").glob("*.md"))
+            for p in sorted((ROOT / "docs/qwen35").glob("*.md"))
         ],
     ),
     (

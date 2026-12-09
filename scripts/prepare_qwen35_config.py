@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a desktop 2606 post-training YAML without changing the source template."""
+"""Create a Qwen3.5 desktop post-training YAML without changing the source template."""
 
 import argparse
 import sysconfig
@@ -10,7 +10,7 @@ import yaml
 
 def asset_root():
     source = Path(__file__).resolve().parents[1]
-    if (source / "train_configs/qwen35_2606_posttrain.yml").is_file():
+    if (source / "train_configs/qwen35_posttrain.yml").is_file():
         return source
     return Path(sysconfig.get_path("data")) / "share/wall_x"
 
@@ -25,11 +25,11 @@ def main():
     parser.add_argument("--norm-stats", type=Path)
     parser.add_argument("--wandb-project")
     parser.add_argument("--wandb-entity")
-    parser.add_argument("--run-name", default="qwen35_2606_posttrain")
+    parser.add_argument("--run-name", default="qwen35_posttrain")
     args = parser.parse_args()
     checkpoint = args.checkpoint_path.expanduser().resolve()
     dataset = args.dataset_root.expanduser().resolve()
-    norm = args.norm_stats or asset_root() / "train_configs/assets/2606_ex_normal.json"
+    norm = args.norm_stats or asset_root() / "train_configs/assets/qwen35_ex_normal.json"
     norm = norm.expanduser().resolve()
     for required in [
         checkpoint / "config.json",
@@ -48,7 +48,7 @@ def main():
         parser.error("--wandb-entity requires --wandb-project")
     if not args.instruction.strip():
         parser.error("--instruction must not be empty")
-    template = asset_root() / "train_configs/qwen35_2606_posttrain.yml"
+    template = asset_root() / "train_configs/qwen35_posttrain.yml"
     config = yaml.safe_load(template.read_text())
     config["model"].update(
         config_path=str(checkpoint / "config.json"),

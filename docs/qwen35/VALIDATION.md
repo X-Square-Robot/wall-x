@@ -6,7 +6,7 @@ Validated on 2026-12-08. The initial port covered inference; the subsequent desk
 
 - Official main base: ce2a1ae31d9ee1028b97ca40e3f66034cf8c0e5f.
 - Source model implementation: 0d5d6da122b55b44a9dbca73de7da37308210001.
-- Checkpoint: bus2606_ckpts/takeover_finetune/0_20000.
+- Checkpoint: wall-oss-checkpoint.
 - Full saved embedding: 256277 rows. No vocabulary truncation or checkpoint rewriting.
 - Model parameters loaded: 2,581,054,088.
 - Desktop normalization key used for these checks: ex_normal.
@@ -39,9 +39,9 @@ Thus this verifies the model implementation port and its deterministic data
 path; it is not an independent audit of the private original serving pipeline,
 a dataset open-loop benchmark, or evidence of physical task success.
 
-Reproduce using scripts/check_qwen35_2606.py as described in README.md.
+Reproduce using scripts/check_qwen35.py as described in README.md.
 On the development machine, reference.npz, final.npz, final.json and logs are
-under work/qwen35-2606-port next to the user workspace.
+under work/wall-oss-qwen35-port next to the user workspace.
 
 ## Serving integration
 
@@ -49,7 +49,7 @@ The unmodified scripts/run_serving.sh selected the new policy through
 --checkpoint-path. The test bound only 127.0.0.1:43801 and used GPU 3.
 
 - HTTP /healthz returned 200.
-- WebSocket metadata identified qwen3_5_2606, 26 action dimensions, horizon 32.
+- WebSocket metadata identified qwen3_5, 26 action dimensions, horizon 32.
 - Two consecutive base64-image requests completed on one connection.
 - Both follow1_pos and follow2_pos had shape 33x7 and finite values.
 - The first serialized point matched the supplied current pose.
@@ -74,7 +74,7 @@ are also part of the final verification.
 
 ## Boundaries
 
-LIBERO evaluation, dual-head/TR072 models,
+LIBERO evaluation, unsupported experimental models,
 RTC, AR decoding, DINO/refiner deployment, CUDA graphs, and new custom CUDA
 operators are not provided by this port. Do not reuse a LIBERO fine-tuning
 configuration to serve the original desktop checkpoint.

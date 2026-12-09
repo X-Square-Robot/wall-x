@@ -1,9 +1,9 @@
-# Qwen3.5-2606 single-head inference
+# Wall-OSS (Qwen3.5) single-head inference
 
 This port starts from official main ce2a1ae31d9ee1028b97ca40e3f66034cf8c0e5f.
 The Qwen3.5 model and preprocessing originate from
 0d5d6da122b55b44a9dbca73de7da37308210001. It supports the standard-vision
-Qwen3.5-2B takeover checkpoint's continuous-action Flow path, with 26 action
+Qwen3.5-2B checkpoint's continuous-action Flow path, with 26 action
 channels, state-string input, and 32-step desktop action chunks.
 
 The upstream Qwen2.5 model and its data path are unchanged. Qwen3.5 runtime
@@ -49,7 +49,7 @@ From the repository root:
 ~~~bash
 ENABLE_FAST_PREPROCESS=false ENABLE_GPU_RESIZE=false \
 bash scripts/run_serving.sh \
-  --checkpoint-path /path/to/takeover_finetune/0_20000 \
+  --checkpoint-path /path/to/wall-oss-checkpoint \
   --cuda-id 0 --port 43821 --robot-type desktop \
   --action-horizon 32 --serialize-actions -- \
   --model-config.norm-key ex_normal
@@ -72,7 +72,7 @@ recorded observations before enabling actuation.
 ## Offline numerical check
 
 ~~~bash
-python scripts/check_qwen35_2606.py \
+python scripts/check_qwen35.py \
   --checkpoint-path /path/to/checkpoint \
   --device cuda:0 --output /tmp/candidate.npz
 ~~~
@@ -90,4 +90,4 @@ an unavailable private deployment server.
 
 See [RELEASE.md](RELEASE.md) for source/wheel packaging, checkpoint inventory,
 SHA-256 manifests and model-card requirements. Public weights are not included
-in this code repository; use an approved complete 2606 bundle.
+in this code repository; use an approved complete Qwen3.5 bundle.

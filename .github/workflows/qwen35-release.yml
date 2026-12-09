@@ -26,7 +26,7 @@ jobs:
           /tmp/wallx-wheel/bin/pip install --no-deps dist/*.whl
           /tmp/wallx-wheel/bin/pip install pyyaml
           cd /tmp
-          /tmp/wallx-wheel/bin/prepare_qwen35_2606_config.py --help
+          /tmp/wallx-wheel/bin/prepare_qwen35_config.py --help
           /tmp/wallx-wheel/bin/check_qwen35_release.py --help
           bash /tmp/wallx-wheel/bin/run_qwen35_training.sh --help
 
@@ -44,4 +44,4 @@ jobs:
       - run: python -m pip install -r requirements.txt -r requirements-qwen35-training.txt pytest
       - run: python -m pip install --no-deps lerobot==0.4.4
       - run: python -m pip install --no-build-isolation --no-deps -e .
-      - run: python -m pytest -q tests/test_qwen35_2606.py tests/test_qwen35_training.py tests/test_ops_fallback.py
+      - run: python -m pytest -q tests/test_qwen35.py tests/test_qwen35_training.py tests/test_ops_fallback.py

@@ -1,8 +1,8 @@
-# Desktop 2606 training implementation and verification
+# Qwen3.5 desktop training implementation and verification
 
-Use POSTTRAINING.md and train_configs/qwen35_2606_posttrain.yml for public
-configuration and launch instructions. This adapter targets the single-head
-2606 0_20000 checkpoint, not dual-head 55K or TR072 180K models.
+Use POSTTRAINING.md and train_configs/qwen35_posttrain.yml for public
+configuration and launch instructions. This adapter targets the standard-vision
+Qwen3.5 checkpoint.
 
 ## Implementation
 

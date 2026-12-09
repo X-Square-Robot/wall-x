@@ -2,8 +2,8 @@
 
 Validation date: 2026-12-08. Source baseline: `abdd2ea`, with the installation
 documentation, WebSockets lower bound, and model API docstring corrections
-described below. This validates the Qwen3.5-2606 single-head standard-vision
-takeover `0_20000` checkpoint, not the dual-head 55K or 180K models.
+described below. This validates the Wall-OSS (Qwen3.5) standard-vision
+Qwen3.5 checkpoint.
 
 ## Scope and isolation
 
@@ -103,9 +103,9 @@ installed and tested on NVIDIA A800-SXM4-80GB:
 | `pip install --only-binary=:all: --no-deps lerobot==0.4.4` | Passed (`lerobot-0.4.4-py3-none-any.whl`) |
 | LeRobot + PyAV 17.1.0 + `wall_x.trainer.fsdp_trainer.train_fsdp` imports | Passed |
 | `pip check` audit after LeRobot overlay | Only the documented LeRobot omissions (12 optional extras) and 3 version bounds (`av<16`, `huggingface-hub<0.36`, `setuptools<81`) |
-| Public config generator `scripts/prepare_qwen35_2606_config.py` + launcher `--dry-run` | Passed |
+| Public config generator `scripts/prepare_qwen35_config.py` + launcher `--dry-run` | Passed |
 | 2-step single-GPU FSDP2 training via `scripts/run_qwen35_training.sh` (4 episodes, PyAV decoding, `HF_HUB_OFFLINE=1`, `WANDB_MODE=disabled`, local JIT cache) | Passed; finite losses (`0.018893`, `0.028351`), finite grad norms (`1.347`, `1.916`), saved full FSDP2 checkpoint `0_1` |
-| Offline reload of saved `0_1` checkpoint via `scripts/check_qwen35_2606.py` | Passed; 3 seeded cases, 30 arrays, all finite |
+| Offline reload of saved `0_1` checkpoint via `scripts/check_qwen35.py` | Passed; 3 seeded cases, 30 arrays, all finite |
 
 Training-overlay evidence is retained outside the source tree under
 `fresh-gpu-training-20261208/` (`logs/01-install-training-reqs.log` through

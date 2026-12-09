@@ -103,7 +103,7 @@ def test_saved_typed_config_retains_serving_preprocessing(tmp_path):
     from wall_x.inference.qwen35.infer_config import InferConfig
 
     config_path = (
-        Path(__file__).resolve().parents[1] / "train_configs/qwen35_2606_posttrain.yml"
+        Path(__file__).resolve().parents[1] / "train_configs/qwen35_posttrain.yml"
     )
     cfg = load_config(str(config_path))
     (tmp_path / "config.yml").write_text(
@@ -189,7 +189,7 @@ def test_public_posttraining_config_preserves_desktop_training_contract():
     cfg = load_config(
         str(
             Path(__file__).resolve().parents[1]
-            / "train_configs/qwen35_2606_posttrain.yml"
+            / "train_configs/qwen35_posttrain.yml"
         )
     )
     assert len(cfg.data.lerobot_config["sources"]) == 1

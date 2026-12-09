@@ -1,4 +1,4 @@
-"""Episode-separated multi-source LeRobot input with the 2606 serving contract."""
+"""Episode-separated multi-source LeRobot input with the Qwen3.5 serving contract."""
 
 import copy
 import logging
@@ -46,15 +46,15 @@ class FlowCollator:
         if list(config.train_config["dof_config"].items()) != list(
             cfg.task.dof_config.items()
         ):
-            raise ValueError("Training action layout must match the 2606 checkpoint")
+            raise ValueError("Training action layout must match the Qwen3.5 checkpoint")
         if list(config.train_config["agent_pos_config"].items()) != list(
             cfg.task.agent_pos_config.items()
         ):
-            raise ValueError("Training state layout must match the 2606 checkpoint")
+            raise ValueError("Training state layout must match the Qwen3.5 checkpoint")
         if cfg.task.action_horizon != cfg.task.action_horizon_flow:
             raise ValueError("Data and Flow horizons must match")
         if not cfg.task.use_state_string_representation:
-            raise ValueError("2606 requires state-string representation")
+            raise ValueError("Qwen3.5 requires state-string representation")
         raw = {
             "model_type": "qwen3_5",
             "model": {"processor_path": str(root)},
@@ -213,7 +213,7 @@ def build_training_data(
 
     sources = cfg.data.lerobot_config.get("sources")
     if not sources:
-        raise ValueError("2606 training requires data.lerobot_config.sources")
+        raise ValueError("Qwen3.5 training requires data.lerobot_config.sources")
     train_sets, val_sets = [], []
     for source in sources:
         root = str(Path(source["root"]).resolve())
@@ -223,7 +223,7 @@ def build_training_data(
             episodes, cfg.data.train_test_split, cfg.hyperparams.seed
         )
         logger.info(
-            "2606 dataset %s: train episodes=%s; held-out episodes=%s",
+            "Qwen3.5 dataset %s: train episodes=%s; held-out episodes=%s",
             root,
             train_eps,
             val_eps,

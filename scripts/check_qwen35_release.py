@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a prepared 2606 inference bundle and optionally write/verify SHA-256 hashes.
+"""Check a prepared Qwen3.5 inference bundle and optionally write/verify SHA-256 hashes.
 
 This checks file inventory and metadata, not model numerics or tensor contents.
 It never loads pickle normalizers, modifies weights or downloads remote files.
@@ -87,8 +87,8 @@ def inspect_bundle(root, public=False):
                     "/mnt/cpfs/",
                     "/mnt/cpfs-",
                     "/mnt/nas/",
-                    "/workspace/hayden",
-                    "wandb.plat.x2robot.com",
+                    "/mnt/jfs/",
+                    "/workspace/",
                 )
             ):
                 issues.append(
@@ -108,7 +108,7 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--write-manifest", type=Path)
     group.add_argument("--verify-manifest", type=Path)
-    parser.add_argument("--model-id", default="qwen35-2606")
+    parser.add_argument("--model-id", default="wall-oss-qwen35")
     parser.add_argument("--code-revision", default="unspecified")
     args = parser.parse_args()
     root = args.checkpoint_path.expanduser().resolve()

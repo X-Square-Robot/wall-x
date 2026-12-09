@@ -30,7 +30,7 @@ def load_kernels():
                     _kernels = _cuda_wrappers
                 else:
                     logger.info(
-                        "2606 custom CUDA operators are not shipped; using PyTorch fallbacks"
+                        "Qwen3.5 custom CUDA operators are not shipped; using PyTorch fallbacks"
                     )
             except Exception as exc:  # built but unusable: fall back, but say so
                 logger.warning("wall_x CUDA operators failed to load: %s", exc)

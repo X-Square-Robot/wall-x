@@ -3,7 +3,7 @@
 The repository's LICENSE governs Wall-X code. Preserve upstream copyright and
 license headers when redistributing modified sources.
 
-The Qwen3.5-2606 port is based on Wall-X main revision
+The Wall-OSS (Qwen3.5) port is based on Wall-X main revision
 ce2a1ae31d9ee1028b97ca40e3f66034cf8c0e5f and the model implementation at
 0d5d6da122b55b44a9dbca73de7da37308210001. Qwen model, configuration and tokenizer
 files retain the Qwen/Hugging Face Apache-2.0 notices. Their local VLA changes are
@@ -21,6 +21,6 @@ license does not establish redistribution rights or a license for a particular
 checkpoint or dataset. A model release must supply its own approved LICENSE,
 model card, source attribution and downloadable assets.
 
-The public 2606 path uses PyTorch/SDPA and FLA. Internal external_accel binaries,
-private data, credentials, dual-head 55K/TR072 models and private deployment
+The public Qwen3.5 path uses PyTorch/SDPA and FLA. Internal external_accel binaries,
+private data, credentials, internal experimental models and private deployment
 services are not part of this distribution.

@@ -1,8 +1,8 @@
-# Qwen3.5-2606 environment
+# Wall-OSS (Qwen3.5) environment
 
-Use a new Linux x86_64 environment for the desktop 2606 SDPA/AdamW path.
+Use a new Linux x86_64 environment for the Qwen3.5 desktop SDPA/AdamW path.
 The inference recipe was installed into a new isolated environment on 2026-12-08
-and loaded the standard-vision takeover checkpoint. See
+and loaded the standard-vision Qwen3.5 checkpoint. See
 [FRESH_INSTALL_VALIDATION.md](FRESH_INSTALL_VALIDATION.md) for results and limits.
 The optional desktop training overlay (`requirements-qwen35-training.txt` plus
 `lerobot==0.4.4 --no-deps`) was also installed into the same isolated
@@ -34,8 +34,8 @@ Initialize conda using your own installation, then choose an unused environment
 name and replace the two example paths:
 
 ```bash
-conda create -n wallx_qwen35_2606 python=3.10.22 pip=24.3.1 -y
-conda activate wallx_qwen35_2606
+conda create -n wallx_qwen35 python=3.10.22 pip=24.3.1 -y
+conda activate wallx_qwen35
 cd /path/to/wall-x
 export RELEASE_WORK=/path/to/release-work
 mkdir -p "$RELEASE_WORK/tmp"
@@ -142,8 +142,8 @@ print("Torch / CUDA:", torch.__version__, torch.version.cuda)
 print("GPU:", torch.cuda.get_device_name())
 PY
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
-python scripts/check_qwen35_2606.py \
-  --checkpoint-path /path/to/complete-2606-checkpoint \
+python scripts/check_qwen35.py \
+  --checkpoint-path /path/to/complete-qwen35-checkpoint \
   --device cuda:0 --output "$RELEASE_WORK/candidate.npz"
 ```
 

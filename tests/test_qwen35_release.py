@@ -58,7 +58,7 @@ def test_config_generator_resolves_paths_and_keeps_wandb_opt_in(tmp_path):
         "--instruction",
         "Pick up the object.",
     )
-    result = command("prepare_qwen35_2606_config.py", *args)
+    result = command("prepare_qwen35_config.py", *args)
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load(output.read_text())
     assert config["model"]["pretrained_path"] == str(checkpoint / "model.safetensors")
@@ -68,12 +68,12 @@ def test_config_generator_resolves_paths_and_keeps_wandb_opt_in(tmp_path):
     assert config["logging"]["log_entity"] is None
     assert sum(config["task"]["dof_config"].values()) == 26
     before = output.read_bytes()
-    duplicate = command("prepare_qwen35_2606_config.py", *args)
+    duplicate = command("prepare_qwen35_config.py", *args)
     assert duplicate.returncode != 0
     assert output.read_bytes() == before
     output.unlink()
     result = command(
-        "prepare_qwen35_2606_config.py",
+        "prepare_qwen35_config.py",
         *args,
         "--wandb-project",
         "test_project",
@@ -88,7 +88,7 @@ def test_config_generator_resolves_paths_and_keeps_wandb_opt_in(tmp_path):
 
 def test_missing_inputs_do_not_create_config(tmp_path):
     result = command(
-        "prepare_qwen35_2606_config.py",
+        "prepare_qwen35_config.py",
         "--checkpoint-path",
         tmp_path / "absent",
         "--dataset-root",
@@ -297,16 +297,16 @@ def test_distribution_contains_public_assets_only():
         wheel_names = archive.namelist()
     for names in (source_names, wheel_names):
         for suffix in (
-            "train_configs/qwen35_2606_posttrain.yml",
-            "train_configs/assets/2606_ex_normal.json",
-            "docs/qwen35_2606/ENVIRONMENT.md",
-            "docs/qwen35_2606/RELEASE.md",
+            "train_configs/qwen35_posttrain.yml",
+            "train_configs/assets/qwen35_ex_normal.json",
+            "docs/qwen35/ENVIRONMENT.md",
+            "docs/qwen35/RELEASE.md",
             "requirements-qwen35-training.txt",
             "THIRD_PARTY_NOTICES.md",
             "run_qwen35_training.sh",
-            "prepare_qwen35_2606_config.py",
+            "prepare_qwen35_config.py",
             "check_qwen35_release.py",
         ):
             assert any(n.endswith(suffix) for n in names), suffix
-        assert not any("place_balls_tube_2606_" in n for n in names)
+        assert not any(n.endswith(".local.yml") for n in names)
         assert not any(n.endswith((".safetensors", ".pth", ".mp4")) for n in names)

@@ -1,4 +1,4 @@
-"""Contract tests for the isolated 2606 inference port."""
+"""Contract tests for the isolated Qwen3.5 inference port."""
 
 import json
 from types import SimpleNamespace

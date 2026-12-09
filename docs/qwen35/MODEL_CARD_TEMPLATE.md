@@ -1,4 +1,4 @@
-# Qwen3.5-2606 desktop model card template
+# Wall-OSS (Qwen3.5) desktop model card template
 
 Complete the bracketed fields before publishing a model repository. This file
 is a template, not a claim that the checkpoint is publicly available.
@@ -35,7 +35,7 @@ Do not execute normalized raw arrays as controller commands.
 
 ## Limitations
 
-This port does not provide dual-head/TR072, LIBERO control adaptation, RTC,
+This port does not provide LIBERO control adaptation, RTC,
 AR action decoding, history-conditioned control, DINO/refiner deployment,
 CUDA graphs or GPU image preprocessing. Task success and safe controller
 behavior must be evaluated separately from fixed-input numerical agreement.

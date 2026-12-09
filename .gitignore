@@ -41,6 +41,5 @@ workspace/rtx5090/local/env.sh
 #   wall_x/model/core/ops/_cuda_ext.py
 #   wall_x/model/core/ops/_cuda_wrappers.py
 
-# Personal experiment recipes; public template is qwen35_2606_posttrain.yml.
-/train_configs/place_balls_tube_2606_posttrain.yml
-/train_configs/place_balls_tube_2606_smoke.yml
+# Personal experiment recipes; public template is qwen35_posttrain.yml.
+/train_configs/*.local.yml

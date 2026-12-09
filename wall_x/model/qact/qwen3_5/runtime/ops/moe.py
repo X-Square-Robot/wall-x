@@ -21,7 +21,7 @@ def _warn_slow_two_expert_fallback(op_name: str) -> None:
     _SLOW_TWO_EXPERT_FALLBACK_WARNED.add(op_name)
     logger.warning(
         "%s: using PyTorch fallback with per-batch Python loops. "
-        "This public 2606 port uses the reference implementation; "
+        "This public Qwen3.5 port uses the reference implementation; "
         "per-batch Python loops can limit throughput.",
         op_name,
     )

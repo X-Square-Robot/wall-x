@@ -1,7 +1,7 @@
-# Desktop 2606 post-training
+# Qwen3.5 desktop post-training
 
-This is full-parameter task post-training from the single-head Qwen3.5-2B
-takeover 0_20000 model. It starts a fresh AdamW optimizer and trains vision,
+This is full-parameter task post-training from the Wall-OSS (Qwen3.5-2B)
+checkpoint. It starts a fresh AdamW optimizer and trains vision,
 language and action experts using Flow loss. It does not reproduce the source
 multi-sample/RTC recipe. Install the environment in ENVIRONMENT.md first.
 
@@ -11,22 +11,22 @@ Use a complete checkpoint bundle and a local LeRobot v3 desktop dataset. Generat
 a new YAML with absolute paths; the tool refuses to overwrite an existing file:
 
 ~~~bash
-python scripts/prepare_qwen35_2606_config.py \
-  --checkpoint-path /path/to/2606_checkpoint \
+python scripts/prepare_qwen35_config.py \
+  --checkpoint-path /path/to/qwen35_checkpoint \
   --dataset-root /path/to/lerobot_dataset \
   --save-path /path/to/new_training_output \
   --instruction "Place the balls into the tube." \
   --output /path/to/my_posttrain.yml
 ~~~
 
-The template is train_configs/qwen35_2606_posttrain.yml. W&B is disabled by
+The template is train_configs/qwen35_posttrain.yml. W&B is disabled by
 default. To enable it, add --wandb-project YOUR_PROJECT and optionally
 --wandb-entity YOUR_ENTITY and --run-name YOUR_RUN to the generation command.
 Use your existing wandb login or WANDB_API_KEY environment variable. Set
 WANDB_BASE_URL only when using your own server; credentials are never embedded
 in the generated YAML or read from a personal credential file by the launcher.
 
-The bundled train_configs/assets/2606_ex_normal.json exports the source
+The bundled train_configs/assets/qwen35_ex_normal.json exports the source
 checkpoint's ex_normal min/delta as q01/q99. It is specific to that checkpoint
 and layout, not newly estimated dataset statistics. If your compatible
 checkpoint uses different statistics, provide --norm-stats /path/to/stats.json

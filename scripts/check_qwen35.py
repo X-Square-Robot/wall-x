@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline 2606 parity check. Never connects to a robot or executes actions."""
+"""Offline Qwen3.5 parity check. Never connects to a robot or executes actions."""
 
 import argparse
 import json
@@ -36,7 +36,7 @@ from wall_x.inference.qwen35.runtime import Runtime  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 torch.set_num_threads(8)
-torch.manual_seed(2606)
+torch.manual_seed(42)
 torch.backends.cuda.matmul.allow_tf32 = False
 torch.backends.cudnn.allow_tf32 = False
 config = InferConfig(
@@ -47,7 +47,7 @@ robot = DesktopRobotPreprocessor(config)
 arrays = {}
 with torch.inference_mode():
     for index in range(args.cases):
-        rng = np.random.default_rng(2606 + index)
+        rng = np.random.default_rng(42 + index)
         views = {
             name: rng.integers(0, 256, (1, 224, 320, 3), dtype=np.uint8)
             for name in ("camera_front", "camera_left", "camera_right")

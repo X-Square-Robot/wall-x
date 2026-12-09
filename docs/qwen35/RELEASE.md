@@ -1,9 +1,9 @@
-# Preparing a Qwen3.5-2606 release
+# Preparing a Wall-OSS (Qwen3.5) release
 
 ## Code distribution
 
-Use train_configs/qwen35_2606_posttrain.yml and the public scripts in scripts/.
-Personal place_balls_tube_2606_* recipes are ignored and excluded from packages;
+Use train_configs/qwen35_posttrain.yml and the public scripts in scripts/.
+Local *.local.yml recipes are ignored and excluded from packages;
 the local files remain usable. The public launcher does not source a credential
 file, force a W&B server or alter proxy/RDMA settings.
 

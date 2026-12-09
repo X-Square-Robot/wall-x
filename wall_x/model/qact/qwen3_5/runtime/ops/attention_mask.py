@@ -101,7 +101,7 @@ def update_position_ids(position_ids, moe_token_types, positional_masks):
     # applying rope_gap, which can depend on each block's rtc_pinned mask.
     # This applies only to backends that call _update_position_ids. Plain
     # flash_attention_2 does not isolate parallel Flow blocks. Multi-sample
-    # and RTC training are outside the public 2606 training recipe.
+    # and RTC training are outside the public Qwen3.5 training recipe.
     flow_block_id = positional_masks.get("flow_block_id")
     if flow_block_id is not None:
         for bs_i in range(new_position_ids.shape[1]):

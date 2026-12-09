@@ -1,4 +1,4 @@
-"""Checkpoint-local configuration for the 2606 single-head Flow model."""
+"""Checkpoint-local configuration for the Qwen3.5 Flow model."""
 
 import copy
 import json
@@ -78,7 +78,7 @@ class InferConfig:
         self.action_dim = sum(raw["dof_config"].values())
         if self.action_dim != 26 or sum(raw["agent_pos_config"].values()) != 26:
             raise ValueError(
-                "The 2606 desktop inference path requires 26D action and state"
+                "The Qwen3.5 desktop inference path requires 26D action and state"
             )
         validate_inference_data_semantics(self.data_config, self.action_horizon)
         self.model_device = model_device

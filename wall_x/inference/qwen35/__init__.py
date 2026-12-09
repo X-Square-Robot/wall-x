@@ -1,1 +1,1 @@
-"""Standalone Qwen3.5-2606 continuous-action inference."""
+"""Standalone Wall-OSS (Qwen3.5) continuous-action inference."""

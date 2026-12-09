@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class Policy(BasePolicy):
     def __init__(self, config, image_passing_mode="base64", serialize_actions=True):
         if config.robot_type not in ("desktop", "ex001"):
-            raise ValueError("2606 serving supports desktop or ex001 only")
+            raise ValueError("Qwen3.5 serving supports desktop or ex001 only")
         self.config = config
         self.model_wrapper = Runtime(config)
         cls = (
@@ -37,7 +37,7 @@ class Policy(BasePolicy):
     @property
     def metadata(self):
         return {
-            "model_type": "qwen3_5_2606",
+            "model_type": "qwen3_5",
             "action_horizon": self.config.action_horizon,
             "action_dim": 26,
             "inference_mode": "sync",
@@ -45,9 +45,9 @@ class Policy(BasePolicy):
 
     def _preprocess_obs(self, obs):
         if obs.get("infer_mode", "flow") != "flow":
-            raise ValueError("The 2606 policy supports continuous Flow inference only")
+            raise ValueError("The Qwen3.5 policy supports continuous Flow inference only")
         if obs.get("rtc") or obs.get("prev_action_chunk") is not None:
-            raise ValueError("RTC is not supported by the synchronous 2606 policy")
+            raise ValueError("RTC is not supported by the synchronous Qwen3.5 policy")
         views = {}
         for key, value in obs["views"].items():
             if self.image_passing_mode == "base64":
@@ -68,7 +68,7 @@ class Policy(BasePolicy):
     @torch.inference_mode()
     def infer(self, obs):
         start = time.perf_counter()
-        logger.info("2606 inference request received")
+        logger.info("Qwen3.5 inference request received")
         observation, instruction = self._preprocess_obs(obs)
         output = self.model_wrapper.infer_flow_action(observation, instruction)
         if self.serialize_actions:
@@ -76,7 +76,7 @@ class Policy(BasePolicy):
         else:
             result = {"predict_action": output["predict_action"].detach().cpu().numpy()}
         logger.info(
-            "2606 inference completed in %.1f ms", (time.perf_counter() - start) * 1000
+            "Qwen3.5 inference completed in %.1f ms", (time.perf_counter() - start) * 1000
         )
         return result
 

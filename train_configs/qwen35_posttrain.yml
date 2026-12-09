@@ -1,5 +1,5 @@
-# Desktop 2606 Flow post-training template. Generate an absolute-path copy with
-# scripts/prepare_qwen35_2606_config.py before launching.
+# Qwen3.5 desktop Flow post-training template. Generate an absolute-path copy with
+# scripts/prepare_qwen35_config.py before launching.
 # Effective batch = GPU count * 4 * 2; 24 GPUs give 192 observations/update.
 model_type: qwen3_5
 task:
@@ -78,7 +78,7 @@ data:
       observation.images.rightImg: right_wrist_view
     state: observation.state
     action: action
-  norm_stats_path: train_configs/assets/2606_ex_normal.json
+  norm_stats_path: train_configs/assets/qwen35_ex_normal.json
   train_test_split: 0.95
   num_workers: 0
   resolution:
@@ -153,7 +153,7 @@ data:
             padding_side: right
             enable_image_history: false
 logging:
-  log_name: qwen35_2606_posttrain
+  log_name: qwen35_posttrain
   log_project: wall_x
   use_wandb: false
   log_interval: 10
@@ -162,7 +162,7 @@ logging:
   epoch_save_interval: 1
   log_entity: null
 checkpoint:
-  save_path: ./outputs/qwen35_2606_posttrain
+  save_path: ./outputs/qwen35_posttrain
   resume_from: null
 debug:
   profile: false
