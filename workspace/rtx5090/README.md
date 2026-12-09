@@ -1,66 +1,66 @@
-# RTX 5090 Inference Deployment
+# RTX 5090 推理部署
 
-This directory contains scripts and documentation for deploying the Wall-X inference server on **NVIDIA RTX 5090**.
+本目录包含在 **NVIDIA RTX 5090** 上部署 Wall-X 推理服务的脚本与文档。
 
-## Directory Structure
+## 目录结构
 
 ```
 workspace/rtx5090/
-|-- README.md          # This file
-|-- DEPLOY.md          # Generic deployment guide (any RTX 5090 machine)
-|-- install.sh         # Environment installation script
-|-- run_server.sh      # Launch inference server
-|-- env.example        # Path configuration template
-`-- local/             # Machine-specific config (edit as needed; do not commit private paths)
-    |-- env.sh         # Local machine paths
-    `-- NOTES.md       # Machine-specific validation notes
+├── README.md          # 本文件
+├── DEPLOY.md          # 通用部署指南（任意 5090 机器）
+├── install.sh         # 环境安装脚本
+├── run_server.sh      # 启动推理服务
+├── env.example        # 路径配置模板
+└── local/             # 本机专用配置（可按需修改，勿提交敏感路径）
+    ├── env.sh         # 本机路径
+    └── NOTES.md       # 本机实测记录
 ```
 
-## Quick Start
+## 快速开始
 
-**1. Configure paths**
+**1. 配置路径**
 
 ```bash
 cp workspace/rtx5090/env.example workspace/rtx5090/local/env.sh
-# Edit local/env.sh and fill in CONDA_SH, CONDA_ENV, LEROBOT_DIR, CHECKPOINT_PATH
+# 编辑 local/env.sh，填入 CONDA_SH、CONDA_ENV、LEROBOT_DIR、CHECKPOINT_PATH
 ```
 
-**2. Install the environment** (run from the repository root)
+**2. 安装环境**（在仓库根目录执行）
 
 ```bash
 bash workspace/rtx5090/install.sh
 ```
 
-**3. Start the server**
+**3. 启动服务**
 
 ```bash
 bash workspace/rtx5090/run_server.sh
 ```
 
-**4. Health check**
+**4. 健康检查**
 
 ```bash
-curl http://127.0.0.1:44660/healthz   # Expected: OK
+curl http://127.0.0.1:44660/healthz   # 期望: OK
 ```
 
-## Documentation
+## 文档说明
 
-| File | Purpose |
-|------|---------|
-| [DEPLOY.md](./DEPLOY.md) | Generic deployment workflow with placeholder paths, suitable for any RTX 5090 inference host |
-| [local/NOTES.md](./local/NOTES.md) | Machine-specific validation notes (environment details, troubleshooting, verification results) |
+| 文件 | 用途 |
+|------|------|
+| [DEPLOY.md](./DEPLOY.md) | 通用部署流程，使用占位符路径，适合任意 5090 推理机 |
+| [local/NOTES.md](./local/NOTES.md) | 本机实测记录（环境信息、踩坑、验证结果） |
 
-## Environment Variables
+## 环境变量
 
-The scripts load the following variables from `local/env.sh`:
+脚本通过 `local/env.sh` 加载以下变量：
 
-| Variable | Description |
-|----------|-------------|
-| `CONDA_SH` | Path to the conda initialization script |
-| `CONDA_ENV` | Conda environment name or full `--prefix` path |
-| `LEROBOT_DIR` | LeRobot source directory |
-| `CHECKPOINT_PATH` | Model checkpoint directory |
-| `PORT` | Server port (default `44660`) |
-| `CUDA_ID` | GPU device index (default `0`) |
+| 变量 | 说明 |
+|------|------|
+| `CONDA_SH` | conda 初始化脚本路径 |
+| `CONDA_ENV` | conda 环境名或 `--prefix` 全路径 |
+| `LEROBOT_DIR` | LeRobot 源码目录 |
+| `CHECKPOINT_PATH` | 模型 checkpoint 目录 |
+| `PORT` | 服务端口（默认 44660） |
+| `CUDA_ID` | GPU 编号（默认 0） |
 
-When starting the server, variables such as `ENABLE_FAST_PREPROCESS=false` and `ENABLE_CUDA_GRAPH=1` are also set. See [DEPLOY.md](./DEPLOY.md) for details.
+服务启动时还会设置 `ENABLE_FAST_PREPROCESS=false`、`ENABLE_CUDA_GRAPH=1` 等，详见 [DEPLOY.md](./DEPLOY.md)。

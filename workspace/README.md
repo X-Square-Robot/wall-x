@@ -12,28 +12,28 @@ This guide explains how to fine-tune, evaluate in simulation, and deploy on real
 
 ---
 
-## Task Guides
+## Task Guides（任务指南）
 
-End-to-end examples (LeRobot data -> training -> inference deployment):
+端到端示例（LeRobot 数据 → 训练 → 推理部署）：
 
-| Document | Purpose |
+| 文档 | 用途 |
 |------|------|
-| [TRAIN_ARRANGE_3_FLOWERS.md](./TRAIN_ARRANGE_3_FLOWERS.md) | Flower arrangement training example |
-| [rtx5090/DEPLOY.md](./rtx5090/DEPLOY.md) | **RTX 5090 inference deployment (general)**: environment setup, service startup, troubleshooting, and checklist |
-| [rtx5090/README.md](./rtx5090/README.md) | RTX 5090 quick start: one-command scripts and directory overview |
+| [TRAIN_ARRANGE_3_FLOWERS.md](./TRAIN_ARRANGE_3_FLOWERS.md) | 插花训练示例 |
+| [rtx5090/DEPLOY.md](./rtx5090/DEPLOY.md) | **RTX 5090 推理部署（通用）**：环境安装、服务启动、排障与检查清单 |
+| [rtx5090/README.md](./rtx5090/README.md) | RTX 5090 快速开始：一键脚本与目录说明 |
 
-**Quick entry points (run from the repository root):**
+**快速入口（在仓库根目录执行）：**
 
 ```bash
-# Training: copy the flower arrangement YAML from workspace/example/ and update the paths first
+# 训练：复制 workspace/example/ 下插花 YAML，改路径后
 torchrun --nproc_per_node=4 wall_x/trainer/fsdp_trainer/train_fsdp.py --config /path/to/my_flowers_train.yml
 
-# Inference: configure workspace/rtx5090/local/env.sh first
+# 推理：配置 workspace/rtx5090/local/env.sh 后
 bash workspace/rtx5090/install.sh
 bash workspace/rtx5090/run_server.sh
 ```
 
-Example configuration and cluster script: `workspace/example/arrange_3_flowers_wrc_red.yml`, `workspace/example/run_oss_wandb_local.sh`.
+示例配置与集群脚本：`workspace/example/arrange_3_flowers_wrc_red.yml`、`workspace/example/run_oss_wandb_local.sh`。
 
 ---
 

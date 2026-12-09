@@ -1,65 +1,65 @@
-# Flower Arrangement Task (arrange_3_flowers) Training Guide
+# 插花任务（arrange_3_flowers）训练指南
 
-This document describes how to fine-tune a dual-arm flower arrangement task on an existing **LeRobot v3 dataset**, starting from **Wall-OSS-0.5** pretrained weights.
+本文档描述在已有 **LeRobot v3 格式数据集** 上，基于 **Wall-OSS-0.5** 预训练权重进行双臂插花任务微调的流程。
 
-Task: **arranging three flowers** with a dual-arm robot, using flow action prediction. Example inference instruction: `arrange flower`.
+任务：双臂机器人 **三花插花**，flow 动作预测，推理指令示例：`arrange flower`。
 
 ---
 
-## 1. Task and Action Space
+## 1. 任务与动作空间
 
-### 1.1 Robot and Cameras
+### 1.1 机器人与相机
 
-| Item | Configuration |
+| 项目 | 配置 |
 |------|------|
-| Robot type | Dual-arm (ex001) |
-| Camera keys | `observation.images.faceImg`, `leftImg`, `rightImg` |
-| Training resolution | 448 x 448 (three views) |
-| Recommended frame rate | 20 fps |
+| 机器人类型 | 双臂（ex001） |
+| 相机键名 | `observation.images.faceImg`、`leftImg`、`rightImg` |
+| 训练分辨率 | 448×448（三视角） |
+| 建议帧率 | 20 fps |
 
-### 1.2 Action Dimensions (26 Dimensions, Aligned with Wall-OSS-0.5)
+### 1.2 动作维度（26 维，对齐 Wall-OSS-0.5）
 
-Training **predicts only the two arms**, excluding the base, lift, and head. `action_padding` pads the vector to 26 dimensions:
+训练**只预测双臂**，底盘/升降/头部不预测，用 `action_padding` 补齐到 26 维：
 
-| Component | Dimensions | Description |
+| 分量 | 维度 | 说明 |
 |------|------|------|
-| Left arm relative pose + gripper | 3 + 6 + 1 = 10 | `follow_left_ee_*_relative` + gripper |
-| Right arm relative pose + gripper | 3 + 6 + 1 = 10 | `follow_right_ee_*_relative` + gripper |
-| **Total active action dimensions** | **20** | The loader takes the first 20 dimensions of the dataset vector |
-| `action_padding` | 6 | Dummy padding; no loss is backpropagated through it |
-| **Total model input dimensions** | **26** | Matches the Wall-OSS-0.5 pretraining space |
+| 左臂相对位姿 + 夹爪 | 3 + 6 + 1 = 10 | `follow_left_ee_*_relative` + gripper |
+| 右臂相对位姿 + 夹爪 | 3 + 6 + 1 = 10 | `follow_right_ee_*_relative` + gripper |
+| **有效动作合计** | **20** | loader 从数据集向量中取前 20 维 |
+| `action_padding` | 6 | 虚拟填充，loss 不反传 |
+| **模型输入合计** | **26** | 与 Wall-OSS-0.5 预训练空间一致 |
 
-> If `action` / `observation.state` in the LeRobot dataset has **26 dimensions** (including extra DOF), the training configuration uses `dof_config` and the loader to truncate it, retaining only the first 20 active dual-arm dimensions.
+> 若 LeRobot 数据集中 `action` / `observation.state` 为 **26 维**（含额外 DOF），训练配置通过 `dof_config` + loader 截断，只使用前 20 维有效双臂数据。
 
-Example training configurations are in `workspace/example/` (copy one and update it with your actual paths).
+示例训练配置位于 `workspace/example/`（复制后按实际路径修改）。
 
 ---
 
-## 2. Prerequisites
+## 2. 前置准备
 
-### 2.1 Environment
+### 2.1 环境
 
-Refer to `workspace/rtx5090/DEPLOY.md` or the official README. Install:
+参考 `workspace/rtx5090/DEPLOY.md` 或官方 README，需安装：
 
 - Python 3.10 + wall-x + dmuon + **lerobot v0.4.4**
-- flash-attn (required by the vision module for training/inference)
-- CUDA 12.8 compilation toolchain (if you need to compile wall-x operators)
+- flash-attn（训练/推理 vision 模块需要）
+- CUDA 12.8 编译工具链（若需编译 wall-x 算子）
 
-### 2.2 Pretrained Weights
+### 2.2 预训练权重
 
-Download these resources locally in advance:
+需提前下载到本地：
 
-| Resource | Purpose | Configuration fields |
+| 资源 | 用途 | 配置项 |
 |------|------|--------|
-| [wall-oss-0.5](https://huggingface.co/X-Square-Robot/wall-oss-0.5) | Starting point for fine-tuning | `checkpoint.resume_from`, `model.config_path` |
-| [Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) | Processor | `model.processor_path`, `model.pretrained_path` |
+| [wall-oss-0.5](https://huggingface.co/X-Square-Robot/wall-oss-0.5) | 微调起点 | `checkpoint.resume_from`、`model.config_path` |
+| [Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) | Processor | `model.processor_path`、`model.pretrained_path` |
 
 ```bash
 huggingface-cli download X-Square-Robot/wall-oss-0.5 --local-dir /path/to/wall-oss-0.5
 huggingface-cli download Qwen/Qwen2.5-VL-3B-Instruct --local-dir /path/to/Qwen2.5-VL-3B-Instruct
 ```
 
-### 2.3 Path Conventions (Adjust as Needed)
+### 2.3 路径约定（按需修改）
 
 ```bash
 export REPO_ROOT=/path/to/wall-x
@@ -68,54 +68,54 @@ export MODEL_ROOT=/path/to/model
 export CKPT_ROOT=/path/to/ckpt
 ```
 
-| Path | Description |
+| 路径 | 说明 |
 |------|------|
-| `${DATA_ROOT}/arrange_3_flowers_lerobot` | LeRobot v3 dataset root |
-| `${DATA_ROOT}/arrange_3_flowers_norm_stats.json` | Normalization statistics |
-| `${CKPT_ROOT}/arrange_3_flowers` | Training checkpoint output |
-| `${MODEL_ROOT}/wall-oss-0.5` | Pretrained weights |
+| `${DATA_ROOT}/arrange_3_flowers_lerobot` | LeRobot v3 数据集根目录 |
+| `${DATA_ROOT}/arrange_3_flowers_norm_stats.json` | 归一化统计 |
+| `${CKPT_ROOT}/arrange_3_flowers` | 训练 checkpoint 输出 |
+| `${MODEL_ROOT}/wall-oss-0.5` | 预训练权重 |
 | `${MODEL_ROOT}/Qwen2.5-VL-3B-Instruct` | VLM processor |
 
 ---
 
-## 2.4 Raw Data Conversion (x2robot -> LeRobot v3)
+## 2.4 原始数据转换（x2robot → LeRobot v3）
 
-If the data is in the x2robot collection format, first convert it using `x2robot2lerobot.py` in the repository root:
+若数据为 x2robot 采集格式，先用仓库根目录的 `x2robot2lerobot.py` 转换：
 
 ```bash
 cd "${REPO_ROOT}"
 
-# 1. Copy and edit the conversion configuration (fill in src_path_list / output_path)
+# 1. 复制并编辑转换配置（填入 src_path_list / output_path）
 cp workspace/data_config/arrange_3_flowers_wrc_red_x2robot2lerobot.json /tmp/my_conversion.json
 
-# 2. Run the conversion (requires lerobot==0.4.4)
+# 2. 运行转换（需 lerobot==0.4.4）
 python x2robot2lerobot.py --config /tmp/my_conversion.json
 ```
 
-See the configuration templates and descriptions:
+配置模板与说明见：
 
 - `workspace/data_config/arrange_3_flowers_wrc_red_x2robot2lerobot.json`
-- `workspace/data_config/arrange_3_flowers_wrc_red.yml` (example list of raw data collection paths)
+- `workspace/data_config/arrange_3_flowers_wrc_red.yml`（原始采集路径列表示例）
 
-The conversion output directory is the value of `data.lerobot_config.repo_id` in the training YAML.
+转换输出目录即训练 YAML 中的 `data.lerobot_config.repo_id`。
 
 ---
 
-## 3. LeRobot Dataset Requirements
+## 3. LeRobot 数据集要求
 
-Externally supplied training data should be a local **LeRobot v3** dataset at the path specified by `data.lerobot_config.repo_id`.
+外部提供的训练数据应为 **LeRobot v3** 本地数据集，放置于 `data.lerobot_config.repo_id` 所指路径。
 
-### 3.1 Required Fields
+### 3.1 必需字段
 
-| Key | Description |
+| 键 | 说明 |
 |----|------|
-| `observation.state` | Proprioceptive state vector (float32) |
-| `action` | Action vector (float32) |
-| `observation.images.faceImg` | Front camera |
-| `observation.images.leftImg` | Left wrist camera |
-| `observation.images.rightImg` | Right wrist camera |
+| `observation.state` | 本体状态向量（float32） |
+| `action` | 动作向量（float32） |
+| `observation.images.faceImg` | 正面相机 |
+| `observation.images.leftImg` | 左腕相机 |
+| `observation.images.rightImg` | 右腕相机 |
 
-`key_mappings` in the training YAML maps the above keys to `face_view` / `left_wrist_view` / `right_wrist_view`:
+训练 YAML 中的 `key_mappings` 将上述键映射为 `face_view` / `left_wrist_view` / `right_wrist_view`：
 
 ```yaml
 data:
@@ -128,39 +128,39 @@ data:
     action: action
 ```
 
-### 3.2 Dimensions and Contents
+### 3.2 维度与内容
 
-- **26 dimensions** are recommended for `observation.state` / `action`; if extra DOF are included, training automatically selects the first 20 dual-arm dimensions according to `dof_config`
-- The original camera resolution is unrestricted; all images are resized to 448 x 448 during training
-- The dataset must follow the LeRobot v3 directory structure (including `meta/`, `data/`, etc.)
+- `observation.state` / `action` 建议为 **26 维**；若含额外 DOF，训练时按 `dof_config` 自动截取前 20 维双臂分量
+- 相机原始分辨率不限，训练时统一 resize 到 448×448
+- 数据集需符合 LeRobot v3 目录结构（含 `meta/`、`data/` 等）
 
-### 3.3 Compute Normalization Statistics
+### 3.3 计算归一化统计
 
-You must generate `norm_stats.json` before training:
+在训练前必须生成 `norm_stats.json`：
 
 ```bash
 cd "${REPO_ROOT}"
 
-# First copy the flower arrangement example configuration from workspace/example/ to my_flowers_train.yml and update the paths
+# 复制 workspace/example/ 下插花示例配置为 my_flowers_train.yml 并改好路径后执行
 python scripts/compute_norm_stats.py \
   --train_config /path/to/my_flowers_train.yml \
   --data_root "${DATA_ROOT}/arrange_3_flowers_lerobot" \
   --output_path "${DATA_ROOT}/arrange_3_flowers_norm_stats.json"
 ```
 
-The script:
+脚本会：
 
-- Reads `dof_config` / `agent_pos_config` / `action_horizon` from the YAML
-- Computes relative pose statistics for `_relative` keys consistently with the training loader
-- Outputs mean/std/q01/q99 for the 20 active DOF (separately for state and action)
+- 读取 YAML 中的 `dof_config` / `agent_pos_config` / `action_horizon`
+- 对 `_relative` 键做与训练 loader 一致的相对位姿统计
+- 输出 20 维有效 DOF 的 mean/std/q01/q99（state 与 action 各一份）
 
 ---
 
-## 4. Training Configuration
+## 4. 训练配置
 
-Copy the flower arrangement example YAML from `workspace/example/` and update the paths before use.
+复制 `workspace/example/` 下插花任务示例 YAML，修改路径后使用。
 
-**Example required paths:**
+**必填路径示例：**
 
 ```yaml
 model:
@@ -180,7 +180,7 @@ checkpoint:
   resume_from: ${MODEL_ROOT}/wall-oss-0.5/model.safetensors
 ```
 
-**Task DOF configuration (core settings, usually no changes needed):**
+**任务 DOF 配置（核心，一般无需改动）：**
 
 ```yaml
 task:
@@ -196,35 +196,35 @@ task:
   action_horizon_flow: 32
 ```
 
-### 4.1 Key Hyperparameters (Reference Values)
+### 4.1 关键超参（参考值）
 
-| Category | Parameter | Value |
+| 类别 | 参数 | 值 |
 |------|------|-----|
-| Optimizer | AdamW, lr | 5e-5 |
-| Scheduler | cosine, warmup | 1000 steps |
-| Maximum training steps | `num_training_steps` | 200000 |
-| Batch size per GPU | `batch_size_per_gpu` | 4 |
-| Gradient accumulation | `gradient_accumulation_steps` | 4 |
-| Effective batch size (4 GPUs) | 4 x 4 x 4 | **64** |
-| Action horizon | `action_horizon` / `action_horizon_flow` | 32 |
-| Mixed precision | bf16 + FSDP | Enabled |
-| Save interval | `save_interval` | Every 2000 steps |
+| 优化器 | AdamW, lr | 5e-5 |
+| 调度器 | cosine, warmup | 1000 steps |
+| 训练步数上限 | `num_training_steps` | 200000 |
+| 每卡 batch | `batch_size_per_gpu` | 4 |
+| 梯度累积 | `gradient_accumulation_steps` | 4 |
+| 有效 batch（4 卡） | 4 × 4 × 4 | **64** |
+| 动作 horizon | `action_horizon` / `action_horizon_flow` | 32 |
+| 混合精度 | bf16 + FSDP | 开启 |
+| 保存间隔 | `save_interval` | 每 2000 step |
 | W&B | `log_project` / `log_name` | `wall_oss_flowers` / `arrange_3_flowers` |
 
-### 4.2 Data Loading Notes
+### 4.2 数据加载注意
 
-- `data.num_workers: 0`: a network filesystem combined with a multiprocess DataLoader may trigger `Errno 95`; keeping this at 0 is recommended
+- `data.num_workers: 0`：网络文件系统 + 多进程 DataLoader 可能触发 `Errno 95`，建议保持 0
 - `data.train_test_split: 0.95`
 - `data.max_length: 1024`
-- `data.resolution`: 448 for all three views
+- `data.resolution`：三视角均为 448
 
 ---
 
-## 5. Start Training
+## 5. 启动训练
 
-### 5.1 Smoke Test (Recommended First)
+### 5.1 冒烟测试（推荐先做）
 
-Copy the example configuration and reduce the number of steps/resolution, or use the launch script's `DEBUG=1` mode:
+复制示例配置并减小步数/分辨率，或使用启动脚本的 `DEBUG=1` 模式：
 
 ```bash
 cd "${REPO_ROOT}"
@@ -240,9 +240,9 @@ DEBUG=1 CONFIG=/path/to/my_flowers_train.yml \
   bash workspace/example/run_oss_wandb_local.sh
 ```
 
-`DEBUG=1` automatically generates a temporary configuration (approximately 30 steps, with a shorter save interval).
+`DEBUG=1` 会自动生成临时配置（约 30 step、缩短 save 间隔）。
 
-### 5.2 Full Training (Single Node, Multiple GPUs)
+### 5.2 正式训练（单机多卡）
 
 ```bash
 cd "${REPO_ROOT}"
@@ -254,19 +254,19 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 \
     --log_to_file
 ```
 
-### 5.3 Cluster Launch Script
+### 5.3 集群启动脚本
 
 ```bash
 CONFIG=/path/to/my_flowers_train.yml \
   bash workspace/example/run_oss_wandb_local.sh
 ```
 
-Script features:
+脚本特性：
 
-- Automatically detects `NPROC_PER_NODE` / `WORLD_SIZE` (supports multiple nodes)
-- Optional RDMA library installation (skip with `SKIP_RDMA_INSTALL=1`)
-- wandb can run offline with `WANDB_OFFLINE=1`
-- Requires `CONDA_HOME`, `CONDA_ENV`, and `CUDA_HOME` to be set
+- 自动检测 `NPROC_PER_NODE` / `WORLD_SIZE`（支持多机）
+- 可选 RDMA 库安装（`SKIP_RDMA_INSTALL=1` 跳过）
+- wandb 可通过 `WANDB_OFFLINE=1` 离线运行
+- 需设置 `CONDA_HOME`、`CONDA_ENV`、`CUDA_HOME`
 
 ```bash
 export CONDA_HOME=/path/to/miniconda3
@@ -278,16 +278,16 @@ export WANDB_ENTITY=your_entity
 
 ---
 
-## 6. Checkpoints and Resuming Training
+## 6. Checkpoint 与续训
 
-### 6.1 Output Directory Structure
+### 6.1 输出目录结构
 
 ```
 ${CKPT_ROOT}/arrange_3_flowers/
 ├── 3_50000/
-│   ├── model.safetensors      # ~17GB full weights
+│   ├── model.safetensors      # ~17GB 全量权重
 │   ├── config.json
-│   ├── config.yml             # Training configuration snapshot
+│   ├── config.yml             # 训练配置快照
 │   ├── norm_stats.json
 │   ├── preprocessor_config.json
 │   └── tokenizer*.json
@@ -295,9 +295,9 @@ ${CKPT_ROOT}/arrange_3_flowers/
 └── ...
 ```
 
-### 6.2 Merge FSDP Shards
+### 6.2 FSDP 分片合并
 
-If checkpoints are saved as FSDP shards, merge them before inference:
+若保存为 FSDP shard，推理前需合并：
 
 ```bash
 python scripts/merge_sharded_weights.py \
@@ -305,7 +305,7 @@ python scripts/merge_sharded_weights.py \
   /path/to/merged_checkpoint
 ```
 
-### 6.3 Resume from a Checkpoint
+### 6.3 从 checkpoint 续训
 
 ```yaml
 checkpoint:
@@ -314,9 +314,9 @@ checkpoint:
 
 ---
 
-## 7. Post-Training Validation
+## 7. 训练后验证
 
-### 7.1 Open-Loop Evaluation (Optional)
+### 7.1 开环评估（可选）
 
 ```bash
 bash scripts/run_serving.sh \
@@ -334,61 +334,61 @@ python scripts/draw_openloop_plot.py \
   --save-dir ./openloop_plots
 ```
 
-### 7.2 Real-Robot Deployment
+### 7.2 真机部署
 
-Refer to `workspace/rtx5090/DEPLOY.md` to deploy the checkpoint on the inference machine and start the WebSocket service.
-
----
-
-## 8. Troubleshooting
-
-### Q1: `num_workers > 0` Raises Errno 95
-
-**Resolution**: Keep `data.num_workers: 0`.
-
-### Q2: Normalization Statistics Dimensions Do Not Match Training
-
-**Symptom**: The state/action statistics have a dimension count other than 20.
-
-**Resolution**: Ensure `compute_norm_stats.py` and training use the same YAML, and that `dof_config` matches the example.
-
-### Q3: The Dataset Has 26 Dimensions but Training Needs Only 20
-
-**Explanation**: This is expected. The loader selects the first 20 dual-arm dimensions according to `dof_config`, and `action_padding(6)` pads them to 26 dimensions on the model side.
-
-### Q4: Insufficient GPU Memory
-
-- Reduce `batch_size_per_gpu` or increase `gradient_accumulation_steps`
-- During smoke testing, you can reduce `resolution` to 256
-- Multi-GPU FSDP is recommended for full training; a single GPU needs at least **48GB** of memory (at 448 resolution)
-
-### Q5: Incorrect lerobot Version
-
-Pin to the **v0.4.4** tag and install with `pip install --no-deps -e .`.
+参考 `workspace/rtx5090/DEPLOY.md`，将 checkpoint 部署到推理机并启动 WebSocket 服务。
 
 ---
 
-## 9. Related Files
+## 8. 常见问题
 
-| File | Purpose |
+### Q1: `num_workers > 0` 报 Errno 95
+
+**处理**：保持 `data.num_workers: 0`。
+
+### Q2: norm stats 维度与训练不匹配
+
+**现象**：state/action 统计维度不是 20。
+
+**处理**：确认 `compute_norm_stats.py` 与训练使用同一份 YAML，且 `dof_config` 与示例一致。
+
+### Q3: 数据集 26 维但训练只要 20 维
+
+**说明**：预期行为。loader 按 `dof_config` 截取前 20 维双臂分量，`action_padding(6)` 在模型侧补齐到 26 维。
+
+### Q4: 显存不足
+
+- 减小 `batch_size_per_gpu` 或增大 `gradient_accumulation_steps`
+- 冒烟阶段可将 `resolution` 降至 256
+- 正式训练建议多卡 FSDP；单卡至少 **48GB** 显存（448 分辨率）
+
+### Q5: lerobot 版本不对
+
+固定使用 **v0.4.4** tag，`pip install --no-deps -e .` 安装。
+
+---
+
+## 9. 相关文件索引
+
+| 文件 | 用途 |
 |------|------|
-| `workspace/example/` | Example training / smoke-test YAML for the flower arrangement task |
-| `workspace/example/run_oss_wandb_local.sh` | Cluster/local training launch script |
-| `scripts/compute_norm_stats.py` | Normalization statistics |
-| `wall_x/trainer/fsdp_trainer/train_fsdp.py` | FSDP training entry point |
-| `scripts/merge_sharded_weights.py` | FSDP checkpoint merging |
-| `scripts/draw_openloop_plot.py` | Open-loop evaluation |
-| `workspace/rtx5090/DEPLOY.md` | Inference machine deployment |
+| `workspace/example/` | 插花任务示例训练 / 冒烟 YAML |
+| `workspace/example/run_oss_wandb_local.sh` | 集群/本地训练启动脚本 |
+| `scripts/compute_norm_stats.py` | 归一化统计 |
+| `wall_x/trainer/fsdp_trainer/train_fsdp.py` | FSDP 训练入口 |
+| `scripts/merge_sharded_weights.py` | FSDP checkpoint 合并 |
+| `scripts/draw_openloop_plot.py` | 开环评估 |
+| `workspace/rtx5090/DEPLOY.md` | 推理机部署 |
 
 ---
 
-## 10. Minimal Checklist
+## 10. 最小检查清单
 
-- [ ] Downloaded wall-oss-0.5 and Qwen2.5-VL-3B-Instruct
-- [ ] Prepared the LeRobot v3 dataset, with keys matching `key_mappings`
-- [ ] Generated `norm_stats.json` (20-dimensional state/action)
-- [ ] Replaced all paths in the training YAML with actual paths
-- [ ] Passed smoke training (smoke / `DEBUG=1`)
-- [ ] Started full training, with logs / wandb working normally
-- [ ] Checkpoint contains `model.safetensors` (approximately 17GB) and `config.yml`
-- [ ] Inference service can load the checkpoint and return actions
+- [ ] wall-oss-0.5 与 Qwen2.5-VL-3B-Instruct 已下载
+- [ ] LeRobot v3 数据集已就位，键名与 `key_mappings` 一致
+- [ ] `norm_stats.json` 已生成（20 维 state/action）
+- [ ] 训练 YAML 中所有路径已替换为实际路径
+- [ ] 冒烟训练（smoke / `DEBUG=1`）通过
+- [ ] 正式训练启动，日志 / wandb 正常
+- [ ] checkpoint 含 `model.safetensors`（约 17GB）及 `config.yml`
+- [ ] 推理服务可加载 checkpoint 并返回动作
