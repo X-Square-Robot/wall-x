@@ -1,86 +1,86 @@
-# Wall-X 在 RTX 5090 上的模型部署指南
+# Wall-X Model Deployment Guide for RTX 5090
 
-本文档适用于在 **NVIDIA RTX 5090（Blackwell, sm_120）** 推理机上部署 Wall-X 模型服务。内容基于 Wall-X 1.1.0 + torch 2.10 (cu128) 的实际验证经验整理，不绑定某一台机器的路径或账号。
+This document covers deploying the Wall-X model service on an **NVIDIA RTX 5090 (Blackwell, sm_120)** inference machine. It is based on practical validation with Wall-X 1.1.0 + torch 2.10 (cu128) and is not tied to any specific machine's paths or accounts.
 
-相关文件位于 `workspace/rtx5090/`：
+Related files are in `workspace/rtx5090/`:
 
-| 文件 | 说明 |
+| File | Description |
 |------|------|
-| [README.md](./README.md) | 目录说明与快速开始 |
-| [install.sh](./install.sh) | 一键安装脚本 |
-| [run_server.sh](./run_server.sh) | 一键启动服务 |
-| [env.example](./env.example) | 路径配置模板 → 复制为 `local/env.sh` |
-| [local/NOTES.md](./local/NOTES.md) | 某台机器的实测记录（示例） |
+| [README.md](./README.md) | Directory overview and quick start |
+| [install.sh](./install.sh) | One-command installation script |
+| [run_server.sh](./run_server.sh) | One-command service startup |
+| [env.example](./env.example) | Path configuration template -> copy to `local/env.sh` |
+| [local/NOTES.md](./local/NOTES.md) | Validation notes from a specific machine (example) |
 
-## 1. 适用范围
+## 1. Requirements
 
-| 项目 | 要求 |
+| Item | Requirement |
 |------|------|
-| GPU | NVIDIA RTX 5090（Compute Capability 12.0） |
-| 操作系统 | Ubuntu 22.04 / 24.04（推荐） |
+| GPU | NVIDIA RTX 5090 (Compute Capability 12.0) |
+| Operating system | Ubuntu 22.04 / 24.04 (recommended) |
 | Python | 3.10 |
-| 驱动 | 支持 CUDA 12.x 的 NVIDIA 驱动（建议 ≥ 550） |
-| 代码仓 | [X-Square-Robot/wall-x](https://github.com/X-Square-Robot/wall-x) |
+| Driver | NVIDIA driver supporting CUDA 12.x (version >= 550 recommended) |
+| Repository | [X-Square-Robot/wall-x](https://github.com/X-Square-Robot/wall-x) |
 
-部署前请自行准备：
+Prepare the following before deployment:
 
-- Wall-X 代码（clone 或 fork 后的本地副本）
-- 微调/推理用 checkpoint 目录
-- 足够的磁盘空间（环境约 15–20GB；Wall-OSS 类全量 checkpoint 约 **17GB/个**，`model.safetensors` 占绝大部分）
+- Wall-X code (a local clone or fork)
+- Checkpoint directory for fine-tuning/inference
+- Sufficient disk space (approximately 15-20GB for the environment; approximately **17GB each** for full Wall-OSS-style checkpoints, mostly occupied by `model.safetensors`)
 
-## 2. 路径与环境变量约定
+## 2. Path and Environment Variable Conventions
 
-推荐将机器相关路径写入 `workspace/rtx5090/local/env.sh`（从 `env.example` 复制）：
+Store machine-specific paths in `workspace/rtx5090/local/env.sh` (copied from `env.example`):
 
 ```bash
 export CONDA_SH=/path/to/miniforge3/etc/profile.d/conda.sh
-export CONDA_ENV=wallx                              # 或 /path/to/conda/envs/wallx
+export CONDA_ENV=wallx                              # Or /path/to/conda/envs/wallx
 export LEROBOT_DIR=/path/to/lerobot
-export CHECKPOINT_PATH=/path/to/checkpoint          # 含 model.safetensors
+export CHECKPOINT_PATH=/path/to/checkpoint          # Contains model.safetensors
 export PORT=44660
 export CUDA_ID=0
 ```
 
-下文手动步骤中还会用到：
+The manual steps below also use:
 
 ```bash
-export REPO_ROOT=/path/to/wall-x   # Wall-X 仓库根目录
+export REPO_ROOT=/path/to/wall-x   # Wall-X repository root
 ```
 
-激活环境后，`$CONDA_PREFIX` 会自动指向当前 conda 环境路径，下文 pip/python 均基于此变量。
+After environment activation, `$CONDA_PREFIX` automatically points to the current conda environment. The pip/python commands below use this variable.
 
-## 3. 创建 Conda 环境
+## 3. Create a Conda Environment
 
 ```bash
 conda create -n wallx python=3.10 -y
 conda activate wallx
 ```
 
-> **备选**：若 `conda create -n wallx` 报 `Environment paths cannot be immediately nested...`，
-> 说明本机 conda 目录结构异常，可改用独立路径创建：
-> `conda create --prefix /path/to/conda/envs/wallx python=3.10 -y`，
-> 再用 `conda activate /path/to/conda/envs/wallx` 激活。
+> **Alternative**: If `conda create -n wallx` reports `Environment paths cannot be immediately nested...`,
+> the local conda directory structure is abnormal. Create the environment at a separate path instead:
+> `conda create --prefix /path/to/conda/envs/wallx python=3.10 -y`,
+> Then activate it with `conda activate /path/to/conda/envs/wallx`.
 
-**务必使用 conda 环境内的 pip/python**，避免被 pyenv 等工具劫持：
+**Always use pip/python from the conda environment** to prevent tools such as pyenv from taking precedence:
 
 ```bash
 export PIP="${CONDA_PREFIX}/bin/pip"
 export PY="${CONDA_PREFIX}/bin/python"
-which pip    # 应指向 ${CONDA_PREFIX}/bin/pip
-which python # 应指向 ${CONDA_PREFIX}/bin/python
+which pip    # Should point to ${CONDA_PREFIX}/bin/pip
+which python # Should point to ${CONDA_PREFIX}/bin/python
 ```
 
-### 一键安装（推荐）
+### One-Command Installation (Recommended)
 
-配置好 `local/env.sh` 后，在仓库根目录执行：
+After configuring `local/env.sh`, run from the repository root:
 
 ```bash
 bash workspace/rtx5090/install.sh
 ```
 
-## 4. 安装依赖（手动步骤）
+## 4. Install Dependencies (Manual Steps)
 
-### 4.1 基础 Python 依赖
+### 4.1 Base Python Dependencies
 
 ```bash
 cd "${REPO_ROOT}"
@@ -93,9 +93,9 @@ ${PIP} install -r requirements.txt
 ${PIP} install "dmuon @ git+https://github.com/X-Square-Robot/dmuon.git"
 ```
 
-### 4.3 LeRobot（固定 v0.4.4）
+### 4.3 LeRobot (Pinned to v0.4.4)
 
-Wall-X 1.1.0 与 **lerobot 0.4.4** 配套。README 中的 `c66cd401` commit 与当前 Python 3.10 环境不兼容，请使用 tag：
+Wall-X 1.1.0 is paired with **lerobot 0.4.4**. The `c66cd401` commit in the README is incompatible with the current Python 3.10 environment; use the tag instead:
 
 ```bash
 git clone https://github.com/huggingface/lerobot.git "${LEROBOT_DIR}"
@@ -105,15 +105,15 @@ ${PIP} install --no-deps -e .
 cd "${REPO_ROOT}"
 ```
 
-### 4.4 CUDA 编译工具链（RTX 5090 关键步骤）
+### 4.4 CUDA Compilation Toolchain (Critical for RTX 5090)
 
-RTX 5090 机器通常预装 **CUDA 13.x** 工具链，而 `requirements.txt` 中的 torch 2.10 为 **cu128**。直接编译 wall-x / flash-attn 会报错：
+RTX 5090 machines commonly come with a **CUDA 13.x** toolchain, while torch 2.10 in `requirements.txt` uses **cu128**. Compiling wall-x / flash-attn directly will produce this error:
 
 ```
 CUDA version (13.x) mismatches ... (12.8)
 ```
 
-在 conda 环境中安装与 torch 匹配的 nvcc：
+Install nvcc matching torch in the conda environment:
 
 ```bash
 conda install -p "${CONDA_PREFIX}" -y -c conda-forge cuda-nvcc=12.8 cuda-cudart-dev=12.8
@@ -124,24 +124,24 @@ export CPATH="${CUDA_HOME}/targets/x86_64-linux/include:${CPATH:-}"
 export FLASH_ATTN_CUDA_ARCHS=120   # RTX 5090 = sm_120
 ```
 
-### 4.5 flash-attn（推理必需）
+### 4.5 flash-attn (Required for Inference)
 
-Vision 模块默认使用 `flash_attention_2`，未安装 flash-attn 时无法加载 `qwen2_5` 模型。
+The vision module uses `flash_attention_2` by default. The `qwen2_5` model cannot load without flash-attn installed.
 
 ```bash
 MAX_JOBS=4 ${PIP} install flash-attn==2.8.3 --no-build-isolation
 ```
 
-若编译报 `cuda_runtime.h: No such file`，确认已设置 `CPATH`（见 4.4 节）。
+If compilation reports `cuda_runtime.h: No such file`, verify that `CPATH` is set (see section 4.4).
 
-### 4.6 安装 wall-x（编译 CUDA 算子）
+### 4.6 Install wall-x (Compile CUDA Operators)
 
 ```bash
 cd "${REPO_ROOT}"
 MAX_JOBS=8 ${PIP} install --no-build-isolation -e .
 ```
 
-### 4.7 验证安装
+### 4.7 Verify the Installation
 
 ```bash
 ${PY} -c "
@@ -154,44 +154,44 @@ print('cuda_ext:', cuda_ext.__file__)
 "
 ```
 
-期望输出中 `torch` 版本为 `2.10.0+cu128`，`cuda: True`，且无 import 报错。
+Expected output: `torch` version `2.10.0+cu128`, `cuda: True`, and no import errors.
 
-## 5. 准备 Checkpoint
+## 5. Prepare the Checkpoint
 
-推理用的 checkpoint 目录至少应包含：
+The inference checkpoint directory should contain at least:
 
-| 文件 | 说明 |
+| File | Description |
 |------|------|
-| `model.safetensors` | 模型权重 |
-| `config.json` | 模型结构配置 |
-| `config.yml` | 训练配置（serving 读取 DOF / 相机映射等） |
-| `preprocessor_config.json` | 图像预处理器配置 |
-| `norm_stats.json` | 归一化统计（或通过 `--model-config.norm-key` 指定） |
-| `tokenizer.json` 等 | 分词器相关文件 |
+| `model.safetensors` | Model weights |
+| `config.json` | Model architecture configuration |
+| `config.yml` | Training configuration (serving reads DOF, camera mappings, etc.) |
+| `preprocessor_config.json` | Image preprocessor configuration |
+| `norm_stats.json` | Normalization statistics (or specify via `--model-config.norm-key`) |
+| `tokenizer.json`, etc. | Tokenizer files |
 
-将 checkpoint 路径写入 `local/env.sh` 的 `CHECKPOINT_PATH`。
+Set `CHECKPOINT_PATH` in `local/env.sh` to the checkpoint path.
 
-## 6. 启动模型服务
+## 6. Start the Model Service
 
-### 6.1 推荐环境变量（RTX 5090）
+### 6.1 Recommended Environment Variables (RTX 5090)
 
-| 变量 | 推荐值 | 说明 |
+| Variable | Recommended value | Description |
 |------|--------|------|
-| `HOST` | `0.0.0.0` | 激活 conda 后 `HOST` 可能被覆盖为编译器三元组，必须显式设置 |
-| `WALLX_VISION_ATTN_IMPLEMENTATION` | `flash_attention_2` | 依赖 flash-attn |
-| `ENABLE_FAST_PREPROCESS` | `false` | 建议关闭；开启后可能出现 image token 数量不匹配 |
-| `ENABLE_CUDA_GRAPH` | `true`（`--enable-cuda-graph`） | CUDA Graph 加速，5090 上已验证可用；首次推理较慢，warmup 后延迟显著下降 |
-| `ENABLE_EXPERIMENTAL_INFERENCE_ENGINE` | `true`（`--enable-experimental-engine`） | 实验性推理引擎，5090 上已验证可与 CUDA Graph 同时开启 |
+| `HOST` | `0.0.0.0` | Activating conda may overwrite `HOST` with a compiler triplet; set it explicitly |
+| `WALLX_VISION_ATTN_IMPLEMENTATION` | `flash_attention_2` | Requires flash-attn |
+| `ENABLE_FAST_PREPROCESS` | `false` | Recommended to keep disabled; enabling it may cause image token count mismatches |
+| `ENABLE_CUDA_GRAPH` | `true` (`--enable-cuda-graph`) | CUDA Graph acceleration, verified on the 5090; the first inference is slower, with substantially lower latency after warmup |
+| `ENABLE_EXPERIMENTAL_INFERENCE_ENGINE` | `true` (`--enable-experimental-engine`) | Experimental inference engine, verified to work alongside CUDA Graph on the 5090 |
 
-### 6.2 启动命令
+### 6.2 Launch Commands
 
-**方式 A：一键脚本**（需已配置 `local/env.sh`）
+**Option A: One-command script** (requires `local/env.sh` to be configured)
 
 ```bash
 bash workspace/rtx5090/run_server.sh
 ```
 
-**方式 B：手动启动**
+**Option B: Manual launch**
 
 ```bash
 conda activate wallx
@@ -219,139 +219,139 @@ bash scripts/run_serving.sh \
   --model-config.norm-key ex_normal
 ```
 
-参数说明：
+Parameter descriptions:
 
-- `--robot-type`：按机器人平台选择（`ex001` / `desktop` / `turtle`）
-- `--serialize-actions`：返回机器人可直接执行的序列化动作；调试时可改为 `--no-serialize-actions`
-- `--model-config.norm-key`：与 checkpoint 中 `norm_stats.json` 的 key 对应
+- `--robot-type`: select according to the robot platform (`ex001` / `desktop` / `turtle`)
+- `--serialize-actions`: return serialized actions that the robot can execute directly; use `--no-serialize-actions` for debugging if needed
+- `--model-config.norm-key`: corresponds to the key in the checkpoint's `norm_stats.json`
 
-### 6.3 健康检查
+### 6.3 Health Check
 
-模型冷启动约需 1–2 分钟。日志出现 `Server started on 0.0.0.0:<PORT>` 后：
+Model cold startup takes approximately 1-2 minutes. Once the logs show `Server started on 0.0.0.0:<PORT>`:
 
 ```bash
 curl http://127.0.0.1:${PORT}/healthz
-# 期望输出: OK
+# Expected output: OK
 ```
 
-WebSocket 地址：`ws://<推理机IP>:<PORT>`
+WebSocket address: `ws://<inference-machine-IP>:<PORT>`
 
-### 6.4 后台运行
+### 6.4 Run in the Background
 
 ```bash
 nohup bash workspace/rtx5090/run_server.sh > /tmp/wallx_serve.log 2>&1 &
 tail -f /tmp/wallx_serve.log
 ```
 
-停止服务：
+Stop the service:
 
 ```bash
 pkill -f "launch_serving.*${PORT}"
 ```
 
-## 7. 推理验证
+## 7. Inference Validation
 
-### 7.1 客户端 payload 格式（ex001 + base64 图像）
+### 7.1 Client Payload Format (ex001 + Base64 Images)
 
 ```python
 {
     "state": {
-        "follow1_pos": [7维 float],  # 左臂位姿 + 夹爪
-        "follow2_pos": [7维 float],  # 右臂位姿 + 夹爪
+        "follow1_pos": [7 floats],  # Left arm pose + gripper
+        "follow2_pos": [7 floats],  # Right arm pose + gripper
     },
     "views": {
         "camera_front": "<base64 JPEG>",
         "camera_left": "<base64 JPEG>",
         "camera_right": "<base64 JPEG>",
     },
-    "instruction": "任务描述文本",
+    "instruction": "Task description text",
 }
 ```
 
-连接后服务端会先发送 metadata（msgpack），客户端再发送上述 observation，服务端返回序列化动作。
+After connection, the server first sends metadata (msgpack). The client then sends the observation shown above, and the server returns serialized actions.
 
-### 7.2 期望返回（`--serialize-actions` + ex001）
+### 7.2 Expected Response (`--serialize-actions` + ex001)
 
-常见字段：`follow1_pos`、`follow2_pos`、`head_pos`、`lift`、`velocity_decomposed_odom`。
+Common fields: `follow1_pos`, `follow2_pos`, `head_pos`, `lift`, `velocity_decomposed_odom`.
 
-### 7.3 参考性能（RTX 5090, 32GB）
+### 7.3 Reference Performance (RTX 5090, 32GB)
 
-| 指标 | 参考值 |
+| Metric | Reference value |
 |------|--------|
-| 冷启动（含模型加载） | ~1–2 min |
-| 单次 flow 推理（首次，含 warmup） | ~1.5 s |
-| 单次 flow 推理（warmup 后） | ~0.2–0.3 s |
-| 显存占用 | ~8–12 GB（视 checkpoint 与配置而定） |
+| Cold startup (including model loading) | ~1-2 min |
+| Single flow inference (first call, including warmup) | ~1.5 s |
+| Single flow inference (after warmup) | ~0.2-0.3 s |
+| GPU memory usage | ~8-12 GB (depending on checkpoint and configuration) |
 
-> 以上延迟为开启 `ENABLE_CUDA_GRAPH` + `ENABLE_EXPERIMENTAL_INFERENCE_ENGINE` 后在 RTX 5090 上的实测参考值；关闭加速时稳态延迟约 ~1.5 s。
+> These latency figures are measured reference values on an RTX 5090 with `ENABLE_CUDA_GRAPH` + `ENABLE_EXPERIMENTAL_INFERENCE_ENGINE` enabled; steady-state latency is approximately ~1.5 s with acceleration disabled.
 
-## 8. 常见问题
+## 8. Troubleshooting
 
-### Q1: CUDA 版本不匹配
+### Q1: CUDA Version Mismatch
 
-**现象**：编译 wall-x 或 flash-attn 时报 `CUDA version (13.x) mismatches ... (12.8)`。
+**Symptom**: Compiling wall-x or flash-attn reports `CUDA version (13.x) mismatches ... (12.8)`.
 
-**处理**：在 conda 环境内安装 `cuda-nvcc=12.8`，设置 `CUDA_HOME` 指向该环境，不要用系统 `/usr/local/cuda`（多为 13.x）。
+**Resolution**: Install `cuda-nvcc=12.8` in the conda environment and set `CUDA_HOME` to that environment. Do not use the system `/usr/local/cuda` (usually 13.x).
 
-### Q2: flash-attn 编译失败，缺少头文件
+### Q2: flash-attn Compilation Fails Due to Missing Headers
 
-**现象**：`fatal error: cuda_runtime.h: No such file or directory`。
+**Symptom**: `fatal error: cuda_runtime.h: No such file or directory`.
 
-**处理**：
+**Resolution**:
 
 ```bash
 export CPATH="${CUDA_HOME}/targets/x86_64-linux/include:${CPATH:-}"
 ```
 
-### Q3: 推理报 image token 不匹配
+### Q3: Image Token Mismatch During Inference
 
-**现象**：
+**Symptom**:
 
 ```
 ValueError: Image features and image tokens do not match: tokens: 730, features 768
 ```
 
-**处理**：设置 `ENABLE_FAST_PREPROCESS=false` 并重启服务。
+**Resolution**: Set `ENABLE_FAST_PREPROCESS=false` and restart the service.
 
-### Q4: 服务绑定到错误 Host
+### Q4: Service Binds to the Wrong Host
 
-**现象**：日志显示 `Host: x86_64-conda-linux-gnu`，外部无法连接。
+**Symptom**: Logs show `Host: x86_64-conda-linux-gnu`, and external clients cannot connect.
 
-**处理**：启动前 `export HOST=0.0.0.0`。
+**Resolution**: Run `export HOST=0.0.0.0` before startup.
 
 ### Q5: `ModuleNotFoundError: No module named 'flash_attn'`
 
-**处理**：按 4.5 节安装 flash-attn；不要用 `WALLX_VISION_ATTN_IMPLEMENTATION=sdpa` 绕过，当前 transformers 版本下 sdpa 路径存在兼容问题。
+**Resolution**: Install flash-attn as described in section 4.5. Do not work around this with `WALLX_VISION_ATTN_IMPLEMENTATION=sdpa`; the sdpa path has compatibility issues with the current transformers version.
 
-### Q6: pip 装到了错误环境
+### Q6: pip Installs into the Wrong Environment
 
-**现象**：包装入 pyenv 或系统 Python，conda 环境中 import 失败。
+**Symptom**: Packages are installed into pyenv or system Python, and imports fail in the conda environment.
 
-**处理**：始终使用 `${CONDA_PREFIX}/bin/pip` 或 `${CONDA_PREFIX}/bin/python -m pip`（需先 `conda activate wallx`）。
+**Resolution**: Always use `${CONDA_PREFIX}/bin/pip` or `${CONDA_PREFIX}/bin/python -m pip` (run `conda activate wallx` first).
 
-### Q7: LeRobot 版本不对
+### Q7: Incorrect LeRobot Version
 
-**现象**：数据加载或 norm stats 脚本报 API 不兼容。
+**Symptom**: Data loading or normalization statistics scripts report API incompatibilities.
 
-**处理**：固定使用 `lerobot v0.4.4`，`pip install --no-deps -e .` 安装。
+**Resolution**: Pin to `lerobot v0.4.4` and install with `pip install --no-deps -e .`.
 
-## 9. 与官方 README 的差异摘要
+## 9. Summary of Differences from the Official README
 
-| 官方 README | RTX 5090 推理部署建议 |
+| Official README | RTX 5090 inference deployment recommendation |
 |-------------|----------------------|
-| lerobot commit `c66cd401` | 使用 **v0.4.4** tag |
-| 未强调 flash-attn | **必须安装** flash-attn==2.8.3 |
-| 未说明 CUDA 工具链 | 需 conda 安装 **cuda-nvcc 12.8** 匹配 torch cu128 |
-| 未说明 serving 环境变量 | 5090 上建议 `ENABLE_FAST_PREPROCESS=false`；加速项建议开启 CUDA Graph + 实验性引擎 |
-| `conda create -n wallx` | 若失败，改用 `conda create --prefix <path>` |
+| lerobot commit `c66cd401` | Use the **v0.4.4** tag |
+| Does not emphasize flash-attn | flash-attn==2.8.3 **must be installed** |
+| Does not describe the CUDA toolchain | Install **cuda-nvcc 12.8** through conda to match torch cu128 |
+| Does not describe serving environment variables | On the 5090, use `ENABLE_FAST_PREPROCESS=false`; enable CUDA Graph + the experimental engine for acceleration |
+| `conda create -n wallx` | If it fails, use `conda create --prefix <path>` |
 
-## 10. 最小检查清单
+## 10. Minimal Checklist
 
-部署完成后，按顺序确认：
+After deployment, verify the following in order:
 
-- [ ] `nvidia-smi` 可见 RTX 5090
-- [ ] conda 环境中 `torch` / `flash_attn` / `wall_x` / `lerobot` 均可 import
-- [ ] checkpoint 目录文件齐全，`model.safetensors` 大小正常（Wall-OSS 全量权重约 17GB，视模型规模而定）
-- [ ] 服务启动日志无 ERROR，`/healthz` 返回 `OK`
-- [ ] WebSocket 发送测试 observation 能收到动作响应
-- [ ] 真机/仿真客户端能连上 `ws://<IP>:<PORT>`
+- [ ] `nvidia-smi` detects the RTX 5090
+- [ ] `torch` / `flash_attn` / `wall_x` / `lerobot` all import in the conda environment
+- [ ] The checkpoint directory contains all required files, and `model.safetensors` has the expected size (approximately 17GB for full Wall-OSS weights, depending on model size)
+- [ ] Service startup logs contain no ERROR, and `/healthz` returns `OK`
+- [ ] Sending a test observation over WebSocket returns an action response
+- [ ] The real-robot/simulation client can connect to `ws://<IP>:<PORT>`
