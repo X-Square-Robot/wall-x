@@ -72,13 +72,13 @@ if build_cuda == "1":
 
 release_data = [
     ("share/wall_x/train_configs", ["train_configs/qwen35_posttrain.yml"]),
-    ("share/wall_x/train_configs/assets", ["train_configs/assets/qwen35_ex_normal.json"]),
+    (
+        "share/wall_x/train_configs/assets",
+        ["train_configs/assets/qwen35_ex_normal.json"],
+    ),
     (
         "share/wall_x/docs/qwen35",
-        [
-            str(p.relative_to(ROOT))
-            for p in sorted((ROOT / "docs/qwen35").glob("*.md"))
-        ],
+        [str(p.relative_to(ROOT)) for p in sorted((ROOT / "docs/qwen35").glob("*.md"))],
     ),
     (
         "share/wall_x",

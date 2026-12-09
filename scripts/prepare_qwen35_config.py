@@ -29,7 +29,9 @@ def main():
     args = parser.parse_args()
     checkpoint = args.checkpoint_path.expanduser().resolve()
     dataset = args.dataset_root.expanduser().resolve()
-    norm = args.norm_stats or asset_root() / "train_configs/assets/qwen35_ex_normal.json"
+    norm = (
+        args.norm_stats or asset_root() / "train_configs/assets/qwen35_ex_normal.json"
+    )
     norm = norm.expanduser().resolve()
     for required in [
         checkpoint / "config.json",

@@ -187,10 +187,7 @@ def test_public_posttraining_config_preserves_desktop_training_contract():
     from wall_x.config.loader import load_config
 
     cfg = load_config(
-        str(
-            Path(__file__).resolve().parents[1]
-            / "train_configs/qwen35_posttrain.yml"
-        )
+        str(Path(__file__).resolve().parents[1] / "train_configs/qwen35_posttrain.yml")
     )
     assert len(cfg.data.lerobot_config["sources"]) == 1
     assert all("episodes" not in s for s in cfg.data.lerobot_config["sources"])

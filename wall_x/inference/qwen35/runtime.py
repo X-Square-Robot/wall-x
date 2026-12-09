@@ -20,9 +20,13 @@ SPECIAL_TOKENS = ("<|propri|>", "<|action|>", "<point>", "</point>", "<box>", "<
 def validate_flow_config(config):
     vla = config.vla_config
     if getattr(vla, "cerebellum", None) or getattr(vla, "physical_dynamics", None):
-        raise ValueError("Dual-head checkpoints are not supported by the Qwen3.5 loader")
+        raise ValueError(
+            "Dual-head checkpoints are not supported by the Qwen3.5 loader"
+        )
     if getattr(vla, "refiner", None) and vla.refiner.get("enabled", False):
-        raise ValueError("Refiner checkpoints are outside the Qwen3.5 inference contract")
+        raise ValueError(
+            "Refiner checkpoints are outside the Qwen3.5 inference contract"
+        )
     if config.vision_config.model_type != "qwen3_5":
         raise ValueError("The Qwen3.5 loader requires standard Qwen3.5 vision")
 

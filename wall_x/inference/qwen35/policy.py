@@ -45,7 +45,9 @@ class Policy(BasePolicy):
 
     def _preprocess_obs(self, obs):
         if obs.get("infer_mode", "flow") != "flow":
-            raise ValueError("The Qwen3.5 policy supports continuous Flow inference only")
+            raise ValueError(
+                "The Qwen3.5 policy supports continuous Flow inference only"
+            )
         if obs.get("rtc") or obs.get("prev_action_chunk") is not None:
             raise ValueError("RTC is not supported by the synchronous Qwen3.5 policy")
         views = {}
@@ -85,7 +87,8 @@ class Policy(BasePolicy):
         else:
             result = {"predict_action": output["predict_action"].detach().cpu().numpy()}
         logger.info(
-            "Qwen3.5 inference completed in %.1f ms", (time.perf_counter() - start) * 1000
+            "Qwen3.5 inference completed in %.1f ms",
+            (time.perf_counter() - start) * 1000,
         )
         return result
 
