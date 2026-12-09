@@ -4,3 +4,11 @@ include LICENSE
 include requirements.txt
 include requirements-libero.txt
 recursive-include wall_x/model/core/ops/csrc *.cu *.cuh *.h
+include requirements-qwen35.txt
+recursive-include docs/qwen35 *.md
+
+include requirements-qwen35-training.txt
+include THIRD_PARTY_NOTICES.md
+include train_configs/qwen35_posttrain.yml
+include train_configs/assets/qwen35_ex_normal.json
+exclude train_configs/*.local.yml

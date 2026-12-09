@@ -54,6 +54,10 @@ package installation.
 
 ## Environment Setup
 
+For **Wall-OSS (Qwen3.5)**, follow the dedicated [environment recipe](docs/qwen35/ENVIRONMENT.md)
+before loading the model. It includes the required FLA and causal-conv1d wheels;
+the general setup below does not install that overlay.
+
 Create and activate a conda environment:
 
 ```bash
@@ -199,3 +203,17 @@ If you find WALL-OSS models useful, please cite:
   year    = {2025}
 }
 ```
+
+## Wall-OSS (Qwen3.5) desktop inference and post-training
+
+For the Wall-OSS (Qwen3.5-2B) checkpoint, see the
+[Qwen3.5 inference guide](docs/qwen35/README.md) for checkpoint-local loading,
+desktop serving, and fixed-input numerical validation.
+
+The Qwen3.5 path also provides a [post-training guide](docs/qwen35/POSTTRAINING.md),
+a [pinned environment recipe](docs/qwen35/ENVIRONMENT.md), and
+[release packaging instructions](docs/qwen35/RELEASE.md).
+Use the public config generator and scripts/run_qwen35_training.sh for local
+or DLC training. W&B is optional. The Qwen3.5 path uses SDPA/FLA; set
+WALLX_BUILD_CUDA=0 when installing to skip the separate upstream CUDA extension.
+The upstream default build remains unchanged.

@@ -140,3 +140,14 @@ python scripts/merge_tokenizer.py \
 ```
 
 Most scripts support `--help` for their command-line options.
+
+## Wall-OSS (Qwen3.5) desktop tools
+
+- prepare_qwen35_config.py: create an absolute-path post-training YAML;
+  W&B is opt-in and existing config files are never overwritten.
+- run_qwen35_training.sh: single-node or multi-node torchrun launcher;
+  --dlc maps platform node variables, --dry-run prints the command.
+- check_qwen35.py: fixed-input numerical comparison.
+- check_qwen35_release.py: checkpoint inventory and SHA-256 manifest checks.
+
+See ../docs/qwen35/README.md for supported models and output conventions.

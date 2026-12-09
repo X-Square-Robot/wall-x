@@ -1,0 +1,11 @@
+# Wall-OSS (Qwen3.5) overlay: install AFTER torch/torchvision/torchaudio cu128.
+# Use with requirements.txt; see docs/qwen35/ENVIRONMENT.md.
+# Install the matching causal-conv1d wheel first; see ENVIRONMENT.md.
+# FLA is linear attention, not the optional flash-attn package.
+flash-linear-attention==0.5.2
+fla-core==0.5.2
+causal-conv1d==1.6.2.post1
+einops==0.8.2
+# Pin otherwise unconstrained video/Hub dependencies to the observed runtime.
+av==17.1.0
+huggingface-hub==1.33.0

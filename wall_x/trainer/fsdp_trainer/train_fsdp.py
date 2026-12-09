@@ -126,7 +126,7 @@ def main():
     args = parse_args()
 
     # Redirect logs to files only on the main process to avoid write races.
-    if args.log_to_file:
+    if args.log_to_file and int(os.environ.get("RANK", "0")) == 0:
         import yaml as _yaml
 
         with open(args.config, "r") as f:

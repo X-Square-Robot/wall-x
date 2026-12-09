@@ -769,6 +769,13 @@ class FSDPTrainer(DistributedTrainer):
     def _should_save_checkpoint(self) -> bool:
         """Check if checkpoint should be saved"""
         log = self.cfg.logging
+        # global_step is zero-based here, before the completed-update increment.
+        # A step-limited run must persist its final update even between intervals.
+        if (
+            self.num_training_steps > 0
+            and self.global_step + 1 >= self.num_training_steps
+        ):
+            return True
         return (
             self.global_step >= log.ignore_until_interval
             and self.global_step % log.save_interval == 0
