@@ -2062,13 +2062,9 @@ class Qwen3_5Model(Qwen3_5PreTrainedModel):
         """
         super().__init__(config)
         if config.vision_config.model_type == "qwen3_5_dino_vision":
-            # Import lazily: dino_vision reuses weight-fusion helpers from this
-            # module.  The VLA subclass already dispatches this way; keeping the
-            # base multimodal class symmetric enables VLA -> VLM projection for
-            # qualitative VQA without allocating action experts.
-            from .dino_vision import Qwen3_5DinoVisionModel
-
-            self.visual = Qwen3_5DinoVisionModel(config.vision_config)
+            raise ValueError(
+                "DINO vision checkpoints are not supported by this Qwen3.5 release"
+            )
         else:
             self.visual = Qwen3_5VisionModel._from_config(
                 config.vision_config,

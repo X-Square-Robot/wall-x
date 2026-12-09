@@ -45,8 +45,7 @@ case within absolute tolerance 1e-5. Predictions are expected to change after
 optimizer updates. No robot controller was connected.
 
 These small-batch checks do not establish full 30K convergence, microbatch-4
-capacity or successful 24-GPU training. See VALIDATION.md for release-tool and
-CPU contract checks, separately from GPU/task evaluation.
+capacity or successful 24-GPU training. Run the CPU contract and packaging checks separately from GPU/task evaluation.
 
 ## Maintaining tests
 

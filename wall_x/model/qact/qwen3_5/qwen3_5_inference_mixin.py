@@ -6,8 +6,6 @@ import numpy as np
 import torch
 from torchdiffeq import odeint
 
-from wall_x.model.qact.qwen3_5.runtime.refiner import RefinerConfig, refine
-
 logger = logging.getLogger(__name__)
 
 
@@ -156,23 +154,12 @@ class Qwen3_5VLAInferenceMixin:
     def _refine(
         self, candidate, *, dof_mask, embed_dtype, num_inference_timesteps, run_lm
     ):
-        """Apply the residual refiner if this checkpoint has one."""
-        config = RefinerConfig.from_vla_config(self.config.vla_config)
-        if not config.enabled:
-            return candidate
-        if num_inference_timesteps != config.num_steps:
+        refiner_cfg = getattr(self.config.vla_config, "refiner", None)
+        if isinstance(refiner_cfg, dict) and refiner_cfg.get("enabled", False):
             raise ValueError(
-                f"the refiner was trained on {config.num_steps}-step flow samples "
-                f"but inference integrates {num_inference_timesteps} steps"
+                "Residual refiner checkpoints are not supported by this Qwen3.5 release"
             )
-        return refine(
-            self.model,
-            candidate,
-            dof_mask=dof_mask,
-            embed_dtype=embed_dtype,
-            run_lm=run_lm,
-            config=config,
-        )
+        return candidate
 
     @staticmethod
     def _clear_linear_attention_states(cache) -> None:
@@ -546,10 +533,7 @@ class Qwen3_5VLAInferenceMixin:
         # bit-identical (positional_masks stays None, no per-token tau, no pins).
         rtc_delay = int(max(0, min(int(inference_delay or 0), int(action_horizon))))
         use_rtc = rtc_delay > 0 and prefix_actions is not None
-        if use_rtc and RefinerConfig.from_vla_config(self.config.vla_config).enabled:
-            # The residual would move the pinned prefix, and the refiner never
-            # saw RTC candidates.
-            raise ValueError("the residual refiner does not support RTC inference")
+
         if use_rtc and attention_mask is None:
             # The asymmetric RTC attention is injected via the joint 2D mask,
             # which only runs when an attention_mask is present (see

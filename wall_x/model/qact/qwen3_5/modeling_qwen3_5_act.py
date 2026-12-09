@@ -19,7 +19,6 @@ from wall_x.model.qact.qwen3_5.configuration_qwen3_5 import (
     Qwen3_5Config,
     Qwen3_5TextConfig,
 )
-from wall_x.model.qact.qwen3_5.dino_vision import Qwen3_5DinoVisionModel
 from wall_x.model.qact.qwen3_5.modeling_qwen3_5 import (
     Qwen3_5AdaptiveRMSNorm,
     Qwen3_5DynamicCache,
@@ -56,7 +55,6 @@ from wall_x.model.qact.qwen3_5.runtime.attention.selector import (
 from wall_x.model.qact.qwen3_5.runtime.ops.packed_position_ids import (
     packed_position_ids,
 )
-from wall_x.model.qact.qwen3_5.runtime.refiner import RefinerConfig, install_twins
 from wall_x.model.qact.qwen3_5.runtime.vla_mixin import (
     ActionGenerationMixin,
     ActionModelMixMin,
@@ -717,7 +715,9 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
     def __init__(self, config, use_selective_recompute: bool = False):
         super(Qwen3_5Model, self).__init__(config)
         if config.vision_config.model_type == "qwen3_5_dino_vision":
-            self.visual = Qwen3_5DinoVisionModel(config.vision_config)
+            raise ValueError(
+                "DINO vision checkpoints are not supported by this Qwen3.5 release"
+            )
         elif isinstance(config.vision_config, Qwen3_5VLAVisionConfig):
             self.visual = Qwen3_5VLAVisionModel._from_config(
                 config.vision_config,
@@ -1256,10 +1256,11 @@ class Qwen3_5_VLAForConditionalGeneration(
         self.model.action_token_id_set = self.action_token_id_set
 
         self.post_init()
-        if RefinerConfig.from_vla_config(config.vla_config).enabled:
-            # Built with the model so that checkpoint twin weights load into
-            # them like any other parameter.
-            install_twins(self.model)
+        refiner_cfg = getattr(config.vla_config, "refiner", None)
+        if isinstance(refiner_cfg, dict) and refiner_cfg.get("enabled", False):
+            raise ValueError(
+                "Residual refiner checkpoints are not supported by this Qwen3.5 release"
+            )
 
     def set_normalizer(self, normalizer_action, normalizer_propri):
         self.action_preprocessor.set_normalizer(normalizer_action, normalizer_propri)
