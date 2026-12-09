@@ -17,6 +17,19 @@ logger = logging.getLogger(__name__)
 SPECIAL_TOKENS = ("<|propri|>", "<|action|>", "<point>", "</point>", "<box>", "</box>")
 
 
+def validate_special_token_ids(tokenizer) -> list[int]:
+    """Verify the six VLA special tokens are registered as contiguous valid IDs."""
+    token_ids = tokenizer.convert_tokens_to_ids(list(SPECIAL_TOKENS))
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    if (
+        any(tid is None or tid < 0 or tid == unk_id for tid in token_ids)
+        or len(set(token_ids)) != len(SPECIAL_TOKENS)
+        or token_ids != list(range(token_ids[0], token_ids[0] + len(SPECIAL_TOKENS)))
+    ):
+        raise ValueError(f"Unexpected Qwen3.5 special-token IDs: {token_ids}")
+    return token_ids
+
+
 def validate_flow_config(config):
     vla = config.vla_config
     if getattr(vla, "cerebellum", None) or getattr(vla, "physical_dynamics", None):
@@ -73,10 +86,7 @@ class Runtime(FlowMethods):
                 f"Expected Qwen3VLProcessor, got {type(self.processor).__name__}"
             )
         self.processor.tokenizer.add_tokens(list(SPECIAL_TOKENS))
-        token_ids = self.processor.tokenizer.convert_tokens_to_ids(list(SPECIAL_TOKENS))
-        # The six shared VLA tokens precede the private AR vocabulary in Qwen3.5.
-        if token_ids != list(range(248077, 248083)):
-            raise ValueError(f"Unexpected Qwen3.5 special-token IDs: {token_ids}")
+        validate_special_token_ids(self.processor.tokenizer)
         self.processor.tokenizer.padding_side = config.data_config.padding_side
         self.tokenizer_mixin = None
         self.action_mapper = None

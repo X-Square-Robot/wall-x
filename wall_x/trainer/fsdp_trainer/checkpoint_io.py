@@ -170,6 +170,22 @@ def save_checkpoint(
         )
 
 
+def _to_yaml_safe(value):
+    """Convert PathLike, tuple, set, and numpy scalars so yaml.safe_dump never fails."""
+    if isinstance(value, os.PathLike):
+        return os.fspath(value)
+    if isinstance(value, dict):
+        return {k: _to_yaml_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_to_yaml_safe(v) for v in value]
+    if hasattr(value, "item") and callable(value.item):
+        try:
+            return value.item()
+        except Exception:
+            pass
+    return value
+
+
 def _save_training_checkpoint_metadata(
     *,
     ckpt_path: str,
@@ -210,7 +226,11 @@ def _save_training_checkpoint_metadata(
     with open(os.path.join(ckpt_path, "config.yml"), "w") as f:
         # Layout dictionaries define action channel order; never alphabetize them.
         yaml.safe_dump(
-            config, f, default_flow_style=False, allow_unicode=True, sort_keys=False
+            _to_yaml_safe(config),
+            f,
+            default_flow_style=False,
+            allow_unicode=True,
+            sort_keys=False,
         )
 
     model_cfg = _dict_section(config, "model")

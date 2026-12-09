@@ -9,7 +9,12 @@ import numpy as np
 import torch
 from torch.utils.data import ConcatDataset, DataLoader, DistributedSampler
 
-from wall_x.data.backends.lerobot.loader import PreprocessedDataset
+from wall_x.data.backends.lerobot.loader import (
+    RELATIVE_KEYWORD,
+    RELATIVE_SKIP_KEYS,
+    ROTATION_KEYWORD,
+    _compute_delta_from_state_and_abs_rot,
+)
 from wall_x.inference.qwen35.dataset_v2 import (
     build_inference_data_config,
     normalize_dataset_config_for_inference,
@@ -20,12 +25,73 @@ from wall_x.inference.qwen35.infer_config import InferConfig
 
 logger = logging.getLogger(__name__)
 
+# Body channels unavailable on desktop-only dual-arm datasets.
+_DESKTOP_MASKED_BODY_KEYS = frozenset({"velocity_decomposed", "height", "head_actions"})
+
+
+def convert_actions_to_relative(
+    action: np.ndarray,
+    agent_pos: np.ndarray,
+    dof_config: dict[str, int],
+) -> np.ndarray:
+    """Convert an absolute action chunk to deltas relative to current agent_pos."""
+    action = np.asarray(action, dtype=np.float64)
+    agent_pos = np.asarray(agent_pos, dtype=np.float64)
+    if action.ndim == 1:
+        action = action[np.newaxis, :]
+    if agent_pos.ndim > 1:
+        agent_pos = agent_pos.reshape(-1)
+
+    parts = []
+    cur = 0
+    for key, dim in dof_config.items():
+        if key in RELATIVE_SKIP_KEYS:
+            continue
+        dim = int(dim)
+        action_clip = action[:, cur : cur + dim]
+        agent_pos_clip = agent_pos[cur : cur + dim]
+        if RELATIVE_KEYWORD not in key:
+            parts.append(action_clip)
+        elif ROTATION_KEYWORD in key:
+            parts.append(
+                _compute_delta_from_state_and_abs_rot(
+                    action_clip.astype(np.float64),
+                    agent_pos_clip.astype(np.float64),
+                )
+            )
+        else:
+            parts.append(action_clip - agent_pos_clip[np.newaxis, :])
+        cur += dim
+
+    if not parts:
+        return action.astype(np.float32)
+    return np.concatenate(parts, axis=1).astype(np.float32)
+
+
+def build_desktop_active_mask(layout_config: dict[str, int]) -> np.ndarray:
+    """Return boolean channel mask (True for arm channels, False for desktop-masked body channels)."""
+    mask_parts = []
+    for key, dim in layout_config.items():
+        active = key not in _DESKTOP_MASKED_BODY_KEYS
+        mask_parts.append(np.full(int(dim), active, dtype=bool))
+    if not mask_parts:
+        raise ValueError("Channel layout config must not be empty")
+    return np.concatenate(mask_parts, axis=0)
+
 
 def split_episodes(episodes, ratio, seed):
     episodes = np.asarray(episodes, dtype=np.int64)
-    if len(episodes) < 2 or len(np.unique(episodes)) != len(episodes):
-        raise ValueError("Each source needs at least two distinct episodes")
+    if len(episodes) == 0 or len(np.unique(episodes)) != len(episodes):
+        raise ValueError("Each source needs distinct episodes")
+    if not (0.0 < ratio <= 1.0):
+        raise ValueError("train_test_split must be in (0.0, 1.0]")
     order = np.random.default_rng(seed).permutation(episodes)
+    if ratio == 1.0:
+        return order.tolist(), []
+    if len(episodes) < 2:
+        raise ValueError(
+            "Splitting into train and validation requires at least two episodes"
+        )
     split = int(len(order) * ratio)
     if not 0 < split < len(order):
         raise ValueError("Episode split must leave nonempty train and validation sets")
@@ -87,8 +153,12 @@ class FlowCollator:
             "action_symbol": "<|action|>",
         }.items():
             setattr(self.flow, name, value)
-        self.relative = object.__new__(PreprocessedDataset)
-        self.relative._dof_config = cfg.task.dof_config
+        self.dof_config = dict(cfg.task.dof_config)
+        self.agent_pos_config = dict(cfg.task.agent_pos_config)
+        self.action_dim = sum(int(d) for d in self.dof_config.values())
+        self.state_dim = sum(int(d) for d in self.agent_pos_config.values())
+        self.active_action_mask = build_desktop_active_mask(self.dof_config)
+        self.active_state_mask = build_desktop_active_mask(self.agent_pos_config)
         self.camera_keys = cfg.data.key_mappings["camera"]
         self.state_key = cfg.data.key_mappings["state"]
         self.action_key = cfg.data.key_mappings["action"]
@@ -100,30 +170,34 @@ class FlowCollator:
     def __call__(self, samples):
         observations, prefixes, postfixes, targets, masks = [], [], [], [], []
         for sample in samples:
-            state = np.asarray(sample[self.state_key], dtype=np.float32).reshape(1, 26)
+            state = np.asarray(sample[self.state_key], dtype=np.float32).reshape(
+                1, self.state_dim
+            )
             action = np.asarray(sample[self.action_key], dtype=np.float32)
             if (
-                action.shape != (self.horizon, 26)
-                or not np.isfinite(state[:, :20]).all()
-                or not np.isfinite(action[:, :20]).all()
+                action.shape != (self.horizon, self.action_dim)
+                or not np.isfinite(state[:, self.active_state_mask]).all()
+                or not np.isfinite(action[:, self.active_action_mask]).all()
             ):
                 raise ValueError(
-                    "Expected 26D state and horizon x 26 actions with finite first 20 arm channels"
+                    f"Expected {self.state_dim}D state and {self.horizon}x{self.action_dim} "
+                    "actions with finite active arm channels"
                 )
             # Converted desktop datasets use NaN for unavailable body actions.
             # Fill only masked body fields; invalid arm measurements remain errors.
             state, action = state.copy(), action.copy()
-            state[:, 20:] = 0
-            action[:, 20:] = 0
-            target = self.relative._to_relative_action(action, state)
-            state_mask = np.ones_like(state)
-            state_mask[:, 20:] = 0  # Desktop arms only: no base/lift/head observation.
-            mask = np.ones((self.horizon, 26), dtype=np.float32)
-            mask[:, 20:] = 0
+            state[:, ~self.active_state_mask] = 0.0
+            action[:, ~self.active_action_mask] = 0.0
+            target = convert_actions_to_relative(action, state, self.dof_config)
+            target[:, ~self.active_action_mask] = 0.0
+            state_mask = np.zeros((1, self.state_dim), dtype=np.float32)
+            state_mask[:, self.active_state_mask] = 1.0
+            mask = np.zeros((self.horizon, self.action_dim), dtype=np.float32)
+            mask[:, self.active_action_mask] = 1.0
             # Padding repeats boundary actions; do not train on those repetitions.
             padding = sample.get(self.action_key + "_is_pad")
             if padding is not None:
-                mask[np.asarray(padding, dtype=bool)] = 0
+                mask[np.asarray(padding, dtype=bool)] = 0.0
             observation = {
                 "robot_state_action_data": SimpleNamespace(
                     agent_pos=state,
@@ -216,8 +290,10 @@ def build_training_data(
         raise ValueError("Qwen3.5 training requires data.lerobot_config.sources")
     train_sets, val_sets = [], []
     for source in sources:
-        root = str(Path(source["root"]).resolve())
-        metadata = LeRobotDatasetMetadata(repo_id=root, root=root)
+        root_path = Path(source["root"]).resolve()
+        root = str(root_path)
+        local_repo_id = root_path.name
+        metadata = LeRobotDatasetMetadata(repo_id=local_repo_id, root=root)
         episodes = source.get("episodes", list(range(metadata.total_episodes)))
         train_eps, val_eps = split_episodes(
             episodes, cfg.data.train_test_split, cfg.hyperparams.seed
@@ -234,20 +310,30 @@ def build_training_data(
             ]
         }
         # LeRobot opens video targets lazily. Source datasets are never rewritten.
-        for destination, indices in ((train_sets, train_eps), (val_sets, val_eps)):
-            destination.append(
+        train_sets.append(
+            LeRobotDataset(
+                repo_id=local_repo_id,
+                root=root,
+                episodes=train_eps,
+                delta_timestamps=deltas,
+                video_backend="pyav",
+            )
+        )
+        if val_eps:
+            val_sets.append(
                 LeRobotDataset(
-                    repo_id=root,
+                    repo_id=local_repo_id,
                     root=root,
-                    episodes=indices,
+                    episodes=val_eps,
                     delta_timestamps=deltas,
                     video_backend="pyav",
                 )
             )
     collator = FlowCollator(cfg, processor, normalizer_action, normalizer_propri)
+    val_dataset = ConcatDataset(val_sets) if val_sets else None
     data = TrainingData(
         ConcatDataset(train_sets),
-        ConcatDataset(val_sets),
+        val_dataset,
         collator,
         cfg,
         rank,

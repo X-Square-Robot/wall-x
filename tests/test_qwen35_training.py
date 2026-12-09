@@ -6,8 +6,11 @@ import numpy as np
 import pytest
 import torch
 
-from wall_x.data.backends.lerobot.loader import PreprocessedDataset
-from wall_x.model.qact.qwen3_5.training_data import FlowCollator, split_episodes
+from wall_x.model.qact.qwen3_5.training_data import (
+    FlowCollator,
+    build_desktop_active_mask,
+    split_episodes,
+)
 
 
 def test_episode_split_has_no_leakage_and_is_reproducible():
@@ -18,10 +21,19 @@ def test_episode_split_has_no_leakage_and_is_reproducible():
     assert (train, held) == split_episodes(range(1196), 0.95, 10222)
 
 
-@pytest.mark.parametrize("episodes,ratio", [([0], 0.95), ([0, 0], 0.5), ([0, 1], 1.0)])
+@pytest.mark.parametrize(
+    "episodes,ratio",
+    [([], 1.0), ([0], 0.95), ([0, 0], 0.5), ([0, 1], 0.0), ([0, 1], 1.1)],
+)
 def test_invalid_episode_split_fails(episodes, ratio):
     with pytest.raises(ValueError):
         split_episodes(episodes, ratio, 1)
+
+
+def test_episode_split_allows_full_training_ratio():
+    train, held = split_episodes([0, 1, 2], 1.0, 42)
+    assert sorted(train) == [0, 1, 2]
+    assert held == []
 
 
 def test_collator_converts_absolute_actions_and_masks_padding():
@@ -42,8 +54,7 @@ def test_collator_converts_absolute_actions_and_masks_padding():
         get_text_for_action=lambda task: (task, ""),
         config=SimpleNamespace(data_config=SimpleNamespace(max_seq_length=780)),
     )
-    collator.relative = object.__new__(PreprocessedDataset)
-    collator.relative._dof_config = {
+    layout = {
         "master_left_ee_cartesian_pos_relative": 3,
         "master_left_ee_rotation_6D_relative": 6,
         "master_left_gripper": 1,
@@ -54,6 +65,12 @@ def test_collator_converts_absolute_actions_and_masks_padding():
         "height": 1,
         "head_actions": 2,
     }
+    collator.dof_config = layout
+    collator.agent_pos_config = layout
+    collator.action_dim = sum(layout.values())
+    collator.state_dim = sum(layout.values())
+    collator.active_action_mask = build_desktop_active_mask(layout)
+    collator.active_state_mask = build_desktop_active_mask(layout)
     collator.camera_keys = {"camera": "face_view"}
     collator.state_key, collator.action_key = "state", "action"
     collator.instruction, collator.horizon, collator.noise = "place", 2, {}
@@ -237,3 +254,22 @@ def test_file_logging_is_owned_by_global_rank_zero(
     with pytest.raises(RuntimeError, match="stop before CUDA initialization"):
         entry.main()
     assert len(opened) == expected_files
+
+
+def test_checkpoint_writer_handles_path_tuple_and_numpy_scalars(tmp_path):
+    import yaml
+
+    from wall_x.trainer.fsdp_trainer.checkpoint_io import _to_yaml_safe
+
+    raw = {
+        "path": tmp_path / "model",
+        "betas": (0.9, 0.95),
+        "scale": np.float32(1.5),
+        "steps": np.int64(10),
+    }
+    dumped = yaml.safe_dump(_to_yaml_safe(raw), sort_keys=False)
+    loaded = yaml.safe_load(dumped)
+    assert loaded["path"] == str(tmp_path / "model")
+    assert loaded["betas"] == [0.9, 0.95]
+    assert loaded["scale"] == pytest.approx(1.5)
+    assert loaded["steps"] == 10

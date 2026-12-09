@@ -145,7 +145,7 @@ class Normalizer(nn.Module):
         instance.min_key = "min"
         instance.delta_key = "delta"
 
-        ckpt = torch.load(ckpt_path, map_location="cpu")
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
 
         for key, value in ckpt.items():
             # parse key: "min.robot_name" -> prefix="min", name="robot_name"

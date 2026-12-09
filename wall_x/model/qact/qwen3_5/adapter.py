@@ -7,9 +7,9 @@ from safetensors import safe_open
 from safetensors.torch import load_file
 
 from wall_x.inference.qwen35.runtime import (
-    SPECIAL_TOKENS,
     load_flow_weights,
     validate_flow_config,
+    validate_special_token_ids,
 )
 from wall_x.model.registry import register_model
 from wall_x.trainer.adapters.vla_model_adapter import VLAdapter
@@ -35,9 +35,7 @@ class Qwen3_5Adapter(VLAdapter):
         result = super().load_processor(action_statistic_dof)
         processor = result["processor"]
         processor.tokenizer.padding_side = self.cfg.data.padding_side
-        ids = processor.tokenizer.convert_tokens_to_ids(list(SPECIAL_TOKENS))
-        if ids != list(range(248077, 248083)):
-            raise ValueError(f"Unexpected Qwen3.5 VLA token IDs: {ids}")
+        validate_special_token_ids(processor.tokenizer)
         return result
 
     def build_model_config(self):
@@ -108,5 +106,5 @@ class Qwen3_5Adapter(VLAdapter):
         )
 
     def init_validation(self, *args, **kwargs):
-        # This bounded chain test uses training loss; open-loop validation is separate.
+        # Open-loop evaluation is run separately from FSDP training.
         pass
