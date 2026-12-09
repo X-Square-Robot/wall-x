@@ -402,7 +402,7 @@ class Qwen3_5_VLA_Attention(nn.Module):
         # Fused VLA qkv-norm-replace: one op splits q/gate/k/v, applies the
         # zero-centered q/k RMSNorm (raw norm weights; the +1 is added inside),
         # and replaces the action-token rows with the action expert's, emitting a
-        # FlashMask-friendly layout. `qkv_norm_replace` dispatches to the external_accel
+        # FlashMask-friendly layout. `qkv_norm_replace` dispatches to the compiled CUDA extension
         # kernel when available (and CUDA), else the PyTorch fallback in ops —
         if (
             action_layout is not None
@@ -640,13 +640,13 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
         A = torch.empty(self.num_v_heads).uniform_(0, 16).clamp_(min=1e-4)
         self.A_log = nn.Parameter(torch.log(A))
 
-        # Prefer external_accel fused gated RMSNorm (Qwen3_5RMSNormGated → gated_rmsnorm
+        # Prefer compiled CUDA extension fused gated RMSNorm (Qwen3_5RMSNormGated → gated_rmsnorm
         # op). fla's FusedRMSNormGated only when explicitly requested + available.
-        # Capability chain: external_accel gated_rmsnorm when the loaded build
+        # Capability chain: compiled CUDA extension gated_rmsnorm when the loaded build
         # provides it; otherwise fla's fused kernel when installed; otherwise
         # the wrapper's PyTorch fallback. No switches — availability decides.
         _use_fla_gated = (
-            FusedRMSNormGated is not None and not gated_rmsnorm_op.has_external_accel()
+            FusedRMSNormGated is not None and not gated_rmsnorm_op.has_cuda_kernel()
         )
         self.norm = (
             Qwen3_5RMSNormGated(self.head_v_dim, eps=self.layer_norm_epsilon)

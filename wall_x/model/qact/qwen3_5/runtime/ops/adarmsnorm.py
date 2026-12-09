@@ -29,7 +29,7 @@ class AdaRMSNormOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "adarmsnorm"
 
     def _pytorch_fallback(self, x, modulation, eps=1e-6):

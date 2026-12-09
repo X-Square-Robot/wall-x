@@ -176,7 +176,7 @@ class SpatialMergeMLPProjector(nn.Module):
 class _DinoRopeHalfPadded(nn.Module):
     """Wraps DINOv3ViTRotaryEmbedding for the fused-rope attention path.
 
-    Emits fp32 HALF-dim cos/sin (the external_accel rope convention: the stock
+    Emits fp32 HALF-dim cos/sin (the compiled CUDA extension rope convention: the stock
     DINOv3 tables are ``angles.tile(2)`` = [freqs, freqs], so the first half
     is the compact form) with ``num_prefix_tokens`` identity rows (cos=1,
     sin=0) prepended: the fused kernel then rotates every token, and
@@ -207,7 +207,7 @@ class _DinoRopeHalfPadded(nn.Module):
 
 
 class DinoFusedRopeAttention(_dinov3.DINOv3ViTAttention):
-    """DINOv3 attention with a fused qkv GEMM and the fused external_accel rope.
+    """DINOv3 attention with a fused qkv GEMM and the fused compiled CUDA extension rope.
 
     Structural merges (math unchanged vs stock DINOv3ViTAttention):
       * q/k/v projections collapse into one ``qkv_proj`` GEMM emitting
@@ -567,7 +567,7 @@ class Qwen3_5DinoVisionModel(nn.Module):
             getattr(config.encoder_config, "num_register_tokens", 0)
         )
 
-        # Fused-rope surgery: give every layer the external_accel rope.full attention
+        # Fused-rope surgery: give every layer the compiled CUDA extension rope.full attention
         # and make the rotary module emit the half-dim prefix-padded tables it
         # consumes. The original projection Linears are reused by reference
         # (identical parameter names/objects), so external weight loading and

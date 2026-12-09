@@ -13,7 +13,9 @@ import torch
 parser = argparse.ArgumentParser()
 parser.add_argument("--checkpoint-path", required=True)
 parser.add_argument("--output", required=True)
-parser.add_argument("--reference-repo", help="Optional unmodified 0d5d6da checkout")
+parser.add_argument(
+    "--reference-repo", help="Optional reference checkout for parity comparison"
+)
 parser.add_argument("--compare", help="NPZ produced by the reference model")
 parser.add_argument("--device", default="cuda:0")
 parser.add_argument("--cases", type=int, default=3)

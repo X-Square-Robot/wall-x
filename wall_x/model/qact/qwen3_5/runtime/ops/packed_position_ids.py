@@ -105,7 +105,7 @@ def packed_position_ids(
     block_attention = attention_mask[source_rows, source_cols].long() * valid_long
     # There is no packing-specific fused kernel contract yet. Force the known
     # correct PyTorch implementation instead of letting the generic proxy bind
-    # permanently to a CUDA-only external_accel function after its first call.
+    # permanently to a CUDA-only compiled CUDA extension function after its first call.
     block_positions, _ = qwen35_get_rope_index.call_with_backend(
         "pytorch",
         block_input_ids.contiguous(),

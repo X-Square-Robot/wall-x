@@ -18,7 +18,7 @@ class Qwen35GetRopeIndexOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "qwen35_get_rope_index"
 
     def _pytorch_fallback(

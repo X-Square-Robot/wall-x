@@ -31,7 +31,7 @@ class RoPEOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "rope"
 
     def _get_cuda_kernel(self):
@@ -85,25 +85,25 @@ class RoPEOp(OpsProxy):
         """Partial-rotary RoPE that also emits the pass-through part.
 
         Fuses the rotary-prefix rotation and the pass-through copy into a single
-        external_accel kernel, avoiding the Python-side ``torch.cat([rotated, pass])``.
+        compiled CUDA extension kernel, avoiding the Python-side ``torch.cat([rotated, pass])``.
         q/k are the FULL head tensors ([..., head_dim]); cos/sin are the compact
         half-dim (rotary_dim // 2). Falls back to slice + rope + cat when the
-        external_accel ``.full`` kernel is unavailable.
+        compiled CUDA extension ``.full`` kernel is unavailable.
         """
         if self._resolved_fn is None:
             self._resolve()
-        # external_accel rope_full fuses the rotary-prefix rotation and pass-through
+        # compiled CUDA extension rope_full fuses the rotary-prefix rotation and pass-through
         # copy into one kernel. Verified numerically equal to a pure-PyTorch
         # partial-rotary reference (bf16 tolerance). Used whenever the loaded
-        use_external_accel_full = hasattr(self._resolved_fn, "full")
-        if use_external_accel_full:
+        use_cuda_op_full = hasattr(self._resolved_fn, "full")
+        if use_cuda_op_full:
             try:
                 return self._resolved_fn.full(
                     q, k, cos, sin, interleave=interleave, rotary_dim=rotary_dim
                 )
             except Exception as exc:
                 logger.warning(
-                    "RoPEOp.full: external_accel path failed (%s); using PyTorch fallback",
+                    "RoPEOp.full: compiled CUDA extension path failed (%s); using PyTorch fallback",
                     exc,
                 )
         return self._pytorch_full_fallback(
@@ -181,7 +181,7 @@ class MRoPEOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "m_rope"
 
     def _get_cuda_kernel(self):
@@ -207,7 +207,7 @@ class MRoPEOp(OpsProxy):
     ):
         cos = cos.float()
         sin = sin.float()
-        # Double cos/sin along last dim (matching external_accel kernel's internal behavior)
+        # Double cos/sin along last dim (matching compiled CUDA extension kernel's internal behavior)
         cos = torch.cat((cos, cos), dim=-1)
         sin = torch.cat((sin, sin), dim=-1)
         # List concatenation: [16,24,24] -> [16,24,24,16,24,24] (NOT element-wise multiply)
@@ -277,7 +277,7 @@ class RotPosEmbOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "rot_pos_emb"
 
     def _get_cuda_kernel(self):
@@ -294,7 +294,7 @@ class RotPosEmbOp(OpsProxy):
     def _pytorch_fallback(
         self, inv_freq, grid_thw, spatial_merge_size, total_output_tokens=None
     ):
-        # total_output_tokens lets the external_accel backend skip a GPU->CPU sync;
+        # total_output_tokens lets the compiled CUDA extension backend skip a GPU->CPU sync;
         # the PyTorch fallback derives sizes from grid_thw directly.
         del total_output_tokens
         if inv_freq.dtype != torch.float32:

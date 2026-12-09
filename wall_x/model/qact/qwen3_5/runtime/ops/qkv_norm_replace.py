@@ -5,12 +5,12 @@ zero-centered q/k RMSNorm (raw norm weights; the `+1` is added here), and
 replaces the action-token rows of each batch with the action expert's values,
 emitting a FlashMask-friendly layout.
 
-``qkv_norm_replace`` dispatches by capability: the fused external_accel kernel when it
+``qkv_norm_replace`` dispatches by capability: the fused compiled CUDA extension kernel when it
 is available and the inputs are on CUDA, otherwise the self-contained PyTorch
 fallback in this module. The fallback is the code path the open-source export
-runs (it ships without external_accel) and is what the bitexact test exercises.
+runs (it ships without compiled CUDA extension) and is what the bitexact test exercises.
 
-Input layout (matches the kernel, per external_accel ``_check_inputs``):
+Input layout (matches the kernel, per compiled CUDA extension ``_check_inputs``):
 ``text_qkv`` / ``action_qkv`` are ``[B, S, C]`` with
 ``C = (num_heads*2 + num_key_value_heads*2) * head_dim`` laid out as
 ``[q|gate head-interleaved (H*2D)] [key (Hkv*D)] [value (Hkv*D)]``; within each
@@ -110,7 +110,7 @@ def qkv_norm_replace_pytorch(
 def qkv_norm_replace(*args, **kwargs):
     """Capability-dispatched fused qkv norm-replace.
 
-    Uses the external_accel kernel when it is available and the fused qkv tensor is on
+    Uses the compiled CUDA extension kernel when it is available and the fused qkv tensor is on
     CUDA; otherwise runs :func:`qkv_norm_replace_pytorch`.
     """
     text_qkv = args[0] if args else kwargs["text_qkv"]

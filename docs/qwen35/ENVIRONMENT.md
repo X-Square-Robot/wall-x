@@ -1,13 +1,8 @@
 # Wall-OSS (Qwen3.5) environment
 
 Use a new Linux x86_64 environment for the Qwen3.5 desktop SDPA/AdamW path.
-The inference recipe was installed into a new isolated environment on 2026-12-08
-and loaded the standard-vision Qwen3.5 checkpoint. See
-[FRESH_INSTALL_VALIDATION.md](FRESH_INSTALL_VALIDATION.md) for results and limits.
-The optional desktop training overlay (`requirements-qwen35-training.txt` plus
-`lerobot==0.4.4 --no-deps`) was also installed into the same isolated
-environment and verified with a 2-step single-GPU FSDP2 training, checkpoint
-save, and offline reload check (see [FRESH_INSTALL_VALIDATION.md](FRESH_INSTALL_VALIDATION.md)).
+Install the inference dependencies first, then optionally layer the desktop
+LeRobot training-reader dependencies in the same environment.
 
 ## Reference versions
 
@@ -95,8 +90,8 @@ Allow sufficient space for several GiB of CUDA downloads and installed packages.
 The recipe keeps downloads and package-installation temporary files under
 `RELEASE_WORK`. Conda environment and package-cache locations also need free space.
 JIT caches and runtime compiler scratch use a separate **local** directory:
-the fresh validation encountered `OSError: [Errno 116] Stale file handle`
-during Triton compilation with a cache on CPFS. Re-export the local cache
+shared filesystems can trigger `OSError: [Errno 116] Stale file handle`
+during Triton kernel compilation. Re-export the local cache
 variables in every serving or training job. Reusing a validated local cache
 avoids repeated compilation; the fresh test starts with an empty directory.
 
@@ -245,31 +240,4 @@ for line in sorted(
 PY
 ```
 
-Audit evidence is kept outside the repository in an external
-`$RELEASE_WORK/environment/` directory:
-
-- **Passed in the existing environment:** LeRobot imports, synthetic MP4
-  encode/decode, and the first sample of each of two desktop datasets: three
-  finite camera tensors, 26D state, and 32x26 actions with finite first 20 arm
-  channels. Repeated with optional support/robot/simulator imports blocked.
-  Evidence: `existing-smoke.log`, `existing-minimal-smoke-retry.log`.
-- **Passed:** `WALLX_BUILD_CUDA=0 python setup.py --name` and requirement-pin
-  checks. This tests the metadata path, not wheel installation or CUDA builds.
-  Evidence: `setup-skip-metadata.log`, `requirements-pin-validation.txt`.
-- **Fresh CPU attempt incomplete:** an isolated venv obtained its own
-  torch 2.10.0+cpu and torchvision 0.25.0+cpu wheels, but supporting dependency
-  installation was stopped after slow downloads. No fresh LeRobot import,
-  dataset-read or full-environment success is claimed.
-  Evidence: `fresh-cpu-install-pinned.log`, `fresh-cpu-status.json`.
-- Exact inspected metadata and video-library versions are retained in
-  `installed-metadata.json`, `existing-pip-check.txt` and `video-runtime.json`.
-
-The earlier audit above did not perform fresh GPU provisioning, a CUDA
-extension build, a full video scan or a training run. Subsequent fresh GPU
-inference installation, checkpoint loading, and 2-step training-overlay
-validation evidence are recorded in
-[FRESH_INSTALL_VALIDATION.md](FRESH_INSTALL_VALIDATION.md).
-The reference environment was not modified. Existing training/inference results are described in
-[TRAINING.md](TRAINING.md) and [VALIDATION.md](VALIDATION.md), separately from
-fresh-environment validation. Use [POSTTRAINING.md](POSTTRAINING.md) for launch
-and checkpoint instructions.
+See [POSTTRAINING.md](POSTTRAINING.md) and [TRAINING.md](TRAINING.md) for training launch and checkpoint instructions.

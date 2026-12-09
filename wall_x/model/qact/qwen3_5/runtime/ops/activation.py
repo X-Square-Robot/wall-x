@@ -19,7 +19,7 @@ class SiluAndMulOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "silu_and_mul"
 
     def _pytorch_fallback(self, input1, input2=None, inplace=False):

@@ -2,7 +2,7 @@
 
 Model code calls :func:`pack_gated_delta_qkv` / :func:`preprocess_gated_delta_inputs`
 and stays oblivious to which backend runs. Backend selection is capability-based
-and lives entirely here: the fused external_accel kernels are used when the loaded
+and lives entirely here: the fused compiled CUDA extension kernels are used when the loaded
 build provides them (and inputs are CUDA), otherwise the pure-PyTorch
 ``*_pytorch`` fallbacks in this module run (also what the open-source export
 ships and what the bitexact test exercises).
@@ -22,20 +22,18 @@ import torch.nn.functional as F
 from wall_x.model.qact.qwen3_5.runtime.ops.base import load_kernels
 
 _kernels = load_kernels()
-_external_accel_pack = getattr(_kernels, "gated_delta_post_conv_pack", None)
-_external_accel_preprocess = getattr(
-    _kernels, "gated_delta_post_conv_pack_preprocess", None
-)
+_cuda_op_pack = getattr(_kernels, "gated_delta_post_conv_pack", None)
+_cuda_op_preprocess = getattr(_kernels, "gated_delta_post_conv_pack_preprocess", None)
 
 
 def gated_delta_pack_available(reference_tensor: torch.Tensor) -> bool:
     """True iff the fused pack kernel can run for tensors like *reference_tensor*."""
-    return _external_accel_pack is not None and reference_tensor.is_cuda
+    return _cuda_op_pack is not None and reference_tensor.is_cuda
 
 
 def gated_delta_preprocess_available(reference_tensor: torch.Tensor) -> bool:
     """True iff the fused preprocess kernel can run for *reference_tensor*."""
-    return _external_accel_preprocess is not None and reference_tensor.is_cuda
+    return _cuda_op_preprocess is not None and reference_tensor.is_cuda
 
 
 def pack_gated_delta_qkv_pytorch(
@@ -90,8 +88,8 @@ def pack_gated_delta_qkv(
     seq_len: int,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Split post-conv mixed_qkv into per-head q/k/v (fused kernel or PyTorch)."""
-    if _external_accel_pack is not None and mixed_qkv.is_cuda:
-        return _external_accel_pack(
+    if _cuda_op_pack is not None and mixed_qkv.is_cuda:
+        return _cuda_op_pack(
             mixed_qkv,
             module.num_k_heads,
             module.num_v_heads,
@@ -116,8 +114,8 @@ def preprocess_gated_delta_inputs(
     (``use_qk_l2norm_in_kernel=False``); the PyTorch path leaves it to the
     delta-rule kernel (``True``).
     """
-    if _external_accel_preprocess is not None and mixed_qkv.is_cuda:
-        query, key, value, beta, g = _external_accel_preprocess(
+    if _cuda_op_preprocess is not None and mixed_qkv.is_cuda:
+        query, key, value, beta, g = _cuda_op_preprocess(
             mixed_qkv,
             b,
             a,

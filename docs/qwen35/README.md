@@ -1,17 +1,13 @@
 # Wall-OSS (Qwen3.5) single-head inference
 
-This port starts from official main ce2a1ae31d9ee1028b97ca40e3f66034cf8c0e5f.
-The Qwen3.5 model and preprocessing originate from
-0d5d6da122b55b44a9dbca73de7da37308210001. It supports the standard-vision
+This integration supports the standard-vision
 Qwen3.5-2B checkpoint's continuous-action Flow path, with 26 action
 channels, state-string input, and 32-step desktop action chunks.
 
 The upstream Qwen2.5 model and its data path are unchanged. Qwen3.5 runtime
 operators live below its model package to avoid replacing Qwen2.5 operator
 contracts. This first port uses PyTorch operators, SDPA, and FLA's GatedDeltaNet
-kernels. It does not build a second set of custom CUDA operators. DINO/refiner
-support code retained as model import dependencies is not a supported deployment
-mode. Dual-head, discrete AR decoding, and RTC are outside this port.
+kernels. It does not build a second set of custom CUDA operators. Dual-head, discrete AR decoding, and RTC are outside this port.
 Desktop Flow post-training is documented in [POSTTRAINING.md](POSTTRAINING.md).
 Implementation and completed training checks are recorded in [TRAINING.md](TRAINING.md).
 
@@ -37,7 +33,6 @@ must not be used to deploy the original desktop checkpoint.
 ## Environment
 
 Follow [ENVIRONMENT.md](ENVIRONMENT.md) for pinned dependencies and installation.
-The validated numerical path is recorded in [VALIDATION.md](VALIDATION.md).
 This port always uses the validated PIL preprocessing path; the shared
 launcher's ENABLE_FAST_PREPROCESS flag does not change Qwen3.5 preprocessing.
 GPU image resizing and CUDA graphs are not part of this port.
@@ -80,7 +75,7 @@ python scripts/check_qwen35.py \
 The script uses seeded images, robot poses, and identical initial Flow noise.
 It checks finite 32x26 actions and exercises action restoration/serialization.
 It never sends robot commands. To compare the original model implementation,
-run it first with --reference-repo pointing to a detached 0d5d6da checkout and a
+run it first with --reference-repo pointing to a reference checkout and a
 different output path, then run the port with --compare /tmp/reference.npz.
 The reference run uses the same explicit checkpoint compatibility loader; this
 is an implementation-parity check, not proof of task success or comparison to

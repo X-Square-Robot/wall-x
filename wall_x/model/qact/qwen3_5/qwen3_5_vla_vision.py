@@ -132,7 +132,7 @@ def _rope_pack_available() -> bool:
     available = hasattr(rope_op._resolved_fn, "pack")
     if not available:
         logger.warning_once(
-            "external_accel rope.pack unavailable — VLA vision attention falls back "
+            "compiled CUDA extension rope.pack unavailable — VLA vision attention falls back "
             "to the PyTorch RoPE path (slower, bit-identical)."
         )
     return available
@@ -141,7 +141,7 @@ def _rope_pack_available() -> bool:
 class Qwen3_5VLAVisionAttention(Qwen3_5VisionAttention):
     """VLA vision attention with a PyTorch RoPE fallback.
 
-    The VLA vision path always builds compact half-dim cos/sin (the external_accel
+    The VLA vision path always builds compact half-dim cos/sin (the compiled CUDA extension
     ``rope.pack`` contract, same as the base class). When the packed kernel is
     available we delegate to the base class; otherwise RoPE is applied via the
     PyTorch vision helper, which is bit-identical to the kernel (see

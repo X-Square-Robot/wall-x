@@ -370,7 +370,7 @@ class Qwen3_5RMSNormGated(nn.Module):
                 variance + self.variance_epsilon
             )
             return (self.weight * hidden_states.to(input_dtype)).to(input_dtype)
-        # Fused RMSNorm(input) * weight * silu(gate): external_accel gated_rmsnorm with
+        # Fused RMSNorm(input) * weight * silu(gate): compiled CUDA extension gated_rmsnorm with
         # PyTorch fallback. Numerically matches the previous norm-then-gate path.
         return gated_rmsnorm_op(hidden_states, gate, self.weight, self.variance_epsilon)
 
@@ -613,14 +613,14 @@ class Qwen3_5GatedDeltaNet(nn.Module):
         A = torch.empty(self.num_v_heads).uniform_(0, 16).clamp_(min=1e-4)
         self.A_log = nn.Parameter(torch.log(A))
 
-        # Prefer the external_accel fused gated RMSNorm (Qwen3_5RMSNormGated routes
-        # through the gated_rmsnorm op → external_accel, PyTorch fallback). Only use
+        # Prefer the compiled CUDA extension fused gated RMSNorm (Qwen3_5RMSNormGated routes
+        # through the gated_rmsnorm op → compiled CUDA extension, PyTorch fallback). Only use
         # fla's FusedRMSNormGated when explicitly requested and available.
-        # Capability chain: external_accel gated_rmsnorm when the loaded build
+        # Capability chain: compiled CUDA extension gated_rmsnorm when the loaded build
         # provides it; otherwise fla's fused kernel when installed; otherwise
         # the wrapper's PyTorch fallback. No switches — availability decides.
         _use_fla_gated = (
-            FusedRMSNormGated is not None and not gated_rmsnorm_op.has_external_accel()
+            FusedRMSNormGated is not None and not gated_rmsnorm_op.has_cuda_kernel()
         )
         self.norm = (
             FusedRMSNormGated(
@@ -848,7 +848,7 @@ def apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1):
     # Even rotary_dim: fused rope.full does the rotary prefix AND writes the
     # pass-through part in one kernel, so we pass the FULL q/k (no slice) and
     # drop the Python-side torch.cat([rotated, pass_through]).
-    # Qwen3.5 cos/sin are duplicated as [freqs, freqs]; external_accel expects the
+    # Qwen3.5 cos/sin are duplicated as [freqs, freqs]; compiled CUDA extension expects the
     # compact half-dim and re-duplicates internally.
     cos_half = cos[..., : rotary_dim // 2].float().contiguous()
     sin_half = sin[..., : rotary_dim // 2].float().contiguous()

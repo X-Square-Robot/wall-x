@@ -34,7 +34,7 @@ class PermuteOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "permute"
 
     def _get_cuda_kernel(self):
@@ -55,10 +55,10 @@ class PermuteOp(OpsProxy):
 
         Args:
             num_out_tokens: If set, truncate output to this many tokens (matches
-                external_accel behavior of discarding padding expert assignments).
-            max_token_num: Unused, kept for external_accel API compatibility.
+                compiled CUDA extension behavior of discarding padding expert assignments).
+            max_token_num: Unused, kept for compiled CUDA extension API compatibility.
         """
-        del max_token_num  # unused, external_accel API compat
+        del max_token_num  # unused, compiled CUDA extension API compat
         if indices.dim() == 1:
             indices = indices.view(-1, 1)
         expand_factor = indices.size(1)
@@ -79,7 +79,7 @@ class UnpermuteOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "unpermute"
 
     def _get_cuda_kernel(self):
@@ -148,7 +148,7 @@ class TwoExpertPackOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "two_expert_pack"
 
     def __call__(
@@ -238,7 +238,7 @@ class TwoExpertUnpackOp(OpsProxy):
     """Restore fixed two-expert packed tokens back to [B, S, D]."""
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "two_expert_unpack"
 
     def __call__(

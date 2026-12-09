@@ -18,11 +18,11 @@ class RMSNormOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "rmsnorm"
 
-    def _probe_external_accel(self):
-        fn = super()._probe_external_accel()
+    def _probe_cuda_op(self):
+        fn = super()._probe_cuda_op()
         if fn is None:
             return None
 
@@ -46,7 +46,7 @@ class RMSNormOp(OpsProxy):
                 return self._pytorch_fallback(
                     hidden_states, weight, eps, zero_centered=True
                 )
-            # Some legacy external_accel rmsnorm kernels predate the `inference` kwarg
+            # Some legacy compiled CUDA extension rmsnorm kernels predate the `inference` kwarg
             # (added alongside zero_centered); only pass it when accepted.
             if _supports_inference:
                 return fn(hidden_states, weight, eps, inference=inference)
@@ -66,7 +66,7 @@ class RMSNormOp(OpsProxy):
             return None
 
     def _pytorch_fallback(self, hidden_states, weight, eps=1e-6, zero_centered=False):
-        """Pure PyTorch RMSNorm. eps default matches external_accel (1e-6, not PyTorch's 1e-5)."""
+        """Pure PyTorch RMSNorm. eps default matches compiled CUDA extension (1e-6, not PyTorch's 1e-5)."""
         input_dtype = hidden_states.dtype
         hidden_states = hidden_states.to(torch.float32)
         variance = hidden_states.pow(2).mean(-1, keepdim=True)
@@ -83,11 +83,11 @@ class AddRMSNormOp(OpsProxy):
         -> (sum_output, norm_output)
     where sum_output = residual + input (materialized, reused by the next
     residual add) and norm_output = RMSNorm(sum_output) * weight_effective.
-    The external_accel backward reuses the forward's saved rstd (fast path for
+    The compiled CUDA extension backward reuses the forward's saved rstd (fast path for
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "add_rmsnorm"
 
     def _pytorch_fallback(
@@ -110,12 +110,12 @@ class GatedRMSNormOp(OpsProxy):
         gated_rmsnorm(input, gate, weight, eps)
             = (RMSNorm(input) * weight) * silu(gate)
 
-    Prefers the external_accel fused kernel when the loaded build provides it
+    Prefers the compiled CUDA extension fused kernel when the loaded build provides it
     forces the PyTorch fallback below.
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "gated_rmsnorm"
 
     def _pytorch_fallback(self, input, gate, weight, eps=1e-6, inference=False):
@@ -136,16 +136,16 @@ gated_rmsnorm = GatedRMSNormOp()
 class LayerNormOp(OpsProxy):
     """Layer normalization: layernorm(input, weight, bias, eps).
 
-    external_accel signature (external_accel/kernel/layernorm.py):
+    compiled CUDA extension signature (compiled CUDA extension/kernel/layernorm.py):
       layernorm(input_tensor, weight, bias, epsilon) -> Tensor
-      bias is required (external_accel kernel always applies affine).
+      bias is required (compiled CUDA extension kernel always applies affine).
 
     Currently unused. Kept as a reference for the proxy pattern; safe to
     remove if no other consumer appears.
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "layernorm"
 
     def _pytorch_fallback(self, input_tensor, weight, bias, eps):
@@ -165,13 +165,13 @@ class ScaledAddLayerNormOp(OpsProxy):
     One kernel each way replaces addcmul + native_layer_norm and their
     backward chain (written for the DINOv3 tower where the pattern occurs
     per sub-block; same fusion structure as the decoder's add_rmsnorm).
-    The external_accel backend carries its own autograd; parameter grads use
+    The compiled CUDA extension backend carries its own autograd; parameter grads use
     fp32 atomics (row-order nondeterministic, same class as aten's norm
     backwards). Fallback is the exact unfused composition.
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "scaled_add_layernorm"
 
     def _pytorch_fallback(self, residual, branch, lambda_, weight, bias, eps):

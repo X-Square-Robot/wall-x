@@ -151,7 +151,7 @@ class GetRopeIndexOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "get_rope_index"
 
     def _get_cuda_kernel(self):
@@ -264,7 +264,7 @@ class GetWindowIndexOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "get_window_index"
 
     def _get_cuda_kernel(self):

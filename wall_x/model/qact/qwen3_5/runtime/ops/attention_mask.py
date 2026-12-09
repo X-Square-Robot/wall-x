@@ -10,19 +10,18 @@ from wall_x.model.qact.qwen3_5.runtime.ops.base import load_kernels
 logger = logging.getLogger(__name__)
 
 _kernels = load_kernels()
-_external_accel_update_flash_mask = getattr(
+_cuda_op_update_flash_mask = getattr(
     _kernels, "qwen35_update_joint_attention_flash_mask", None
 )
-_external_accel_update_position_ids = getattr(
-    _kernels, "qwen35_update_position_ids", None
-)
+_cuda_op_update_position_ids = getattr(_kernels, "qwen35_update_position_ids", None)
 
 
-def _handle_external_accel_attention_mask_error(exc):
+def _handle_cuda_op_attention_mask_error(exc):
     # Never swallow silently: an intermittently failing kernel degrading to the
     # slow path must be visible in logs.
     logger.warning(
-        "external_accel attention-mask kernel failed (%s); using PyTorch fallback", exc
+        "compiled CUDA extension attention-mask kernel failed (%s); using PyTorch fallback",
+        exc,
     )
 
 
@@ -57,14 +56,14 @@ def update_position_ids(position_ids, moe_token_types, positional_masks):
         return position_ids
 
     if (
-        _external_accel_update_position_ids is not None
+        _cuda_op_update_position_ids is not None
         and torch.is_tensor(position_ids)
         and position_ids.is_cuda
         and torch.is_tensor(moe_token_types)
         and moe_token_types.is_cuda
     ):
         try:
-            return _external_accel_update_position_ids(
+            return _cuda_op_update_position_ids(
                 position_ids,
                 moe_token_types,
                 ar_predict_token_positions=positional_masks.get(
@@ -75,7 +74,7 @@ def update_position_ids(position_ids, moe_token_types, positional_masks):
                 rtc_rope_gap=positional_masks.get("rtc_rope_gap", 0),
             )
         except Exception as exc:
-            _handle_external_accel_attention_mask_error(exc)
+            _handle_cuda_op_attention_mask_error(exc)
 
     new_position_ids = position_ids.clone()
     flow_mask = moe_token_types == 1
@@ -479,7 +478,7 @@ def update_joint_attention_flash_mask(
     i32 = torch.int32
 
     if (
-        _external_accel_update_flash_mask is not None
+        _cuda_op_update_flash_mask is not None
         and moe_token_types is not None
         and torch.is_tensor(moe_token_types)
         and moe_token_types.is_cuda
@@ -487,7 +486,7 @@ def update_joint_attention_flash_mask(
     ):
         masks = positional_masks or {}
         try:
-            return _external_accel_update_flash_mask(
+            return _cuda_op_update_flash_mask(
                 moe_token_types,
                 padding_positions=masks.get("padding_positions"),
                 ar_predict_token_positions=masks.get("ar_predict_token_positions"),
@@ -499,7 +498,7 @@ def update_joint_attention_flash_mask(
                 ar_visible=masks.get("ar_visible", True),
             )
         except Exception as exc:
-            _handle_external_accel_attention_mask_error(exc)
+            _handle_cuda_op_attention_mask_error(exc)
 
     # ---- Return-vector initialization ----
     LTS = torch.ones((B, S), device=device, dtype=i32) * S
@@ -622,7 +621,7 @@ def update_joint_attention_flash_mask_packed(
     pack_block_end,
     **kwargs,
 ):
-    """Packing-safe FlashMask using the Python path, never legacy external_accel."""
+    """Packing-safe FlashMask using the Python path, never legacy compiled CUDA extension."""
     return update_joint_attention_flash_mask(
         attention_mask,
         moe_token_types,

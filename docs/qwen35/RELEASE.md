@@ -65,13 +65,11 @@ license and data provenance statement. None is invented by these tools.
 Do not label an internal checkpoint path as a public download.
 
 Keep unsupported model configurations rejected by the existing strict loader.
-Optional acceleration and removal of unused imported DINO/refiner support code
-can be separate changes; neither is required for this release.
+Optional custom CUDA acceleration can be added separately; it is not required for this release.
 
 ## Maintenance
 
 CPU contract tests and source/wheel packaging checks run in
 .github/workflows/qwen35-release.yml. GPU numerical parity, open-loop benchmarks,
-multi-node training and robot trials remain separate jobs. Update VALIDATION.md
-with actual results and exact revisions; do not infer deployment success from
-the CPU checks.
+multi-node training and robot trials remain separate jobs; do not infer
+deployment success from the CPU checks alone.

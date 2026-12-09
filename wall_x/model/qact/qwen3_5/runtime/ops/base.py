@@ -44,13 +44,13 @@ class OpsProxy:
 
     Fallback order:
       Level 1: compiled CUDA operator (``csrc/``), looked up by
-               ``_external_accel_name`` and adapted by ``_probe_external_accel``
+               ``_cuda_op_name`` and adapted by ``_probe_cuda_op``
       Level 2: CUDA kernel a subclass provides through ``_get_cuda_kernel``
       Level 3: Pure PyTorch fallback
     """
 
     #: Name of this operator in the compiled operator module; None = no kernel.
-    _external_accel_name = None
+    _cuda_op_name = None
 
     def __init__(self):
         self._resolved_fn = None
@@ -65,7 +65,7 @@ class OpsProxy:
             if self._resolved_fn is not None:
                 return
 
-            kernel_fn = self._probe_external_accel()
+            kernel_fn = self._probe_cuda_op()
             if kernel_fn is not None:
                 self._backend = "cuda"
                 self._resolved_fn = kernel_fn
@@ -87,13 +87,13 @@ class OpsProxy:
             self._resolved_fn = pytorch_fn
             logger.info("%s: using PyTorch fallback", self.__class__.__name__)
 
-    def _probe_external_accel(self):
+    def _probe_cuda_op(self):
         """The compiled kernel for this operator, or None.
 
         Subclasses override this to adapt the kernel's signature; they call
-        ``super()._probe_external_accel()`` for the raw kernel.
+        ``super()._probe_cuda_op()`` for the raw kernel.
         """
-        name = self._external_accel_name
+        name = self._cuda_op_name
         if not name:
             return None
         return getattr(load_kernels(), name, None)
@@ -122,17 +122,14 @@ class OpsProxy:
             self._resolve()
         return self._backend
 
-    def has_external_accel(self) -> bool:
+    def has_cuda_kernel(self) -> bool:
         """Public capability query: is a CUDA kernel available for this op?"""
-        return (
-            self._probe_external_accel() is not None
-            or self._get_cuda_kernel() is not None
-        )
+        return self._probe_cuda_op() is not None or self._get_cuda_kernel() is not None
 
     def available_backends(self):
         """Return available backend names for this operator."""
         backends = []
-        if self._probe_external_accel() is not None:
+        if self._probe_cuda_op() is not None:
             backends.append("cuda")
         if self._get_cuda_kernel() is not None:
             backends.append("cuda_inline")
@@ -145,7 +142,7 @@ class OpsProxy:
         if backend == "pytorch":
             return self._get_pytorch_fallback()
         if backend == "cuda":
-            return self._probe_external_accel()
+            return self._probe_cuda_op()
         if backend == "cuda_inline":
             return self._get_cuda_kernel()
         raise ValueError(f"Unknown backend: {backend}")

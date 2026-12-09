@@ -14,7 +14,7 @@ class PosEmbedInterpOp(OpsProxy):
     """
 
     @property
-    def _external_accel_name(self):
+    def _cuda_op_name(self):
         return "pos_embed_interp"
 
     def _pytorch_fallback(
@@ -25,7 +25,7 @@ class PosEmbedInterpOp(OpsProxy):
         spatial_merge_size: int,
         total_output_tokens=None,
     ):
-        # total_output_tokens lets the external_accel backend skip a GPU->CPU sync;
+        # total_output_tokens lets the compiled CUDA extension backend skip a GPU->CPU sync;
         # the PyTorch fallback derives sizes from grid_thw directly.
         del total_output_tokens
         out_dtype = pos_embed_weight.dtype
