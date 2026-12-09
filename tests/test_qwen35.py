@@ -157,3 +157,22 @@ def test_desktop_serialization_keeps_current_pose_before_predictions():
         assert values.shape == (3, 7)
         np.testing.assert_array_equal(values[0], np.full(7, 0.1))
         np.testing.assert_array_equal(values[1:], np.full((2, 7), 0.2))
+
+
+def test_sync_policy_unwraps_ndarray_instruction():
+    from wall_x.inference.qwen35.policy import Policy
+
+    policy = Policy.__new__(Policy)
+    policy.config = SimpleNamespace(default_instruction="")
+    policy.image_passing_mode = "raw"
+    policy.robot_preprocessor = SimpleNamespace(
+        get_observation=lambda state, views: {"state": state, "views": views}
+    )
+    obs = {
+        "state": {"follow1_pos": [0.0] * 7},
+        "views": {"camera_front": np.zeros((4, 4, 3), dtype=np.uint8)},
+        "instruction": np.array(["Place the balls into the tube."], dtype=object),
+    }
+    _, instruction = policy._preprocess_obs(obs)
+    assert instruction == "Place the balls into the tube."
+    assert isinstance(instruction, str)

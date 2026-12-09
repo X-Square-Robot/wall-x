@@ -60,7 +60,16 @@ class Policy(BasePolicy):
                 value = cv2.cvtColor(decoded, cv2.COLOR_BGR2RGB)
             value = np.asarray(value)
             views[key] = value[None] if value.ndim == 3 else value
-        instruction = obs.get("instruction") or self.config.default_instruction
+        raw_instruction = obs.get("instruction")
+        if isinstance(raw_instruction, np.ndarray):
+            raw_instruction = (
+                raw_instruction.reshape(-1)[0] if raw_instruction.size > 0 else ""
+            )
+        elif isinstance(raw_instruction, (list, tuple)):
+            raw_instruction = raw_instruction[0] if raw_instruction else ""
+        if isinstance(raw_instruction, bytes):
+            raw_instruction = raw_instruction.decode("utf-8")
+        instruction = raw_instruction or self.config.default_instruction
         if not instruction:
             raise ValueError("An instruction is required")
         return self.robot_preprocessor.get_observation(obs["state"], views), instruction
