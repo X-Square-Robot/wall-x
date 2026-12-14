@@ -37,6 +37,7 @@ from wall_x.data.backends.lerobot.utils import (
     process_grounding_points,
     replace_action_token,
 )
+from wall_x.utils.remote_code import load_action_tokenizer_processor
 
 T_co = TypeVar("T_co", covariant=True)
 logger = logging.getLogger(__name__)
@@ -269,9 +270,7 @@ class PreprocessedDataset(Dataset[T_co]):
             if k not in RELATIVE_SKIP_KEYS
         )
         action_active = sum(
-            int(d)
-            for k, d in self._dof_config.items()
-            if k not in RELATIVE_SKIP_KEYS
+            int(d) for k, d in self._dof_config.items() if k not in RELATIVE_SKIP_KEYS
         )
         if state_active and agent_pos.shape[-1] > state_active:
             agent_pos = agent_pos[..., :state_active]
@@ -448,9 +447,7 @@ class DataCollator:
             and action_tokenizer_path not in self._action_tokenizer_cache
         ):
             self._action_tokenizer_cache[action_tokenizer_path] = (
-                AutoProcessor.from_pretrained(
-                    action_tokenizer_path, trust_remote_code=True
-                )
+                load_action_tokenizer_processor(action_tokenizer_path)
             )
 
         # Use cached processors if available

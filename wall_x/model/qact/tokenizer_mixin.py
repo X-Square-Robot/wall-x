@@ -5,9 +5,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import torch
-from transformers import AutoProcessor
 
 from wall_x.utils.constant import is_action_dataset_name
+from wall_x.utils.remote_code import load_action_tokenizer_processor
 
 # Delay imports so missing optional packages do not fail at import time
 try:
@@ -310,9 +310,13 @@ class FastTokenizerMixin(ActionTokenizerMixin):
         self._tokenizer_type = "fast"
 
     def load_tokenizer(self, config: dict, normalizer, device: str = "cpu") -> Any:
-        """Load the fast tokenizer"""
-        self._tokenizer = AutoProcessor.from_pretrained(
-            config["action_tokenizer_path"], trust_remote_code=True
+        """Load the fast tokenizer.
+
+        Custom processor code is only imported when the user opts in with
+        ``WALLX_TRUST_REMOTE_CODE=1``; see ``wall_x.utils.remote_code``.
+        """
+        self._tokenizer = load_action_tokenizer_processor(
+            config["action_tokenizer_path"]
         )
         self.action_normalizer = normalizer
         return self._tokenizer
