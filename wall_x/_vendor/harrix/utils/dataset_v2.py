@@ -257,12 +257,12 @@ def build_inference_data_config(
         result.model_type == "qwen3_5"
         and dataset_type == "x2robot_v2"
         and result.vision_processor_type == "default"
-        and result.image_factor == _QWEN35_FACTOR
+        and result.image_factor in (_QWEN35_FACTOR, _QWEN25_FACTOR)
         and _has_compatible_qwen35_image_processor(train_config)
     ):
-        # Older runs used VideoVisionProcessor (default) with factor=32.
-        # Select the Qwen inference path only after resolving resize values:
-        # relabeling the saved config earlier would change min/max defaults.
+        # Older / unified-kfmem runs used VideoVisionProcessor (default) with
+        # factor=32 or factor=28. Select the Qwen inference path only after
+        # resolving resize values so min/max/factor stay identical to training.
         result.vision_processor_type = "qwen3_5"
 
     qwen35_vision_type_is_valid = result.vision_processor_type in (
@@ -431,11 +431,11 @@ def inject_dataset_v2_state_strings(
         if hasattr(agent_pos_mask, "detach")
         else np.asarray(agent_pos_mask)
     )
-    if state_np.ndim == 3:
-        state_np = state_np[:, 0, :]
-    if mask_np.ndim == 3:
-        mask_np = mask_np[:, 0, :]
-    if state_np.ndim != 2 or mask_np.shape != state_np.shape:
+    if state_np.ndim == 2:
+        state_np = state_np[:, np.newaxis, :]
+    if mask_np.ndim == 2:
+        mask_np = mask_np[:, np.newaxis, :]
+    if state_np.ndim != 3 or mask_np.shape != state_np.shape:
         raise ValueError(
             "Dataset V2 state injection requires matching [B, D] or [B, T, D] "
             f"state/mask arrays; got state={state_np.shape}, mask={mask_np.shape}"
@@ -454,6 +454,8 @@ def inject_dataset_v2_state_strings(
         - 1
     )
     valid_mask = mask_np.astype(bool)
+    n_steps = int(discretized.shape[1])
+    width = int(discretized.shape[2])
     output = list(prefix_text)
     state_row = 0
     for text_row, row_text in enumerate(output):
@@ -479,25 +481,27 @@ def inject_dataset_v2_state_strings(
                 if matches:
                     mapping_key = max(matches, key=len)
 
-            if mapping_key is None:
-                values = discretized[state_row, valid_mask[state_row]]
-            else:
-                width = discretized.shape[1]
-                keep_dims = keep_dims_by_dataset[mapping_key]
-                invalid_dims = [
-                    dim for dim in keep_dims if dim < 0 or dim >= width
-                ]
-                if invalid_dims:
-                    raise ValueError(
-                        "state_string_keep_dims_by_dataset contains out-of-range "
-                        f"dimensions for dataset {mapping_key!r}: {invalid_dims}; "
-                        f"state width is {width}"
-                    )
-                values = np.full(width, -1, dtype=discretized.dtype)
-                for dim in keep_dims:
-                    if valid_mask[state_row, dim]:
-                        values[dim] = discretized[state_row, dim]
-            state_string = " ".join(map(str, values))
+            step_strings = []
+            for step_t in range(n_steps):
+                if mapping_key is None:
+                    values = discretized[state_row, step_t, valid_mask[state_row, step_t]]
+                else:
+                    keep_dims = keep_dims_by_dataset[mapping_key]
+                    invalid_dims = [
+                        dim for dim in keep_dims if dim < 0 or dim >= width
+                    ]
+                    if invalid_dims:
+                        raise ValueError(
+                            "state_string_keep_dims_by_dataset contains out-of-range "
+                            f"dimensions for dataset {mapping_key!r}: {invalid_dims}; "
+                            f"state width is {width}"
+                        )
+                    values = np.full(width, -1, dtype=discretized.dtype)
+                    for dim in keep_dims:
+                        if valid_mask[state_row, step_t, dim]:
+                            values[dim] = discretized[state_row, step_t, dim]
+                step_strings.append(" ".join(map(str, values)))
+            state_string = "; ".join(step_strings)
         output[text_row] = row_text.replace("<|propri|>", state_string)
         state_row += 1
     return output

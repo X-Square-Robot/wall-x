@@ -6,13 +6,33 @@ from typing import Optional
 
 IMAGE = "<|vision_start|><|image_pad|><|vision_end|>"
 SELECTION_SYSTEM_PROMPT = "You are a helpful assistant."
-SELECTION_QUESTION = (
+SELECTION_QUESTION_LEGACY = (
     "Which recent frames record newly confirmed task progress "
     "that must be kept in long-term memory?"
 )
+SELECTION_QUESTION_UNIFIED = (
+    "Which recent frames record newly confirmed task progress "
+    "that must be kept in long-term memory (with bounding box), "
+    "and should action control use only the current frame or recent frames?"
+)
+SELECTION_QUESTION_UNIFIED_V2 = (
+    "Which recent frames record newly confirmed task progress that must be "
+    "kept in long-term memory (with bounding box), should action control "
+    "use only the current frame or recent frames, and should it use a "
+    "single state or trajectory history?"
+)
+# Alias kept for callers importing SELECTION_QUESTION.
+SELECTION_QUESTION = SELECTION_QUESTION_UNIFIED
 
 
-def selection_prompt(instruction: str, num_memory: int, num_candidates: int) -> str:
+def selection_prompt(
+    instruction: str,
+    num_memory: int,
+    num_candidates: int,
+    *,
+    unified_vqa: bool = True,
+    state_history: bool = False,
+) -> str:
     """Selection-pass prompt, ending where the decision token is generated.
 
     The assistant turn opens with an empty think block, as in training, so
@@ -30,7 +50,13 @@ def selection_prompt(instruction: str, num_memory: int, num_candidates: int) -> 
         "Recent frames: "
         + " ".join(f"<|R_{i}|>: {IMAGE}" for i in range(num_candidates))
     )
-    user = ("\n".join(lines) + "\n" + SELECTION_QUESTION).strip()
+    if unified_vqa and state_history:
+        question = SELECTION_QUESTION_UNIFIED_V2
+    elif unified_vqa:
+        question = SELECTION_QUESTION_UNIFIED
+    else:
+        question = SELECTION_QUESTION_LEGACY
+    user = ("\n".join(lines) + "\n" + question).strip()
     return (
         f"<|im_start|>system\n{SELECTION_SYSTEM_PROMPT}<|im_end|>\n"
         f"<|im_start|>user\n{user}<|im_end|>\n"

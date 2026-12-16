@@ -212,6 +212,8 @@ class RobotStateActionData:
         )
     )
     dof_mask: np.ndarray = None
+    agent_pos_override: Optional[np.ndarray] = None
+    agent_pos_mask_override: Optional[np.ndarray] = None
     logger = InferLogger.get_robot_logger("RobotStateActionData")
 
     def __post_init__(self):
@@ -346,6 +348,8 @@ class RobotStateActionData:
         )
 
     def get_agent_pos(self, obs_action_keys=None):
+        if self.agent_pos_override is not None:
+            return self.agent_pos_override
         if obs_action_keys is None:
             obs_action_keys = self.config.train_config["agent_pos_config"].keys()
 
@@ -382,6 +386,8 @@ class RobotStateActionData:
         return agent_pose_data
 
     def get_agent_pos_mask(self, obs_action_keys=None):
+        if self.agent_pos_mask_override is not None:
+            return self.agent_pos_mask_override
         if obs_action_keys is None:
             obs_action_keys = self.config.train_config["agent_pos_config"].keys()
 

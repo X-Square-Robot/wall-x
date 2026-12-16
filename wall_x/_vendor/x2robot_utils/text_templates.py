@@ -145,17 +145,24 @@ def preprocesser_call(
 
     if norm_state is not None:
         norm_state = norm_state.cpu().numpy() if isinstance(norm_state, torch.Tensor) else norm_state
-        agent_pos_mask = (
-            agent_pos_mask[:, 0, :].cpu().numpy().astype(bool)
+        mask_arr = (
+            agent_pos_mask.cpu().numpy().astype(bool)
             if isinstance(agent_pos_mask, torch.Tensor)
-            else agent_pos_mask[:, 0, :].astype(bool)
+            else np.asarray(agent_pos_mask, dtype=bool)
         )
         discretized = np.digitize(norm_state, bins=np.linspace(-1, 1, state_bins + 1)[:-1]) - 1
-        discretized = discretized[:, 0, :]
+        if discretized.ndim == 2:
+            discretized = discretized[:, np.newaxis, :]
+        if mask_arr.ndim == 2:
+            mask_arr = mask_arr[:, np.newaxis, :]
+        n_steps = int(discretized.shape[1])
         for i in range(batch_size):
             if "<|propri|>" not in prefix_text[i]:
                 continue
-            state_str = " ".join(map(str, discretized[i, agent_pos_mask[i]]))
+            state_str = "; ".join(
+                " ".join(map(str, discretized[i, t, mask_arr[i, t]]))
+                for t in range(n_steps)
+            )
             prefix_text[i] = prefix_text[i].replace("<|propri|>", state_str)
 
     if not pad_prefix_to_same_length:

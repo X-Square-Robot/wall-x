@@ -382,127 +382,161 @@ class Qwen3_5_VLA_Attention(nn.Module):
         action_embeds: torch.Tensor | None = None,
         action_mask: torch.Tensor | None = None,
         two_expert_layout: TwoExpertLayout | None = None,
+        action_only_postfix: bool = False,
         **kwargs: Unpack[FlashAttentionKwargs],
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
         batch_size, seq_len = input_shape
 
-        action_layout = None
-        if self.config.vla_config.use_mot:
-            action_layout = _mot_two_expert_layout(
-                action_mask,
-                action_embeds,
-                two_expert_layout,
-                batch_size=batch_size,
-                seq_len=seq_len,
-                device=hidden_states.device,
-            )
-
-        # Fused VLA qkv-norm-replace: one op splits q/gate/k/v, applies the
-        # zero-centered q/k RMSNorm (raw norm weights; the +1 is added inside),
-        # and replaces the action-token rows with the action expert's, emitting a
-        # FlashMask-friendly layout. `qkv_norm_replace` dispatches to the external_accel
-        # kernel when available (and CUDA), else the PyTorch fallback in ops —
-        # both bit-exact. See docs qwen35_mfu_report (VLA qkv-norm-replace).
         if (
-            action_layout is not None
+            action_only_postfix
+            and self.config.vla_config.use_mot
             and action_embeds is not None
-            and action_layout.token_perm is None
         ):
-            num_heads = self.q_proj.out_features // (self.head_dim * 2)
-            num_kv_heads = self.k_proj.out_features // self.head_dim
-            text_qkv = torch.cat(
-                [
-                    self.q_proj(hidden_states),
-                    self.k_proj(hidden_states),
-                    self.v_proj(hidden_states),
-                ],
-                dim=-1,
-            )
-            action_qkv = torch.cat(
-                [
-                    self.q_proj_action(action_embeds),
-                    self.k_proj_action(action_embeds),
-                    self.v_proj_action(action_embeds),
-                ],
-                dim=-1,
-            )
-            query_states, key_states, value_states, gate = qkv_norm_replace(
-                text_qkv,
-                action_qkv,
-                action_layout.action_starts,
-                action_layout.action_ends,
-                action_layout.action_offsets,
-                self.q_norm.weight,
-                self.k_norm.weight,
-                self.q_norm_action.weight,
-                self.k_norm_action.weight,
-                num_heads,
-                num_kv_heads,
-                self.head_dim,
-                self.q_norm.eps,
-            )
-        elif action_layout is not None and action_embeds is not None:
-            # A packed row can contain several disjoint action spans. The
-            # legacy fused kernel accepts only one contiguous span per row, so
-            # use the permutation layout and explicit projections here.
-            num_heads = self.config.num_attention_heads
-            num_kv_heads = self.config.num_key_value_heads
-            text_q = self.q_proj(hidden_states)
-            text_k = self.k_proj(hidden_states)
-            text_v = self.v_proj(hidden_states)
-            action_q = self.q_proj_action(action_embeds)
-            action_k = self.k_proj_action(action_embeds)
-            action_v = self.v_proj_action(action_embeds)
-
-            query_states, gate = torch.chunk(
-                text_q.view(*input_shape, num_heads, self.head_dim * 2), 2, dim=-1
-            )
-            query_states = self.q_norm(query_states.view(hidden_shape))
-            gate = gate.reshape(*input_shape, -1)
-            key_states = self.k_norm(
-                text_k.view(*input_shape, num_kv_heads, self.head_dim)
-            )
-            value_states = text_v.view(
-                *input_shape, num_kv_heads, self.head_dim
-            )
-
+            # All postfix tokens are action tokens (`action_mask` is all-True)
+            # and `use_cache=False`: text projections/o_proj would be 100%
+            # overwritten or discarded. Use the action-branch attributes
+            # directly so `refiner.twins.swapped_in` twin redirect still applies.
             action_shape = action_embeds.shape[:-1]
-            action_query, action_gate = torch.chunk(
-                action_q.view(*action_shape, num_heads, self.head_dim * 2),
+            num_heads = self.q_proj_action.out_features // (self.head_dim * 2)
+            num_kv_heads = self.k_proj_action.out_features // self.head_dim
+            query_states, gate = torch.chunk(
+                self.q_proj_action(action_embeds).view(
+                    *action_shape, num_heads, self.head_dim * 2
+                ),
                 2,
                 dim=-1,
             )
-            action_query = self.q_norm_action(
-                action_query.view(*action_shape, num_heads, self.head_dim)
+            query_states = self.q_norm_action(
+                query_states.view(*action_shape, num_heads, self.head_dim)
             )
-            action_gate = action_gate.reshape(*action_shape, -1)
-            action_key = self.k_norm_action(
-                action_k.view(*action_shape, num_kv_heads, self.head_dim)
+            gate = gate.reshape(*action_shape, -1)
+            key_states = self.k_norm_action(
+                self.k_proj_action(action_embeds).view(
+                    *action_shape, num_kv_heads, self.head_dim
+                )
             )
-            action_value = action_v.view(
+            value_states = self.v_proj_action(action_embeds).view(
                 *action_shape, num_kv_heads, self.head_dim
             )
-            query_states = _replace_action_tokens(
-                query_states, action_query, action_layout
-            )
-            gate = _replace_action_tokens(gate, action_gate, action_layout)
-            key_states = _replace_action_tokens(key_states, action_key, action_layout)
-            value_states = _replace_action_tokens(
-                value_states, action_value, action_layout
-            )
+            action_layout = None
         else:
-            # No action expert: plain text q/k norm.
-            query_states, gate = torch.chunk(
-                self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2),
-                2,
-                dim=-1,
-            )
-            query_states = self.q_norm(query_states.view(hidden_shape))
-            gate = gate.reshape(*input_shape, -1)
-            key_states = self.k_norm(self.k_proj(hidden_states).view(hidden_shape))
-            value_states = self.v_proj(hidden_states).view(hidden_shape)
+            action_layout = None
+            if self.config.vla_config.use_mot:
+                action_layout = _mot_two_expert_layout(
+                    action_mask,
+                    action_embeds,
+                    two_expert_layout,
+                    batch_size=batch_size,
+                    seq_len=seq_len,
+                    device=hidden_states.device,
+                )
+
+            # Fused VLA qkv-norm-replace: one op splits q/gate/k/v, applies the
+            # zero-centered q/k RMSNorm (raw norm weights; the +1 is added inside),
+            # and replaces the action-token rows with the action expert's, emitting a
+            # FlashMask-friendly layout. `qkv_norm_replace` dispatches to the external_accel
+            # kernel when available (and CUDA), else the PyTorch fallback in ops —
+            # both bit-exact. See docs qwen35_mfu_report (VLA qkv-norm-replace).
+            if (
+                action_layout is not None
+                and action_embeds is not None
+                and action_layout.token_perm is None
+            ):
+                num_heads = self.q_proj.out_features // (self.head_dim * 2)
+                num_kv_heads = self.k_proj.out_features // self.head_dim
+                text_qkv = torch.cat(
+                    [
+                        self.q_proj(hidden_states),
+                        self.k_proj(hidden_states),
+                        self.v_proj(hidden_states),
+                    ],
+                    dim=-1,
+                )
+                action_qkv = torch.cat(
+                    [
+                        self.q_proj_action(action_embeds),
+                        self.k_proj_action(action_embeds),
+                        self.v_proj_action(action_embeds),
+                    ],
+                    dim=-1,
+                )
+                query_states, key_states, value_states, gate = qkv_norm_replace(
+                    text_qkv,
+                    action_qkv,
+                    action_layout.action_starts,
+                    action_layout.action_ends,
+                    action_layout.action_offsets,
+                    self.q_norm.weight,
+                    self.k_norm.weight,
+                    self.q_norm_action.weight,
+                    self.k_norm_action.weight,
+                    num_heads,
+                    num_kv_heads,
+                    self.head_dim,
+                    self.q_norm.eps,
+                )
+            elif action_layout is not None and action_embeds is not None:
+                # A packed row can contain several disjoint action spans. The
+                # legacy fused kernel accepts only one contiguous span per row, so
+                # use the permutation layout and explicit projections here.
+                num_heads = self.config.num_attention_heads
+                num_kv_heads = self.config.num_key_value_heads
+                text_q = self.q_proj(hidden_states)
+                text_k = self.k_proj(hidden_states)
+                text_v = self.v_proj(hidden_states)
+                action_q = self.q_proj_action(action_embeds)
+                action_k = self.k_proj_action(action_embeds)
+                action_v = self.v_proj_action(action_embeds)
+
+                query_states, gate = torch.chunk(
+                    text_q.view(*input_shape, num_heads, self.head_dim * 2), 2, dim=-1
+                )
+                query_states = self.q_norm(query_states.view(hidden_shape))
+                gate = gate.reshape(*input_shape, -1)
+                key_states = self.k_norm(
+                    text_k.view(*input_shape, num_kv_heads, self.head_dim)
+                )
+                value_states = text_v.view(
+                    *input_shape, num_kv_heads, self.head_dim
+                )
+
+                action_shape = action_embeds.shape[:-1]
+                action_query, action_gate = torch.chunk(
+                    action_q.view(*action_shape, num_heads, self.head_dim * 2),
+                    2,
+                    dim=-1,
+                )
+                action_query = self.q_norm_action(
+                    action_query.view(*action_shape, num_heads, self.head_dim)
+                )
+                action_gate = action_gate.reshape(*action_shape, -1)
+                action_key = self.k_norm_action(
+                    action_k.view(*action_shape, num_kv_heads, self.head_dim)
+                )
+                action_value = action_v.view(
+                    *action_shape, num_kv_heads, self.head_dim
+                )
+                query_states = _replace_action_tokens(
+                    query_states, action_query, action_layout
+                )
+                gate = _replace_action_tokens(gate, action_gate, action_layout)
+                key_states = _replace_action_tokens(key_states, action_key, action_layout)
+                value_states = _replace_action_tokens(
+                    value_states, action_value, action_layout
+                )
+            else:
+                # No action expert: plain text q/k norm.
+                query_states, gate = torch.chunk(
+                    self.q_proj(hidden_states).view(*input_shape, -1, self.head_dim * 2),
+                    2,
+                    dim=-1,
+                )
+                query_states = self.q_norm(query_states.view(hidden_shape))
+                gate = gate.reshape(*input_shape, -1)
+                key_states = self.k_norm(self.k_proj(hidden_states).view(hidden_shape))
+                value_states = self.v_proj(hidden_states).view(hidden_shape)
 
         query_states = query_states.transpose(1, 2)
         key_states = key_states.transpose(1, 2)
@@ -595,6 +629,14 @@ class Qwen3_5_VLA_Attention(nn.Module):
 
         attn_output = attn_output.reshape(*input_shape, -1).contiguous()
         attn_output = attn_output * torch.sigmoid(gate)
+
+        if (
+            action_only_postfix
+            and self.config.vla_config.use_mot
+            and action_embeds is not None
+        ):
+            output_action = self.o_proj_action(attn_output)
+            return hidden_states, output_action, attn_weights
 
         output = self.o_proj(attn_output)
         output_action = None

@@ -2870,18 +2870,25 @@ class Qwen3_5ForConditionalGeneration(Qwen3_5PreTrainedModel, GenerationMixin):
             torch.int,
             torch.long,
         ]
-        if (
-            is_input_ids
-            and model_kwargs.get("mm_token_type_ids") is not None
-            and (
-                model_kwargs.get("image_grid_thw") is not None
-                or model_kwargs.get("video_grid_thw") is not None
-            )
-        ):
-            model_kwargs = {k: v for k, v in model_kwargs.items() if k != "input_ids"}
+        has_vision_grid = (
+            model_kwargs.get("image_grid_thw") is not None
+            or model_kwargs.get("video_grid_thw") is not None
+        )
+        mm_token_type_ids = model_kwargs.get("mm_token_type_ids")
+        if is_input_ids and has_vision_grid and mm_token_type_ids is None:
+            mm_token_type_ids = torch.zeros_like(inputs_tensor, dtype=torch.int32)
+            if model_kwargs.get("image_grid_thw") is not None:
+                mm_token_type_ids = mm_token_type_ids.masked_fill(
+                    inputs_tensor == self.config.image_token_id, 1
+                )
+            if model_kwargs.get("video_grid_thw") is not None:
+                mm_token_type_ids = mm_token_type_ids.masked_fill(
+                    inputs_tensor == self.config.video_token_id, 2
+                )
+        if is_input_ids and mm_token_type_ids is not None and has_vision_grid:
             vision_positions, rope_deltas = qwen35_get_rope_index_op(
                 inputs_tensor,
-                model_kwargs["mm_token_type_ids"],
+                mm_token_type_ids,
                 image_grid_thw=model_kwargs.get("image_grid_thw"),
                 video_grid_thw=model_kwargs.get("video_grid_thw"),
                 attention_mask=model_kwargs.get("attention_mask"),

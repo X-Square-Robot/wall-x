@@ -332,7 +332,7 @@ class Qwen3_5VLAInferenceMixin:
         v_padding = None
         if has_padding_dims:
             padding_action = torch.zeros(
-                (1, dof_mask.shape[-1]),
+                (batch_size, 1, dof_mask.shape[-1]),
                 device=dof_mask.device,
                 dtype=torch.float32,
             )
@@ -391,11 +391,20 @@ class Qwen3_5VLAInferenceMixin:
             device=inputs_embeds.device,
         )
 
+        use_action_only_postfix = (
+            os.environ.get("WALLX_ACTION_ONLY_POSTFIX", "1") != "0"
+            and bool(self.config.vla_config.use_mot)
+            and bool(self.config.vla_config.norm_moe)
+            and bool(self.config.vla_config.mlp_moe)
+            and not bool(self.config.vla_config.action_linear_attention)
+        )
+
         def run_postfix(action_embeds, adarms_cond):
             # Linear-attention states are deliberately excluded from this
-            # optimization.  Clearing them keeps every ODE evaluation
+            # optimization. Clearing them keeps every ODE evaluation
             # independent while the full-attention prefix K/V stays shared.
-            self._clear_linear_attention_states(prefix_cache)
+            if not use_action_only_postfix:
+                self._clear_linear_attention_states(prefix_cache)
             model_output = self.model.language_model(
                 input_ids=None,
                 position_ids=postfix_position_ids,
@@ -407,8 +416,10 @@ class Qwen3_5VLAInferenceMixin:
                 action_embeds=action_embeds,
                 action_mask=postfix_action_mask,
                 adarms_conds=adarms_cond,
+                action_only_postfix=use_action_only_postfix,
             )
-            self._clear_linear_attention_states(prefix_cache)
+            if not use_action_only_postfix:
+                self._clear_linear_attention_states(prefix_cache)
             return model_output
 
         def step_with_kvcache(timestep, current_action):
@@ -642,7 +653,7 @@ class Qwen3_5VLAInferenceMixin:
         v_padding = None
         if has_padding_dims:
             padding_action = (
-                torch.zeros((1, dof_mask.shape[-1]))
+                torch.zeros((batch_size, 1, dof_mask.shape[-1]))
                 .to(dof_mask.device)
                 .to(torch.float32)
             )

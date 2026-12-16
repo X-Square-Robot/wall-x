@@ -122,6 +122,16 @@ class VLAConfig(PreTrainedConfig):
         use_per_token_tau: bool = False,
         rtc_rope_gap: int = 0,
         refiner=None,
+        kf_interval_loss: bool = False,
+        unified_vqa: bool = False,
+        unified_vqa_stm_frames: int = 2,
+        unified_vqa_stm_stride: int = 4,
+        unified_vqa_state_history: bool = False,
+        unified_vqa_obs_horizon: int = 16,
+        unified_vqa_window=None,
+        unified_vqa_n_buffer=None,
+        unified_vqa_select_stride=None,
+        unified_vqa_write_tail=None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -158,6 +168,20 @@ class VLAConfig(PreTrainedConfig):
         self.use_per_token_tau = use_per_token_tau
         self.rtc_rope_gap = rtc_rope_gap
         self.refiner = refiner
+        self.kf_interval_loss = bool(kf_interval_loss)
+        self.unified_vqa = bool(unified_vqa)
+        self.unified_vqa_stm_frames = int(unified_vqa_stm_frames)
+        self.unified_vqa_stm_stride = int(unified_vqa_stm_stride)
+        self.unified_vqa_state_history = bool(unified_vqa_state_history)
+        self.unified_vqa_obs_horizon = int(unified_vqa_obs_horizon)
+        if unified_vqa_window is not None:
+            self.unified_vqa_window = int(unified_vqa_window)
+        if unified_vqa_n_buffer is not None:
+            self.unified_vqa_n_buffer = int(unified_vqa_n_buffer)
+        if unified_vqa_select_stride is not None:
+            self.unified_vqa_select_stride = int(unified_vqa_select_stride)
+        if unified_vqa_write_tail is not None:
+            self.unified_vqa_write_tail = int(unified_vqa_write_tail)
 
 
 class Qwen3_5TextConfig(PreTrainedConfig):

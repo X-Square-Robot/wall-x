@@ -56,7 +56,7 @@ def test_writable_excludes_frames_before_last_selection():
 
 
 def test_commit_dedups_trims_and_counts_skips():
-    cfg = KeyframeMemoryConfig(capacity=2)
+    cfg = KeyframeMemoryConfig(capacity=2, unified_vqa=False)
     bank = KeyframeBank(cfg)
     state = MemoryState(ring=ring(96), memory=[Frame(50, IMG)], boxes={50: (1, 2, 3, 4)})
     window = bank.window(state)
@@ -101,16 +101,16 @@ def greedy(grammar, preferences, max_steps=60):
 
 
 def test_skip_and_write_without_boxes():
-    g = SelectionGrammar(TOKENS, 3, max_writes=2, boxes=False)
+    g = SelectionGrammar(TOKENS, 3, max_writes=2, boxes=False, unified_vqa=False)
     assert greedy(g, lambda gen: [SKIP, WRITE]) == [SKIP]
     out = greedy(g, lambda gen: [WRITE, SLOTS[2], SLOTS[0], SLOTS[1], END])
     # budget of two slots, then the answer must end
     assert out == [WRITE, SLOTS[2], SLOTS[0], END]
-    assert parse_selection(TOKENS, out, 0.0).slots == (2, 0)
+    assert parse_selection(TOKENS, out, 0.0, unified_vqa=False).slots == (2, 0)
 
 
 def test_box_digits_and_budget_merge():
-    g = SelectionGrammar(TOKENS, 0, max_writes=1, boxes=True)
+    g = SelectionGrammar(TOKENS, 0, max_writes=1, boxes=True, unified_vqa=False)
     digits = lambda s: [DIGITS[int(c)] for c in s]
     answer = [WRITE, SLOTS[1], OPEN] + digits("12") + [COMMA] + digits("5") + [MID] + digits("300") + [COMMA] + digits("40") + [CLOSE]
 
@@ -120,7 +120,7 @@ def test_box_digits_and_budget_merge():
 
     out = greedy(g, prefs)
     assert out == answer + [END]
-    sel = parse_selection(TOKENS, out, 0.0)
+    sel = parse_selection(TOKENS, out, 0.0, unified_vqa=False)
     assert sel.slots == (1,) and sel.boxes == {1: (12, 5, 300, 40)}
 
     # Budget spent: a slot preferred over the box opener ends the answer.
@@ -129,14 +129,14 @@ def test_box_digits_and_budget_merge():
 
 
 def test_digit_count_is_bounded():
-    g = SelectionGrammar(TOKENS, 0, max_writes=1, boxes=True)
+    g = SelectionGrammar(TOKENS, 0, max_writes=1, boxes=True, unified_vqa=False)
     allowed, _ = g.allowed([WRITE, SLOTS[0], OPEN] + [DIGITS[1]] * 4)
     assert allowed == [COMMA]
 
 
 def test_degenerate_box_is_dropped():
     out = [WRITE, SLOTS[0], OPEN, DIGITS[5], COMMA, DIGITS[5], MID, DIGITS[1], COMMA, DIGITS[9], CLOSE, END]
-    sel = parse_selection(TOKENS, out, 0.0)
+    sel = parse_selection(TOKENS, out, 0.0, unified_vqa=False)
     assert sel.slots == (0,) and sel.boxes == {}
 
 
@@ -144,7 +144,7 @@ def test_degenerate_box_is_dropped():
 # Prompts
 # ----------------------------------------------------------------------
 def test_selection_prompt_layout():
-    text = selection_prompt("stack", num_memory=1, num_candidates=2)
+    text = selection_prompt("stack", num_memory=1, num_candidates=2, unified_vqa=False)
     assert text == (
         "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n"
         "<|im_start|>user\nTask: stack\n"
@@ -153,7 +153,7 @@ def test_selection_prompt_layout():
         "Which recent frames record newly confirmed task progress that must be kept "
         "in long-term memory?<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
     )
-    assert "Progress memory: (empty)" in selection_prompt("x", 0, 2)
+    assert "Progress memory: (empty)" in selection_prompt("x", 0, 2, unified_vqa=False)
 
 
 def test_inject_memory():
@@ -270,13 +270,20 @@ def test_client_rng_without_cuda():
 class _FakeMemoryModel:
     def __init__(self, config):
         self.memory_config = config
+        self.bank = KeyframeBank(config)
         self.seen_boxes = []
 
-    def infer_with_memory(self, observation, instruction, task_id, state):
+    def infer_modes_readonly(self, instruction, state):
+        return 0, 1
+
+    def prepare_memory(self, instruction, state, *, is_first_step=False):
         self.seen_boxes.append(dict(state.boxes))
         state.memory.append(state.ring[-1])
         state.boxes[state.ring[-1].index] = (1, 2, 3, 4)
-        return {"robot_state_action_data": None}, None
+        return None, None
+
+    def infer_flow_action(self, observation, instruction):
+        return {"robot_state_action_data": None}
 
 
 def _policy():
@@ -285,6 +292,8 @@ def _policy():
     policy.model = _FakeMemoryModel(KeyframeMemoryConfig(box_crop=True))
     policy._rng = ClientRng("cpu")
     policy._box_cache = __import__("collections").OrderedDict()
+    policy._stm_cache = __import__("collections").OrderedDict()
+    policy._obs_h_cache = __import__("collections").OrderedDict()
     policy._pending = None
     policy._actions = lambda data: ["action"]
     return policy
@@ -293,7 +302,7 @@ def _policy():
 def test_policy_returns_state_and_falls_back_to_cached_boxes():
     policy = _policy()
     first = request(16, None, history=list(range(1, 17)))
-    policy._pending = (None, "go", "imitate_sorting_sequence",
+    policy._pending = ({}, "go",
                        parse_request(first, max_advance=16, config=policy.memory_config))
     out = policy.get_action()
     assert out["actions"] == ["action"]
@@ -301,7 +310,7 @@ def test_policy_returns_state_and_falls_back_to_cached_boxes():
     assert out["kfmem_state"]["mem_boxes"] == {"16": [1, 2, 3, 4]}
     # next request without echoed boxes: the server-side cache supplies them
     second = request(32, 16, mem=(16,))
-    policy._pending = (None, "go", "imitate_sorting_sequence",
+    policy._pending = ({}, "go",
                        parse_request(second, max_advance=16, config=policy.memory_config))
     policy.get_action()
     assert policy.model.seen_boxes[-1] == {16: (1, 2, 3, 4)}

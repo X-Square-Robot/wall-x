@@ -318,6 +318,39 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
         two_expert_layout,
         **kwargs,
     ):
+        action_only_postfix = bool(kwargs.get("action_only_postfix", False))
+        if (
+            action_only_postfix
+            and action_embeds is not None
+            and self.config.vla_config.norm_moe
+        ):
+            action_residual = action_embeds
+            action_embeds, gate = self._apply_action_adaptive_norm(
+                self.input_layernorm_action, action_embeds, adarms_conds
+            )
+            if self.layer_type == "linear_attention":
+                # `action_linear_attention` is False in action_only_postfix mode:
+                # linear_attn is a pure pass-through for action_embeds and its
+                # text stream is masked to zero & discarded.
+                pass
+            elif self.layer_type == "full_attention":
+                _, action_embeds, _ = self.self_attn(
+                    hidden_states=hidden_states,
+                    attention_mask=attention_mask,
+                    position_ids=position_ids,
+                    past_key_values=past_key_values,
+                    cache_position=cache_position,
+                    position_embeddings=position_embeddings,
+                    action_embeds=action_embeds,
+                    action_mask=action_mask,
+                    two_expert_layout=two_expert_layout,
+                    **kwargs,
+                )
+            action_embeds = self._apply_gated_residual(
+                action_residual, action_embeds, gate
+            )
+            return hidden_states, action_embeds
+
         residual = hidden_states
         action_residual = action_embeds
 
@@ -419,6 +452,23 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
             )
 
         # Fully Connected
+        action_only_postfix = bool(kwargs.get("action_only_postfix", False))
+        if (
+            action_only_postfix
+            and action_embeds is not None
+            and self.config.vla_config.norm_moe
+            and self.config.vla_config.mlp_moe
+        ):
+            action_residual = action_embeds
+            action_embeds, gate = self._apply_action_adaptive_norm(
+                self.post_attention_layernorm_action, action_embeds, adarms_conds
+            )
+            action_embeds = self.mlp_action_expert(action_embeds)
+            action_embeds = self._apply_gated_residual(
+                action_residual, action_embeds, gate
+            )
+            return hidden_states, action_embeds
+
         residual = hidden_states
         action_residual = action_embeds
         hidden_states, action_embeds, gate = self._apply_post_attention_layernorm(
@@ -609,9 +659,24 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                 past_key_values=past_key_values,
                 position_ids=text_position_ids,
             )
-        linear_attn_mask = self._update_linear_attn_mask(
-            attention_mask, cache_position_start=cache_position_start
+        action_only_postfix = bool(
+            kwargs.get("action_only_postfix", False)
+            and action_embeds is not None
+            and not self.training
+            and not use_cache
+            and self.config.vla_config.use_mot
+            and self.config.vla_config.norm_moe
+            and self.config.vla_config.mlp_moe
+            and not self.config.vla_config.action_linear_attention
         )
+        if action_only_postfix:
+            kwargs["action_only_postfix"] = True
+            linear_attn_mask = None
+        else:
+            kwargs.pop("action_only_postfix", None)
+            linear_attn_mask = self._update_linear_attn_mask(
+                attention_mask, cache_position_start=cache_position_start
+            )
 
         pack_cu_seqlens = None
         if pack_seq_lens is not None:
@@ -645,7 +710,8 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
         position_embeddings = self.rotary_emb(hidden_states, position_ids)
 
         if (
-            two_expert_layout is None
+            not action_only_postfix
+            and two_expert_layout is None
             and action_embeds is not None
             and action_mask is not None
             and (
@@ -708,9 +774,12 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                 **kwargs,
             )
 
-        hidden_states, action_embeds = self._apply_norm(
-            hidden_states, action_embeds, adarms_conds
-        )
+        if action_only_postfix:
+            action_embeds, _ = self.norm_action(action_embeds, adarms_conds)
+        else:
+            hidden_states, action_embeds = self._apply_norm(
+                hidden_states, action_embeds, adarms_conds
+            )
 
         return Qwen3_5VLAModelOutputWithPast(
             last_hidden_state=hidden_states,
@@ -890,7 +959,9 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
         # a local packed bin contains only VQA samples. The span is removed
         # from model outputs below, and all of its masks/targets are zero, so it
         # has no numeric contribution. This branch is packing-only.
-        original_seq_len = input_ids.shape[1]
+        original_seq_len = (
+            input_ids.shape[1] if input_ids is not None else inputs_embeds.shape[1]
+        )
         dummy_action_horizon = 0
         dummy_span_len = 0
         if packing_dp_dummy:
@@ -1064,56 +1135,59 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     device=inputs_embeds.device,
                 )
 
-        # Always run the vision tower — real images or FSDP-sync dummy — so
-        # every DP rank executes the same collective sequence.
+        # Always run the vision tower during training — real images or FSDP-sync
+        # dummy — so every DP rank executes the same collective sequence.
+        # During inference (`not self.training`), skip the dummy vision forward
+        # when `pixel_values is None` (e.g. KV-cached autoregressive decode).
         _has_real_images = pixel_values is not None
-        # Precompute flat image-placeholder positions BEFORE the ViT so the single
-        # nonzero D2H (count readback) overlaps the tower forward; index_copy at the
-        # merge below then avoids masked_scatter backward sync (masked_select ->
-        # dynamic-size D2H, a 40-70ms exposed bubble). index_copy backward is
-        # index_select(grad, idx) with static size -> no sync.
-        _image_flat_idx = None
-        if _has_real_images:
-            _image_flat_idx = (
-                input_ids.reshape(-1) == self.config.image_token_id
-            ).nonzero(as_tuple=True)[0]
-            _vis_pixels, _vis_grid = pixel_values, image_grid_thw
-        else:
-            vc = self.config.vision_config
-            m = vc.spatial_merge_size
-            _vis_pixels = torch.zeros(
-                m * m,
-                vc.in_channels * vc.temporal_patch_size * vc.patch_size**2,
-                device=inputs_embeds.device,
-                dtype=self.visual.dtype,
+        if _has_real_images or self.training:
+            # Precompute flat image-placeholder positions BEFORE the ViT so the single
+            # nonzero D2H (count readback) overlaps the tower forward; index_copy at the
+            # merge below then avoids masked_scatter backward sync (masked_select ->
+            # dynamic-size D2H, a 40-70ms exposed bubble). index_copy backward is
+            # index_select(grad, idx) with static size -> no sync.
+            _image_flat_idx = None
+            if _has_real_images:
+                _image_flat_idx = (
+                    input_ids.reshape(-1) == self.config.image_token_id
+                ).nonzero(as_tuple=True)[0]
+                _vis_pixels, _vis_grid = pixel_values, image_grid_thw
+            else:
+                vc = self.config.vision_config
+                m = vc.spatial_merge_size
+                _vis_pixels = torch.zeros(
+                    m * m,
+                    vc.in_channels * vc.temporal_patch_size * vc.patch_size**2,
+                    device=inputs_embeds.device,
+                    dtype=self.visual.dtype,
+                )
+                _vis_grid = torch.tensor(
+                    [[1, m, m]], device=inputs_embeds.device, dtype=torch.long
+                )
+            image_outputs: BaseModelOutputWithPooling = self.get_image_features(
+                _vis_pixels,
+                _vis_grid,
+                pixel_values_history=pixel_values_history,
+                image_grid_thw_history=image_grid_thw_history,
+                history_image_mask=history_image_mask,
+                num_history_per_image=num_history_per_image,
             )
-            _vis_grid = torch.tensor(
-                [[1, m, m]], device=inputs_embeds.device, dtype=torch.long
+            image_embeds = image_outputs.pooler_output
+            image_embeds = torch.cat(image_embeds, dim=0).to(
+                inputs_embeds.device, inputs_embeds.dtype
             )
-        image_outputs: BaseModelOutputWithPooling = self.get_image_features(
-            _vis_pixels,
-            _vis_grid,
-            pixel_values_history=pixel_values_history,
-            image_grid_thw_history=image_grid_thw_history,
-            history_image_mask=history_image_mask,
-            num_history_per_image=num_history_per_image,
-        )
-        image_embeds = image_outputs.pooler_output
-        image_embeds = torch.cat(image_embeds, dim=0).to(
-            inputs_embeds.device, inputs_embeds.dtype
-        )
-        if _has_real_images:
-            _H = inputs_embeds.shape[-1]
-            inputs_embeds = (
-                inputs_embeds.reshape(-1, _H)
-                .index_copy(0, _image_flat_idx, image_embeds)
-                .view_as(inputs_embeds)
-            )
-        else:
-            # No image tokens to scatter into; keep the tower's output in the graph
-            # at zero weight so its backward reduce-scatter fires here too (same
-            # position as the real masked_scatter above).
-            inputs_embeds = inputs_embeds + 0.0 * image_embeds.sum()
+            if _has_real_images:
+                _H = inputs_embeds.shape[-1]
+                inputs_embeds = (
+                    inputs_embeds.reshape(-1, _H)
+                    .index_copy(0, _image_flat_idx, image_embeds)
+                    .view_as(inputs_embeds)
+                )
+            else:
+                # No image tokens to scatter into; keep the tower's output in the graph
+                # at zero weight so its backward reduce-scatter fires here too (same
+                # position as the real masked_scatter above).
+                inputs_embeds = inputs_embeds + 0.0 * image_embeds.sum()
 
         # NOTE: video shares this same FSDP-wrapped tower (get_video_features ->
         # self.visual), so a joint video + text-only batch has the same
@@ -1144,6 +1218,17 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             if proprioception is None:
                 proprioception = dummy_proprio
                 agent_pos_mask = dummy_proprio.clone()
+            elif proprioception.ndim == 3 and proprioception.shape[0] == 1 and proprioception.shape[1] != 1:
+                proprioception = torch.cat(
+                    (proprioception, dummy_proprio.to(proprioception)), dim=1
+                )
+                if agent_pos_mask is None:
+                    agent_pos_mask = torch.ones_like(proprioception)
+                    agent_pos_mask[:, -1, :].zero_()
+                else:
+                    agent_pos_mask = torch.cat(
+                        (agent_pos_mask, dummy_proprio.to(agent_pos_mask)), dim=1
+                    )
             else:
                 proprioception = torch.cat(
                     (proprioception, dummy_proprio.to(proprioception)), dim=0

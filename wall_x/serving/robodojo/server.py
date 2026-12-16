@@ -1,9 +1,10 @@
-"""WebSocket policy server."""
+"""WebSocket policy server (multi-connection, supports both CALL and INFER)."""
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import io
 import logging
 import time
 from collections.abc import Mapping
@@ -11,6 +12,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import msgpack
+import numpy as np
+from PIL import Image
 from websockets.asyncio.server import Server, ServerConnection, serve
 
 from wall_x.serving.robodojo.protocol.codec import decode_envelope, encode_frame
@@ -31,6 +34,53 @@ def _ok_payload(result: Any = None) -> dict[str, Any]:
     return payload
 
 
+_IMAGE_FIELDS = ("color", "rgb", "image", "image_rgb")
+
+
+def _decode_image_bytes(val: Any) -> Any:
+    """Decode standard RGB JPEG/PNG image bytes into an HxWx3 uint8 RGB array."""
+    if isinstance(val, np.ndarray):
+        return val
+    if isinstance(val, (bytes, bytearray, memoryview)):
+        with Image.open(io.BytesIO(bytes(val))) as im:
+            return np.asarray(im.convert("RGB"), dtype=np.uint8)
+    return val
+
+
+def _decode_obs_images(obj: Any) -> Any:
+    """Decode any RGB JPEG/bytes camera frames inside an observation or list of observations."""
+    if isinstance(obj, list):
+        return [_decode_obs_images(item) for item in obj]
+    if not isinstance(obj, Mapping):
+        return obj
+    vision = obj.get("vision")
+    if not isinstance(vision, Mapping):
+        return obj
+    changed = False
+    new_vision = {}
+    for cam, entry in vision.items():
+        if isinstance(entry, Mapping):
+            entry_copy = None
+            for field in _IMAGE_FIELDS:
+                raw = entry.get(field)
+                if isinstance(raw, (bytes, bytearray, memoryview)):
+                    if entry_copy is None:
+                        entry_copy = dict(entry)
+                    entry_copy[field] = _decode_image_bytes(raw)
+                    changed = True
+            if entry_copy is not None:
+                entry = entry_copy
+        elif isinstance(entry, (bytes, bytearray, memoryview)):
+            entry = _decode_image_bytes(entry)
+            changed = True
+        new_vision[cam] = entry
+    if not changed:
+        return obj
+    out = dict(obj)
+    out["vision"] = new_vision
+    return out
+
+
 @dataclass
 class PolicyServerConfig:
     host: str = "0.0.0.0"
@@ -38,9 +88,8 @@ class PolicyServerConfig:
     ws_ping_interval_s: float | None = 20.0
     ws_ping_timeout_s: float | None = 20.0
     jpeg_ndarray_v1: bool = False
-    # None declines permessage-deflate, which saves client CPU on large
-    # observation frames; payload bytes are unchanged.
-    ws_compression: str | None = "deflate"
+    # None matches XPolicyLab's WsModelClient (avoids multi-MB deflate CPU overhead).
+    ws_compression: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.jpeg_ndarray_v1, bool):
@@ -173,8 +222,6 @@ class PolicyServer:
 
     @staticmethod
     def _invalid_frame_reply_from_raw(data: bytes, exc: WsError) -> Frame | None:
-        """Build a correlated error when a bad payload still has a valid header."""
-
         try:
             wire = msgpack.unpackb(data, raw=False, strict_map_key=False)
         except Exception:
@@ -250,8 +297,6 @@ class PolicyServer:
 
     @staticmethod
     async def _run_sync(method, *args: Any) -> Any:
-        """Keep a cancelled caller waiting until its model thread has stopped."""
-
         task = asyncio.create_task(asyncio.to_thread(method, *args))
         try:
             return await asyncio.shield(task)
@@ -270,8 +315,9 @@ class PolicyServer:
         declared_support = getattr(self.model, "supports_batch_infer", None)
         if declared_support is not None:
             return bool(declared_support)
-        return callable(getattr(self.model, "update_obs_batch", None)) and callable(
-            getattr(self.model, "get_action_batch", None)
+        return callable(getattr(self.model, "infer_batch", None)) or (
+            callable(getattr(self.model, "update_obs_batch", None))
+            and callable(getattr(self.model, "get_action_batch", None))
         )
 
     @staticmethod
@@ -369,6 +415,8 @@ class PolicyServer:
             return await self._handle_prepare_case(frame)
         if frame.message_type == MessageType.RESET:
             return await self._handle_reset(frame)
+        if frame.message_type == MessageType.CALL:
+            return await self._handle_call(frame)
         if frame.message_type == MessageType.INFER:
             return await self._handle_infer(frame)
         if frame.message_type == MessageType.TRIAL_END:
@@ -381,6 +429,60 @@ class PolicyServer:
             ErrorCode.UNKNOWN_MESSAGE_TYPE,
             f"unsupported request type: {frame.message_type.value}",
         )
+
+    async def _handle_call(self, frame: Frame) -> Frame:
+        """Generic RPC matching XPolicyLab's WsModelClient.call(func_name, obs)."""
+        func_name = frame.payload.get("func_name")
+        if (
+            not isinstance(func_name, str)
+            or not func_name
+            or func_name.startswith("_")
+        ):
+            raise WsError(
+                ErrorCode.INVALID_FRAME, f"invalid call func_name: {func_name!r}"
+            )
+        method = getattr(self.model, func_name, None)
+        if not callable(method):
+            raise WsError(
+                ErrorCode.CALL_FAILED, f"model has no callable method {func_name!r}"
+            )
+
+        obs = frame.payload.get("obs") if "obs" in frame.payload else None
+        if obs is not None:
+            try:
+                obs = await asyncio.to_thread(_decode_obs_images, obs)
+            except Exception as exc:
+                raise WsError(ErrorCode.INVALID_FRAME, str(exc)) from exc
+
+        batch_size = (
+            len(obs)
+            if func_name == "infer_batch" and isinstance(obs, (list, tuple))
+            else (1 if func_name == "infer" else 0)
+        )
+        start = time.perf_counter()
+        try:
+            if obs is None:
+                result = await self._call_model_method(method)
+            else:
+                result = await self._call_model_method(method, obs)
+        except WsError:
+            raise
+        except Exception as exc:
+            logger.exception("model.%s failed", func_name)
+            raise WsError(ErrorCode.CALL_FAILED, str(exc)) from exc
+
+        latency_ms = (time.perf_counter() - start) * 1000.0
+        if batch_size > 0:
+            logger.info(
+                "[CALL_TIMING] func=%s B=%d eval=%s latency_ms=%.3f",
+                func_name,
+                batch_size,
+                frame.evaluation_id,
+                latency_ms,
+            )
+        payload = _ok_payload(result)
+        payload["latency_ms"] = latency_ms
+        return self._reply(frame, MessageType.CALL_RESULT, payload)
 
     async def _handle_prepare_case(self, frame: Frame) -> Frame:
         case_meta = dict(frame.payload)
@@ -413,97 +515,52 @@ class PolicyServer:
                 ErrorCode.INVALID_FRAME,
                 "server model does not advertise batch_infer",
             )
+        try:
+            observations = await asyncio.to_thread(_decode_obs_images, observations)
+        except Exception as exc:
+            raise WsError(ErrorCode.INVALID_FRAME, str(exc)) from exc
 
         start = time.perf_counter()
-        update_obs_ms = 0.0
-        get_action_ms = 0.0
-        batch_profile: dict[str, Any] = {}
         try:
-            async with self._model_lock:
-                update_obs_batch = getattr(self.model, "update_obs_batch", None)
-                get_action_batch = getattr(self.model, "get_action_batch", None)
-                if inspect.iscoroutinefunction(
-                    update_obs_batch
-                ) or inspect.iscoroutinefunction(get_action_batch):
-                    update_start = time.perf_counter()
-                    upd = update_obs_batch(observations)
-                    if inspect.isawaitable(upd):
-                        await upd
-                    update_obs_ms = (time.perf_counter() - update_start) * 1000.0
-                    action_start = time.perf_counter()
-                    result = get_action_batch(env_ids)
-                    if inspect.isawaitable(result):
-                        result = await result
-                    get_action_ms = (time.perf_counter() - action_start) * 1000.0
-                else:
-                    def run_batch_infer() -> tuple[Any, float, float]:
-                        update_start = time.perf_counter()
-                        upd = update_obs_batch(observations)
-                        if inspect.isawaitable(upd):
-                            raise TypeError(
-                                "update_obs_batch returned an awaitable but is not async"
-                            )
-                        update_elapsed_ms = (
-                            time.perf_counter() - update_start
-                        ) * 1000.0
-                        action_start = time.perf_counter()
-                        res = get_action_batch(env_ids)
-                        if inspect.isawaitable(res):
-                            raise TypeError(
-                                "get_action_batch returned an awaitable but is not async"
-                            )
-                        action_elapsed_ms = (
-                            time.perf_counter() - action_start
-                        ) * 1000.0
-                        return res, update_elapsed_ms, action_elapsed_ms
-
-                    result, update_obs_ms, get_action_ms = await self._run_sync(
-                        run_batch_infer
-                    )
-                profile = getattr(self.model, "last_batch_profile", None)
-                if isinstance(profile, Mapping):
-                    batch_profile = dict(profile)
-            try:
-                action_count = len(result)
-            except (TypeError, AttributeError) as exc:
-                raise TypeError("get_action_batch must return a batch sequence") from exc
-            if action_count != batch_size:
+            infer_batch = getattr(self.model, "infer_batch", None)
+            if callable(infer_batch):
+                result = await self._call_model_method(infer_batch, observations)
+            else:
+                async with self._model_lock:
+                    update_obs_batch = getattr(self.model, "update_obs_batch", None)
+                    get_action_batch = getattr(self.model, "get_action_batch", None)
+                    if not (callable(update_obs_batch) and callable(get_action_batch)):
+                        raise AttributeError(
+                            "model must implement infer_batch(observations) or "
+                            "update_obs_batch()/get_action_batch()"
+                        )
+                    await self._invoke_method(update_obs_batch, observations)
+                    result = await self._invoke_method(get_action_batch, env_ids)
+            if len(result) != batch_size:
                 raise ValueError(
                     "batch inference result length mismatch: "
-                    f"len(observations)={batch_size}, len(actions_batch)={action_count}"
+                    f"len(observations)={batch_size}, len(actions_batch)={len(result)}"
                 )
         except WsError:
             raise
         except Exception as exc:
-            logger.exception(
-                "[BATCH_TIMING] failed B=%d env_ids=%s "
-                "update_obs_batch_ms=%.3f get_action_batch_ms=%.3f",
-                batch_size,
-                env_ids,
-                update_obs_ms,
-                get_action_ms,
-            )
+            logger.exception("[BATCH_TIMING] failed B=%d", batch_size)
             raise WsError(ErrorCode.INFER_FAILED, str(exc)) from exc
         latency_ms = (time.perf_counter() - start) * 1000.0
-        timings_ms = {
-            "server_infer_total": latency_ms,
-            "update_obs_batch": update_obs_ms,
-            "get_action_batch": get_action_ms,
-        }
-        logger.info(
-            "[BATCH_TIMING] B=%d env_ids=%s timings_ms=%s profile=%s",
-            batch_size,
-            env_ids,
-            timings_ms,
-            batch_profile,
+        logger.info("[BATCH_TIMING] B=%d latency_ms=%.3f", batch_size, latency_ms)
+        return self._reply(
+            frame,
+            MessageType.INFER_RESULT,
+            {
+                "actions_batch": result,
+                "latency_ms": latency_ms,
+                "timings_ms": {"server_infer_total": latency_ms},
+                "batch_profile": {
+                    "batch_size": batch_size,
+                    "session_capacity": batch_size,
+                },
+            },
         )
-        payload = {
-            "actions_batch": result,
-            "latency_ms": latency_ms,
-            "timings_ms": timings_ms,
-            "batch_profile": batch_profile,
-        }
-        return self._reply(frame, MessageType.INFER_RESULT, payload)
 
     async def _handle_infer(self, frame: Frame) -> Frame:
         if "observation" in frame.payload and "observations" in frame.payload:
@@ -518,44 +575,26 @@ class PolicyServer:
         if observation is None:
             raise WsError(ErrorCode.INVALID_FRAME, "infer payload missing observation")
         self._validate_observation(observation, "observation")
+        try:
+            observation = await asyncio.to_thread(_decode_obs_images, observation)
+        except Exception as exc:
+            raise WsError(ErrorCode.INVALID_FRAME, str(exc)) from exc
 
         start = time.perf_counter()
         try:
             async with self._model_lock:
-                update_obs = getattr(self.model, "update_obs", None)
-                get_action = getattr(self.model, "get_action", None)
-                if callable(update_obs) and callable(get_action):
-                    if inspect.iscoroutinefunction(
-                        update_obs
-                    ) or inspect.iscoroutinefunction(get_action):
-                        update_result = update_obs(observation)
-                        if inspect.isawaitable(update_result):
-                            await update_result
-                        result = get_action()
-                        if inspect.isawaitable(result):
-                            result = await result
-                    else:
-                        def run_legacy_infer() -> Any:
-                            update_result = update_obs(observation)
-                            if inspect.isawaitable(update_result):
-                                raise TypeError(
-                                    "update_obs returned an awaitable but is not async"
-                                )
-                            result = get_action()
-                            if inspect.isawaitable(result):
-                                raise TypeError(
-                                    "get_action returned an awaitable but is not async"
-                                )
-                            return result
-
-                        result = await self._run_sync(run_legacy_infer)
-                else:
-                    infer = getattr(self.model, "infer", None)
-                    if not callable(infer):
-                        raise AttributeError(
-                            "model must implement update_obs()/get_action() or infer(observation)"
-                        )
+                infer = getattr(self.model, "infer", None)
+                if callable(infer):
                     result = await self._invoke_method(infer, observation)
+                else:
+                    update_obs = getattr(self.model, "update_obs", None)
+                    get_action = getattr(self.model, "get_action", None)
+                    if not (callable(update_obs) and callable(get_action)):
+                        raise AttributeError(
+                            "model must implement infer(observation) or update_obs()/get_action()"
+                        )
+                    await self._invoke_method(update_obs, observation)
+                    result = await self._invoke_method(get_action)
         except WsError:
             raise
         except Exception as exc:
@@ -567,7 +606,9 @@ class PolicyServer:
             payload.setdefault("latency_ms", latency_ms)
             payload.setdefault("actions_batch", [payload["actions"]])
             payload.setdefault("timings_ms", {"server_infer_total": latency_ms})
-            payload.setdefault("batch_profile", {"batch_size": 1, "session_capacity": 1})
+            payload.setdefault(
+                "batch_profile", {"batch_size": 1, "session_capacity": 1}
+            )
         else:
             payload = {"actions": result, "latency_ms": latency_ms}
 

@@ -143,12 +143,12 @@ class ActionProcessor(nn.Module):
                 # padding to hidden size
                 padding_size = self.hidden_size - self.state_hidden_size
                 padding = torch.zeros(
-                    (proprio_embed.shape[0], 1, padding_size),
+                    (proprio_embed.shape[0], proprio_embed.shape[1], padding_size),
                     device=proprio_embed.device,
                     dtype=proprio_embed.dtype,
                 )
                 proprio_embed = torch.cat([proprio_embed, padding], dim=-1)
-        return proprio_embed  # [batch_size, 1, hidden_size]
+        return proprio_embed  # [batch_size, seq_len, hidden_size]
 
     def forward(self, action_chunk, dataset_names, sample_time, dof_mask=None):
         """

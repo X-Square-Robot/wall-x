@@ -1,12 +1,12 @@
-"""Serve a Wall-X flow checkpoint to RoboDojo over the XPolicyLab WebSocket protocol.
+"""Serve a Wall-X flow + unified keyframe-memory checkpoint over XPolicyLab WebSocket.
 
 Example:
     python -m wall_x.serving.robodojo.serve \\
         --checkpoint-path /path/to/ckpt --norm-key ex_normal --port 43865
 
-Keyframe-memory checkpoints (trained with the ``keyframe_memory_packing``
-epilogue) are detected from their config and served with client-held memory;
-see ``wall_x.serving.robodojo.memory_protocol`` for the request format.
+Keyframe-memory checkpoints (trained with ``keyframe_memory_packing``) are
+detected from their config and served with client-held memory, sparse ring,
+batched ``infer_batch``, and zero ``task_id`` branching.
 """
 
 from __future__ import annotations
@@ -28,15 +28,21 @@ def optional_float(value: str) -> float | None:
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("--checkpoint-path", required=True)
     p.add_argument("--train-config-path", help="Defaults to <checkpoint>/config.yml.")
-    p.add_argument("--norm-key", required=True, help="Normalizer key in the checkpoint's norm stats.")
+    p.add_argument(
+        "--norm-key", required=True, help="Normalizer key in the checkpoint's norm stats."
+    )
     p.add_argument("--host", default="0.0.0.0")
     p.add_argument("--port", type=int, default=19000)
     p.add_argument("--model-device", default="cuda")
     p.add_argument("--robot-type", default="desktop")
-    p.add_argument("--action-horizon", type=int, help="Defaults to the checkpoint's action horizon.")
+    p.add_argument(
+        "--action-horizon", type=int, help="Defaults to the checkpoint's action horizon."
+    )
     p.add_argument("--num-inference-timesteps", type=int, default=10)
     p.add_argument("--action-start-index", type=int, default=0)
     p.add_argument(
@@ -56,15 +62,20 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--image-resize",
         choices=("training", "serving"),
         default="training",
-        help="training: one bicubic resize from the original frame (data-pipeline "
-        "behaviour). serving: the in-house server's two-stage resize, use it when "
-        "the checkpoint was evaluated against that preprocessing.",
+        help="serving: two-stage resize matching RoboDojo evaluation; "
+        "training: single bicubic resize.",
     )
-    p.add_argument("--default-instruction", default="", help="Used when an observation has no instruction.")
+    p.add_argument(
+        "--default-instruction",
+        default="",
+        help="Used when an observation has no instruction.",
+    )
     p.add_argument("--enable-jpeg-ndarray-v1", action="store_true")
     p.add_argument("--ws-ping-interval-s", type=optional_float, default=None)
     p.add_argument("--ws-ping-timeout-s", type=optional_float, default=None)
-    p.add_argument("--ws-compression", choices=("deflate", "none"), default="deflate")
+    p.add_argument(
+        "--ws-compression", choices=("deflate", "none"), default="none"
+    )
     p.add_argument("--debug", action="store_true")
     memory = p.add_argument_group("keyframe memory")
     memory.add_argument(
@@ -74,11 +85,17 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="auto: on for checkpoints trained with keyframe_memory_packing.",
     )
     memory.add_argument("--memory-capacity", type=int, help="Memory bank size.")
-    memory.add_argument("--memory-candidates", type=int, help="Candidate frames per selection.")
-    memory.add_argument("--memory-select-stride", type=int, help="Frames between selections.")
     memory.add_argument(
-        "--memory-tasks",
-        help="Comma-separated tasks that use memory (default: all tasks).",
+        "--memory-window", type=int, help="Candidate history window length in frames."
+    )
+    memory.add_argument(
+        "--memory-candidates", type=int, help="Candidate frames per selection."
+    )
+    memory.add_argument(
+        "--memory-select-stride", type=int, help="Frames between selections."
+    )
+    memory.add_argument(
+        "--memory-write-tail", type=int, help="Writable tail length in frames."
     )
     return p.parse_args(argv)
 
@@ -91,14 +108,12 @@ def trained_with_keyframe_memory(infer_config) -> bool:
 def memory_overrides(args: argparse.Namespace) -> dict:
     overrides = {
         "capacity": args.memory_capacity,
+        "window": args.memory_window,
         "num_candidates": args.memory_candidates,
         "select_stride": args.memory_select_stride,
+        "write_tail": args.memory_write_tail,
     }
-    if args.memory_tasks:
-        overrides["memory_tasks"] = frozenset(
-            task.strip() for task in args.memory_tasks.split(",") if task.strip()
-        )
-    if args.memory_select_stride is not None:
+    if args.memory_select_stride is not None and args.memory_write_tail is None:
         overrides["write_tail"] = args.memory_select_stride
     return {k: v for k, v in overrides.items() if v is not None}
 
@@ -123,7 +138,6 @@ def main(argv=None) -> None:
         image_resize=args.image_resize,
         default_instruction=args.default_instruction,
     )
-    # Configs only (no weights); handed to the policy so it is loaded once.
     infer_config = build_infer_config(policy_config)
     use_memory = args.memory == "on" or (
         args.memory == "auto" and trained_with_keyframe_memory(infer_config)

@@ -558,18 +558,40 @@ class WallxModelWrapper:
                     dof_mask = dof_mask.unsqueeze(0)
                 dof_mask_list.append(dof_mask)
 
-        # cat: [B, T, D] / [B, ...]
+        # cat: [B, T, D] / [B, ...] (or flattened [1, sum(T_i), D] when ragged)
+        per_sample_norm_pos = None
+        per_sample_norm_mask = None
         if len(agent_pos_list) > 0:
-            agent_pos = torch.cat(agent_pos_list, dim=0)
-            agent_pos_mask = torch.cat(agent_pos_mask_list, dim=0)
             dof_mask = torch.cat(dof_mask_list, dim=0)
-            agent_pos, agent_pos_mask = self._apply_fixed_zero_state(
-                agent_pos, agent_pos_mask
-            )
-
-            if self.normalizer_propri is not None:
-                agent_pos = self.normalizer_propri.normalize_data(
-                    agent_pos, dataset_names
+            uniform_t = len({int(t.shape[1]) for t in agent_pos_list}) == 1
+            if uniform_t:
+                agent_pos = torch.cat(agent_pos_list, dim=0)
+                agent_pos_mask = torch.cat(agent_pos_mask_list, dim=0)
+                agent_pos, agent_pos_mask = self._apply_fixed_zero_state(
+                    agent_pos, agent_pos_mask
+                )
+                if self.normalizer_propri is not None:
+                    agent_pos = self.normalizer_propri.normalize_data(
+                        agent_pos, dataset_names
+                    )
+            else:
+                per_sample_norm_pos = []
+                per_sample_norm_mask = []
+                for ap, apm, dname in zip(
+                    agent_pos_list, agent_pos_mask_list, dataset_names
+                ):
+                    ap, apm = self._apply_fixed_zero_state(ap, apm)
+                    if self.normalizer_propri is not None:
+                        ap = self.normalizer_propri.normalize_data(ap, [dname])
+                    per_sample_norm_pos.append(ap.detach())
+                    per_sample_norm_mask.append(apm)
+                agent_pos = torch.cat(
+                    [ap.reshape(1, -1, ap.shape[-1]) for ap in per_sample_norm_pos],
+                    dim=1,
+                )
+                agent_pos_mask = torch.cat(
+                    [apm.reshape(1, -1, apm.shape[-1]) for apm in per_sample_norm_mask],
+                    dim=1,
                 )
 
             additional_inputs["proprioception"] = agent_pos.detach()
@@ -595,21 +617,34 @@ class WallxModelWrapper:
 
         additional_inputs["image_size"] = all_image_sizes
 
-        state_was_injected = bool(
-            use_state_string
-            and state_keep_dims
-            and "proprioception" in additional_inputs
-        )
-        if state_was_injected:
-            prefix_text = inject_dataset_v2_state_strings(
-                prefix_text,
-                additional_inputs["proprioception"],
-                additional_inputs["agent_pos_mask"],
-                dataset_names,
-                state_bins=state_bins,
-                keep_dims_by_dataset=state_keep_dims,
-                state_drop=bool(getattr(self.config, "state_drop", False)),
-            )
+        state_was_injected = False
+        if use_state_string and "proprioception" in additional_inputs:
+            if per_sample_norm_pos is not None:
+                prefix_text = list(prefix_text)
+                for row_idx, (ap, apm, dname) in enumerate(
+                    zip(per_sample_norm_pos, per_sample_norm_mask, dataset_names)
+                ):
+                    prefix_text[row_idx] = inject_dataset_v2_state_strings(
+                        [prefix_text[row_idx]],
+                        ap,
+                        apm,
+                        [dname],
+                        state_bins=state_bins,
+                        keep_dims_by_dataset=state_keep_dims or {},
+                        state_drop=bool(getattr(self.config, "state_drop", False)),
+                    )[0]
+                state_was_injected = True
+            elif state_keep_dims:
+                prefix_text = inject_dataset_v2_state_strings(
+                    prefix_text,
+                    additional_inputs["proprioception"],
+                    additional_inputs["agent_pos_mask"],
+                    dataset_names,
+                    state_bins=state_bins,
+                    keep_dims_by_dataset=state_keep_dims,
+                    state_drop=bool(getattr(self.config, "state_drop", False)),
+                )
+                state_was_injected = True
 
         with ScopeTimer("preprocesser_call"):
             inputs = preprocesser_call(
@@ -1356,15 +1391,55 @@ class WallxModelWrapper:
         return contextlib.nullcontext()
 
     @staticmethod
-    def _merge_model_inputs(model_inputs):
-        """Merge independently preprocessed, shape-compatible samples."""
+    def _merge_model_inputs(model_inputs, pad_token_id=0):
+        """Merge independently preprocessed samples, left-padding variable prefixes."""
+        seq_lens = [int(item["input_ids"].shape[1]) for item in model_inputs]
+        max_len = max(seq_lens)
+        needs_pad = any(length != max_len for length in seq_lens)
+
         merged = {}
         for key in model_inputs[0]:
             values = [item[key] for item in model_inputs]
             if all(value is None for value in values):
                 merged[key] = None
             elif all(torch.is_tensor(value) for value in values):
-                merged[key] = torch.cat(values, dim=0)
+                if needs_pad and key in (
+                    "input_ids",
+                    "attention_mask",
+                    "moe_token_types",
+                    "mm_token_type_ids",
+                    "token_type_ids",
+                ):
+                    fill = (
+                        pad_token_id
+                        if key == "input_ids"
+                        else (False if values[0].dtype == torch.bool else 0)
+                    )
+                    padded = []
+                    for v in values:
+                        pad = max_len - int(v.shape[1])
+                        if pad > 0:
+                            pad_t = torch.full(
+                                (v.shape[0], pad, *v.shape[2:]),
+                                fill,
+                                dtype=v.dtype,
+                                device=v.device,
+                            )
+                            v = torch.cat([pad_t, v], dim=1)
+                        padded.append(v)
+                    merged[key] = torch.cat(padded, dim=0)
+                elif key in ("proprioception", "agent_pos_mask") and (
+                    any(v.ndim != 3 for v in values)
+                    or len({int(v.shape[1]) for v in values}) > 1
+                ):
+                    # Ragged obs_horizon across batch rows (e.g. L=1 mixed with L=16):
+                    # flatten to [1, sum(L_i), D] to match scatter_proprioception_embeddings
+                    # sequential masked_scatter consumption.
+                    merged[key] = torch.cat(
+                        [v.reshape(1, -1, v.shape[-1]) for v in values], dim=1
+                    )
+                else:
+                    merged[key] = torch.cat(values, dim=0)
             elif key in ("dataset_names", "image_size"):
                 merged[key] = [entry for value in values for entry in value]
             elif all(value == values[0] for value in values):
@@ -1398,11 +1473,17 @@ class WallxModelWrapper:
             return torch.cat([init_noises[index] for index in indices], dim=0)
 
         if self.model_type == "qwen3_5":
-            # Qwen3.5's cached flow path requires every row to begin its action
-            # block at the same position and to have no right-padding after it.
-            # Preprocess samples independently, bucket identical layouts, then
-            # restore caller order. This preserves Dataset V2 positions instead
-            # of inserting artificial padding between prompt and action.
+            # Qwen3.5's cached flow path requires every row to begin its
+            # contiguous trailing action block at the same index. Left-padding
+            # shorter prefixes aligns all rows with the same action_horizon
+            # into ONE GPU batch (even when proprio digit lengths or memory
+            # frame counts differ), while preserving exact 3-D mRoPE positions
+            # and zeroing left-padded states in both GatedDeltaNet and SDPA.
+            pad_token_id = getattr(
+                self.model.processor.tokenizer, "pad_token_id", None
+            )
+            if pad_token_id is None:
+                pad_token_id = getattr(self.model.config, "pad_token_id", 0) or 0
             buckets = defaultdict(list)
             for index, (observation, instruction) in enumerate(
                 zip(observations, instructions)
@@ -1418,9 +1499,16 @@ class WallxModelWrapper:
                 )[0]
                 if action_positions.numel() == 0:
                     raise ValueError(f"sample {index} contains no flow action tokens")
+                seq_len = int(sample_input["input_ids"].shape[1])
+                action_start = int(action_positions[0].item())
+                action_len = int(action_positions.numel())
+                is_contiguous_tail = (action_start + action_len == seq_len) and (
+                    int(action_positions[-1].item()) == seq_len - 1
+                )
                 layout = (
-                    int(action_positions[0].item()),
-                    int(sample_input["input_ids"].shape[1]),
+                    ("tail", action_len)
+                    if is_contiguous_tail
+                    else ("exact", action_start, seq_len)
                 )
                 buckets[layout].append((index, sample_input))
 
@@ -1428,7 +1516,8 @@ class WallxModelWrapper:
             with ScopeTimer("generate_flow_action_batch"):
                 for entries in buckets.values():
                     batch_inputs = self._merge_model_inputs(
-                        [sample_input for _, sample_input in entries]
+                        [sample_input for _, sample_input in entries],
+                        pad_token_id=int(pad_token_id),
                     )
                     batch_output = self._generate_flow_from_model_input(
                         batch_inputs, noise_for([index for index, _ in entries])

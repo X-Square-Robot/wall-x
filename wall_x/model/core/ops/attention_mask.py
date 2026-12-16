@@ -274,6 +274,12 @@ def update_joint_attention_mask_2d(
     if attention_mask.dim() == 3:  # bs, seq_len, seq_len
         return attention_mask
 
+    input_padding_mask = (
+        attention_mask == 0
+        if (attention_mask is not None and attention_mask.dim() == 2)
+        else None
+    )
+
     bs, seq_len = moe_token_types.shape[0], moe_token_types.shape[1]
     # Create a lower-triangular causal mask
     causal_mask = torch.tril(
@@ -283,6 +289,19 @@ def update_joint_attention_mask_2d(
     )
     # Expand to the batch dimension
     attention_mask = causal_mask.unsqueeze(0).expand(bs, -1, -1)
+
+    if input_padding_mask is not None:
+        # Left/right padded tokens in a 2-D attention_mask must never be
+        # attended to by valid tokens. Keep diagonal=1 on padding query rows
+        # so SDPA never evaluates softmax over an all-masked row (NaN).
+        eye = torch.eye(
+            seq_len, dtype=attention_mask.dtype, device=attention_mask.device
+        ).unsqueeze(0)
+        attention_mask = torch.where(
+            input_padding_mask[:, :, None],
+            eye,
+            attention_mask.masked_fill(input_padding_mask[:, None, :], 0),
+        )
 
     if positional_masks is not None and "padding_positions" in positional_masks:
         padding_positions = positional_masks["padding_positions"]

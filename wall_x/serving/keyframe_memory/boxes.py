@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 from wall_x.serving.keyframe_memory.grammar import BOX_SCALE
-from wall_x.serving.keyframe_memory.state import Box
+from wall_x.serving.keyframe_memory.state import FULL_FRAME_BOX, Box
 
 EXPAND = 0.20  # each edge moves outward by this fraction of the box side
 MIN_SIDE = 56  # px at the processing resolution; smaller crops grow around the centre
@@ -46,9 +46,12 @@ def crop_rect(box: Box, width: int, height: int) -> Tuple[int, int, int, int]:
 def crop_to_box(image, box: Box):
     """Crop an already-resized memory image to its box and resize it back.
 
-    Keeping the size unchanged keeps the image-token count of the prompt
-    unchanged. Accepts and returns a PIL image or an HWC uint8 array.
+    Full-frame ``(0, 0, 1000, 1000)`` boxes take the zero-cost uncropped fast
+    path so no redundant resample occurs. Keeping the size unchanged preserves
+    the image-token count of the prompt.
     """
+    if tuple(box) == FULL_FRAME_BOX:
+        return image
     pil = image if isinstance(image, Image.Image) else Image.fromarray(np.asarray(image))
     width, height = pil.size
     out = pil.crop(crop_rect(box, width, height)).resize((width, height), Image.BICUBIC)
