@@ -9,7 +9,14 @@ from . import form2, protocol
 from .bundle import MANIFEST_SHA256, MODEL_ID, identity, model_directory
 
 
+class _ArmContext(DualHeadEngine):
+    """Independent desktop prompt and processor, sharing the Quanta model and lock."""
+
+    model_id = MODEL_ID
+
+
 class MoT2612Engine(DualHeadEngine):
+    control_mode = "auto"
     model_id = MODEL_ID
     response_profile = "x2robot_sync"
 
@@ -20,7 +27,10 @@ class MoT2612Engine(DualHeadEngine):
         robot_id=None,
         robot_type=TELETWIN,
         response_profile="x2robot_sync",
+        control_mode="auto",
     ):
+        form2.check_mode(robot_type, control_mode)
+        self.control_mode = control_mode
         form2.wire_rows(response_profile)
         self.response_profile = response_profile
         self.robot_type = internal_robot_type(robot_type)
@@ -29,11 +39,14 @@ class MoT2612Engine(DualHeadEngine):
             raise ValueError("Expected a complete WALL-OSS-1.0 directory")
         self.package_identity = identity(checkpoint_path)
         super().__init__(checkpoint_path, device, robot_id)
+        if self.robot_type == "ex001" and self.control_mode != "full_body":
+            self._arms = _ArmContext(checkpoint_path, device, shared_engine=self)
 
     @property
     def metadata(self):
         return {
             **super().metadata,
+            "control_mode": self.control_mode,
             **form2.metadata(self.robot_type, self.response_profile),
             **getattr(self, "package_identity", {}),
         }
@@ -42,24 +55,30 @@ class MoT2612Engine(DualHeadEngine):
         with protocol.validate(
             "invalid_request", "Invalid Form 2 request or unsupported fields"
         ):
-            obs = form2.to_internal(request, self.robot, robot_type=self.robot_type)
+            body = form2.needs_body(request, self.robot_type, self.control_mode)
+            context = self._arms if self.robot_type == "ex001" and not body else self
+            obs = form2.to_internal(
+                request, context.robot, robot_type=context.robot_type
+            )
             form2.decode_views(obs)
         return form2.response(
             request["embodiment"],
-            super().infer(obs),
-            robot_type=self.robot_type,
+            DualHeadEngine.infer(context, obs),
+            robot_type=context.robot_type,
             return_body=request.get("return_body"),
         )
 
     def infer(self, request):
         if protocol.public_request(request):
-            return form2.profiled_reply(
-                self.standard_response(request), self.response_profile
-            )
+            with self._lock:
+                standard = self.standard_response(request)
+                if self.control_mode == "arms_only":
+                    standard["actions"] = {
+                        key: standard["actions"][key] for key in form2.ARMS
+                    }
+                return form2.profiled_reply(standard, self.response_profile)
         if self.robot_type == "ex001":
-            raise ValueError(
-                "quanta_x1_pro expects public_v2 Form 2 full-body observations"
-            )
+            raise ValueError("quanta_x1_pro expects public_v2 Form 2 observations")
         return super().infer(request)
 
 

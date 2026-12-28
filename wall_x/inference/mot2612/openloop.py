@@ -32,6 +32,10 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
     robot_type = public_robot_type(robot_type)
     if meta.get("robot_type") != robot_type:
         raise ValueError(f"Expected WALL-OSS-1.0 robot_type={robot_type}")
+    if robot_type == QUANTA and meta.get("control_mode") == "arms_only":
+        raise ValueError(
+            "Full-body replay requires body predictions. Select auto or full_body."
+        )
     selected = select_embodiment(robot_type, embodiment)
     if selected not in meta.get("embodiments", []):
         raise ValueError(f"Server does not support embodiment {selected}")

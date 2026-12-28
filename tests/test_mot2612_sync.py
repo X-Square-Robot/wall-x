@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import threading
 
 import msgpack
 import numpy as np
@@ -58,6 +59,7 @@ def result(mobile):
 @pytest.fixture
 def engine(monkeypatch):
     e = MoT2612Engine.__new__(MoT2612Engine)
+    e._lock = threading.RLock()
     e.robot = None
 
     def infer(self, obs):
@@ -171,3 +173,108 @@ def test_public_errors_and_same_connection(engine):
                 assert "private" not in str(error)
 
     asyncio.run(asyncio.wait_for(exercise(), timeout=15))
+
+
+@pytest.fixture
+def quanta(monkeypatch):
+    from types import SimpleNamespace
+
+    from wall_x.inference.dual_head._reference.infer import infer_config, model_wrapper
+    from wall_x.inference.mot2612 import engine as module
+
+    monkeypatch.setattr(module, "is_mot2612_checkpoint", lambda path: True)
+    monkeypatch.setattr(module, "identity", lambda path: {})
+    monkeypatch.setattr(module, "model_directory", lambda path: path)
+    monkeypatch.setattr(
+        "wall_x.inference.dual_head.engine.configure_runtime", lambda: None
+    )
+
+    class Config:
+        def __init__(self, robot_type, robot_id, **kw):
+            self.robot_id = infer_config.validate_robot_identity(
+                robot_type, robot_id, "ex_normal"
+            )
+
+    monkeypatch.setattr(infer_config, "InferConfig", Config)
+    monkeypatch.setattr(
+        "wall_x.inference.dual_head._reference.infer.robot.DesktopRobotPreprocessor",
+        lambda c: c,
+    )
+    monkeypatch.setattr(
+        "wall_x.inference.dual_head._reference.infer.robot.EX001RobotPreprocessor",
+        lambda c: c,
+    )
+    monkeypatch.setattr(
+        model_wrapper,
+        "WallxModelWrapper",
+        lambda cfg, shared_model=None: SimpleNamespace(model=shared_model or object()),
+    )
+    calls = []
+
+    def predict(self, obs):
+        body = "head_pos" in obs["state"]
+        assert body == (self.robot_type == "ex001")
+        calls.append(self.config.robot_id)
+        return result(body)
+
+    monkeypatch.setattr(DualHeadEngine, "infer", predict)
+    return lambda mode: (
+        MoT2612Engine("sample", robot_type=QUANTA, control_mode=mode),
+        calls,
+    )
+
+
+def test_dual_arm_only_robot():
+    with pytest.raises(ValueError, match="full_body"):
+        MoT2612Engine("sample", control_mode="full_body")
+    for mode in ("auto", "arms_only"):
+        assert not form2.needs_body(payload(), TELETWIN, mode)
+        with pytest.raises(protocol.RequestError):
+            form2.needs_body(payload(QUANTA), TELETWIN, mode)
+
+
+@pytest.mark.parametrize("mode", ["auto", "arms_only", "full_body"])
+def test_control_routes(quanta, mode):
+    engine, calls = quanta(mode)
+    assert engine.metadata["control_mode"] == mode
+    arms = payload()
+    arms["embodiment"] = QUANTA
+    mobile = payload(QUANTA)
+    for key in form2.BODY:
+        partial = payload(QUANTA)
+        del partial["observation"]["state"][key]
+        with pytest.raises(protocol.RequestError) as exc:
+            engine.infer(partial)
+        assert exc.value.code == "invalid_state"
+    assert not calls
+    if mode == "full_body":
+        with pytest.raises(protocol.RequestError, match="requires"):
+            engine.infer(arms)
+    else:
+        assert engine._lock is engine._arms._lock
+        assert engine.wrapper is not engine._arms.wrapper
+        assert engine.wrapper.model is engine._arms.wrapper.model
+        assert engine.robot is not engine._arms.robot
+        assert set(engine.infer(arms)["actions"]) == set(form2.ARMS)
+        assert calls[-1] == "14574"
+    actions = engine.infer(mobile)["actions"]
+    assert calls[-1] == "10231"
+    assert ("lift" in actions) == (mode != "arms_only")
+    assert len(actions) == (2 if mode == "arms_only" else 5)
+    mobile["return_body"] = dict(car_pose=False, head_pose=False, lift=True)
+    filtered = engine.infer(mobile)["actions"]
+    assert set(filtered) == set(form2.ARMS) | (
+        {"lift"} if mode != "arms_only" else set()
+    )
+    assert calls[-1] == "10231"
+
+
+def test_alternating_contexts(quanta):
+    engine, calls = quanta("auto")
+    arms = payload()
+    arms.update(embodiment=QUANTA, _sampling={"seed": 37})
+    body = payload(QUANTA)
+    body["_sampling"] = {"seed": 37}
+    actions = [engine.infer(p)["actions"] for p in (arms, body, arms, body)]
+    assert calls == ["14574", "10231"] * 2
+    assert actions[:2] == actions[2:]

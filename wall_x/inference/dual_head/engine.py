@@ -61,7 +61,9 @@ class DualHeadEngine:
     model_id: str
     robot_type = "desktop"
 
-    def __init__(self, checkpoint_path, device="cuda:0", robot_id=None):
+    def __init__(
+        self, checkpoint_path, device="cuda:0", robot_id=None, *, shared_engine=None
+    ):
         configure_runtime()
         from ._reference.infer.infer_config import InferConfig
         from ._reference.infer.model_wrapper import WallxModelWrapper
@@ -70,7 +72,7 @@ class DualHeadEngine:
             EX001RobotPreprocessor,
         )
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock() if shared_engine is None else shared_engine._lock
         self.config = InferConfig(
             checkpoint_path=str(Path(checkpoint_path).resolve()),
             model_device=device,
@@ -84,7 +86,10 @@ class DualHeadEngine:
             robot_action_end_ratio=1.0,
             robot_action_interpolate_multiplier=1,
         )
-        self.wrapper = WallxModelWrapper(self.config)
+        self.wrapper = WallxModelWrapper(
+            self.config,
+            shared_model=None if shared_engine is None else shared_engine.wrapper.model,
+        )
         robot_cls = (
             EX001RobotPreprocessor
             if self.robot_type == "ex001"

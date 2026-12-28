@@ -42,6 +42,10 @@ in m/s, m/s and rad/s. The returned `velocity_decomposed_odom` masks vy to
 zero. Lift is in metres. Head yaw and pitch are in radians, positive pitch
 down. The default mode is `teletwin_desktop`. Check `robot_type` in the handshake,
 since both modes can use the Quanta gripper name.
+For Quanta, `--control-mode auto` accepts arms alone or arms with all three
+body measurements. Partial body state is rejected. Use `arms_only` to suppress
+body commands while preserving complete observations, or `full_body` to
+require them. TeleTwin supports arm observations and commands only.
 
 The default `x2robot_sync` profile sends 31 valid rows at 33.7 ms intervals.
 With `--response-profile standard` use **only the first 31** of 32 rows (`valid_rows`).

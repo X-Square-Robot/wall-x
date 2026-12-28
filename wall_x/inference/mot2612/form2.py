@@ -39,6 +39,37 @@ def wire_rows(profile):
     return VALID if profile == "x2robot_sync" else HORIZON
 
 
+def check_mode(robot_type, mode):
+    if mode not in ("auto", "arms_only", "full_body"):
+        raise ValueError("Expected auto, arms_only or full_body")
+    if public_robot_type(robot_type) == TELETWIN and mode == "full_body":
+        raise ValueError("teletwin_desktop cannot use full_body")
+
+
+def needs_body(request, robot_type, mode):
+    """Select conditioning from measurements only. Output switches cannot enable inputs."""
+    mobile = public_robot_type(robot_type) == QUANTA
+    if mobile and request.get("embodiment") not in (QUANTA, QUANTA_GRIPPER):
+        raise RequestError(
+            "unsupported_embodiment", "Expected quanta_x1_pro with a G gripper"
+        )
+    obs = request.get("observation")
+    state = obs.get("state") if isinstance(obs, dict) else None
+    if not isinstance(state, dict):
+        raise RequestError("invalid_state", "Expected observation.state")
+    supplied = BODY.keys() & state.keys()
+    if supplied and (not mobile or supplied != BODY.keys()):
+        raise RequestError(
+            "invalid_state",
+            "Only quanta_x1_pro accepts body state. Supply head_pose, lift and car_pose together.",
+        )
+    if mode == "full_body" and not supplied:
+        raise RequestError(
+            "invalid_state", "full_body requires head_pose, lift and car_pose"
+        )
+    return bool(supplied)
+
+
 def metadata(robot_type=TELETWIN, response_profile="x2robot_sync"):
     robot_type = public_robot_type(robot_type)
     return dict(

@@ -51,7 +51,7 @@ def test_dual_uses_engine_and_checks_before_returning(dual, monkeypatch):
     monkeypatch.setattr(engine, "run_selfcheck", lambda *a: calls.append(a))
     policy = serving.create_policy(args)
     assert args.serialize_actions
-    assert policy == (str(dual), "cuda:0", "14574", "desktop", "x2robot_sync")
+    assert policy == (str(dual), "cuda:0", "14574", "desktop", "x2robot_sync", "auto")
     assert calls == [(policy, "golden")]
 
 
@@ -145,6 +145,7 @@ def test_full_body_service(dual, monkeypatch, name):
         None,
         "ex001",
         "x2robot_sync",
+        "auto",
     )
 
 
@@ -229,5 +230,6 @@ def test_robot_type_shell_default(tmp_path):
 
 
 def test_standard_profile(dual):
-    args = parse(dual, "--response-profile", "standard")
+    args = parse(dual, "--response-profile", "standard", "--control-mode=arms_only")
+    assert args.model_config.control_mode == "arms_only"
     assert args.model_config.response_profile == "standard"

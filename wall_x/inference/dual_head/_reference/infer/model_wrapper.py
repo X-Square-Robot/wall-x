@@ -94,7 +94,9 @@ def _current_serving_settings():
 
 
 class WallxModelWrapper:
-    def __init__(self, config: InferConfig, *, training: bool = False):
+    def __init__(
+        self, config: InferConfig, *, training: bool = False, shared_model=None
+    ):
         self.training_mode = bool(training)
         self.config = config
         if isinstance(config.data_config, InferenceDataConfig):
@@ -123,8 +125,15 @@ class WallxModelWrapper:
             self.norm_dataset_key,
         )
         self._load_processor()
-        self._load_model()
-        self.load_ckpt()
+        if shared_model is None:
+            self._load_model()
+            self.load_ckpt()
+        else:
+            if training or shared_model.training:
+                raise ValueError("Only an inference model can be shared")
+            self.model = shared_model
+            self._normalizer_gate()
+            self._init_pd()
         self.logger.info(f"Model {self.config.checkpoint_path} loaded")
         self.robot_type_id = None
         if self.tokenizer_mixin is not None:
@@ -275,6 +284,10 @@ class WallxModelWrapper:
         if not self.training_mode:
             self.model.to_bfloat16_for_selected_params()
         self.model.to(self.config.model_device)
+        self._init_pd()
+
+    def _init_pd(self):
+        """Bind the shared model to this wrapper's request-local preprocessing."""
         from wall_x.inference.dual_head._reference.infer.physical_dynamics.serving import (
             PdServing,
         )

@@ -155,13 +155,15 @@ def parse_reply(reply, robot, embodiment, history, *, metadata=None):
         result[arm] = np.column_stack(
             (rows(cmd, "position", 3), rows(cmd, "rotation_rpy", 3), grip)
         )
-    if robot == "quanta_x1_pro":
+    if robot == "quanta_x1_pro" and (metadata or {}).get("control_mode") != "arms_only":
         velocity = rows(actions, "velocity_decomposed_odom", 3)
         if velocity[:, 1].any():
             raise ValueError("quanta_x1_pro expects zero lateral velocity")
         result["body_prediction"] = np.column_stack(
             (velocity, rows(actions, "lift", 1), rows(actions, "head_pose", 2))
         )
+    elif set(actions) != set(ARMS):
+        raise ValueError("Unexpected body action in arms-only response")
     return result
 
 
@@ -195,6 +197,11 @@ def main():
         action="store_true",
         help="Also verify release identity and exact package metadata.",
     )
+    parser.add_argument(
+        "--arms-only",
+        action="store_true",
+        help="Send only arm observations, including to a Quanta auto endpoint.",
+    )
     args = parser.parse_args()
     if args.embodiment is None:
         args.embodiment = TELETWIN if args.robot_type == "teletwin_desktop" else QUANTA
@@ -225,14 +232,13 @@ def main():
             meta.get("manifest_sha256", "unverified"),
             flush=True,
         )
-        request = make_request(
-            args.robot_type, args.embodiment, args.history, args.instruction
-        )
+        if args.arms_only and meta.get("control_mode") == "full_body":
+            parser.error("This endpoint requires complete body observations")
+        inputs = "teletwin_desktop" if args.arms_only else args.robot_type
+        request = make_request(inputs, args.embodiment, args.history, args.instruction)
         ws.send(msgpack.packb(request, use_bin_type=True))
         reply = receive(ws)
-    output = parse_reply(
-        reply, args.robot_type, args.embodiment, args.history, metadata=meta
-    )
+    output = parse_reply(reply, inputs, args.embodiment, args.history, metadata=meta)
     print(
         json.dumps(
             dict(

@@ -56,6 +56,7 @@ def get_wallx_policy(
         allowed = {
             "checkpoint_path",
             "model_device",
+            "control_mode",
             "response_profile",
             "selfcheck",
             "robot_id",
@@ -79,6 +80,7 @@ def get_wallx_policy(
             model_config.robot_id,
             internal_robot_type(model_config.robot_type),
             model_config.response_profile,
+            model_config.control_mode,
         )
         if model_config.selfcheck:
             from wall_x.inference.mot2612.engine import run_selfcheck
@@ -86,6 +88,8 @@ def get_wallx_policy(
             run_selfcheck(engine, model_config.selfcheck)
         return engine
 
+    if model_config.control_mode != "auto":
+        raise ValueError("--control-mode requires WALL-OSS-1.0")
     if model_config.response_profile != "x2robot_sync":
         raise ValueError("--response-profile requires WALL-OSS-1.0")
     if model_config.selfcheck or model_config.robot_id:
@@ -158,6 +162,7 @@ class ServerModelConfig:
     prompt_template: str | None = None
     qwen25_prompt_template: str | None = None
     prompt_priority_order: str | None = None
+    control_mode: Literal["auto", "arms_only", "full_body"] = "auto"
     response_profile: Literal["x2robot_sync", "standard"] = "x2robot_sync"
     selfcheck: str | None = None
     robot_id: str | None = None

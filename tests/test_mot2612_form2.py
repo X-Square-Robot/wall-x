@@ -1,6 +1,7 @@
 """Desktop Form 2 and data-clock alignment checks, without model weights."""
 
 import copy
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -234,6 +235,7 @@ def test_mobile_requires_complete_state(mobile_request, key, bad):
 def test_ex001_endpoint_isolation(mobile_request):
     engine = MoT2612Engine.__new__(MoT2612Engine)
     engine.robot_type = "ex001"
+    engine._lock = threading.RLock()
     engine.robot = None
     assert engine.metadata["supported_schemas"] == ["public_v2"]
     with pytest.raises(ValueError, match="public_v2"):
