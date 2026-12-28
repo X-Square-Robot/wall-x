@@ -1,12 +1,45 @@
 """Verify both distributions without importing the model or a GPU dependency."""
 
 import os
+import re
 import subprocess
 import tarfile
 import zipfile
 from pathlib import Path
 
 import pytest
+
+_FORBIDDEN = re.compile(
+    rb"tr0"
+    rb"72|gitlab\.x2robot\.com|\.plat\.x2robot\.com"
+    rb"|/mnt/(?:cpfs|nas)/|/[U]sers/[^/ \n]+/|XRZM\d{2}[A-Z]{2}\d{10}"
+    rb"|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"
+    rb"""|\btrust_remote_code["']?\s*[:=]\s*true\b""",
+    re.IGNORECASE,
+)
+
+
+def _check_public_file(name, data):
+    # Do not include a potentially sensitive match in CI output.
+    if _FORBIDDEN.search(name.encode()) or _FORBIDDEN.search(data):
+        pytest.fail(f"Disallowed release content in {name}", pytrace=False)
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        b"TR0" b"72",
+        b"gitlab." b"x2robot.com",
+        b"/mnt/" b"nas/private",
+        b"/mnt/" b"cpfs/private",
+        b"-----BEGIN " b"OPENSSH PRIVATE KEY-----",
+        b"trust_remote_code=" b"True",
+        b'"trust_remote_code": ' b"true",
+    ],
+)
+def test_release_scan_rejects_private_or_unsafe_content(example):
+    with pytest.raises(pytest.fail.Exception):
+        _check_public_file("example", example)
 
 
 def test_distribution_contains_public_assets_only():
@@ -18,14 +51,21 @@ def test_distribution_contains_public_assets_only():
     (wheel,) = dist.glob("*.whl")
     with tarfile.open(sdist) as archive:
         source_names = archive.getnames()
+        for member in archive.getmembers():
+            if member.isfile():
+                _check_public_file(member.name, archive.extractfile(member).read())
+            else:
+                _check_public_file(member.name, member.linkname.encode())
         assert any(n.endswith("/scripts/install_gpu.sh") for n in source_names)
         assert any(n.endswith("/scripts/fetch_causal_wheel.py") for n in source_names)
     with zipfile.ZipFile(wheel) as archive:
         wheel_names = archive.namelist()
+        for member in archive.infolist():
+            _check_public_file(member.filename, archive.read(member))
         (metadata,) = (n for n in wheel_names if n.endswith(".dist-info/METADATA"))
         assert b"Version: 1.2.0" in archive.read(metadata).splitlines()
     for names in (source_names, wheel_names):
-        assert not any("tr072" in n.lower() or "180k" in n.lower() for n in names)
+        assert not any("180k" in n.lower() for n in names)
         for suffix in (
             "wall_x/model/qact/qwen2_5/modeling_qwen2_5_vl.py",
             "wall_x/model/qact/qwen3_5/runtime/action/layout.py",
@@ -75,8 +115,6 @@ def test_distribution_contains_public_assets_only():
 
 
 def test_release_tree_has_no_machine_specific_paths():
-    import re
-
     root = Path(__file__).resolve().parents[1]
     if not (root / ".git").exists():
         pytest.skip("Only run the tracked-file scan in a checkout")
@@ -85,25 +123,10 @@ def test_release_tree_has_no_machine_specific_paths():
         .decode()
         .split("\0")
     )
-    forbidden = re.compile(
-        rb"/mnt/(?:cpfs|nas)/|/[U]sers/[^/ \n]+/|XRZM\d{2}[A-Z]{2}\d{10}|\.plat\.x2robot\.com|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----"
-    )
-    for name in names:
+    for name in filter(None, names):
         path = root / name
-        if name and path.suffix.lower() in {
-            ".py",
-            ".sh",
-            ".md",
-            ".txt",
-            ".yml",
-            ".yaml",
-            ".json",
-            ".example",
-            ".toml",
-            ".cu",
-            ".cuh",
-        }:
-            assert not forbidden.search(path.read_bytes()), name
+        data = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
+        _check_public_file(name, data)
 
 
 def test_causal_download_is_verified(tmp_path, monkeypatch):

@@ -51,6 +51,15 @@ def checkpoint(tmp_path):
     return root
 
 
+def test_export_rejects_boolean_dimension(checkpoint, tmp_path):
+    path = checkpoint / "config.yml"
+    cfg = yaml.safe_load(path.read_text())
+    cfg["task"]["dof_config"]["a"] = True
+    path.write_text(yaml.safe_dump(cfg))
+    with pytest.raises(ValueError, match="Invalid dof_config"):
+        export(checkpoint, tmp_path / "out")
+
+
 def test_portable_export(checkpoint, tmp_path):
     out = tmp_path / "package"
     before = {p.name: p.read_bytes() for p in checkpoint.iterdir()}

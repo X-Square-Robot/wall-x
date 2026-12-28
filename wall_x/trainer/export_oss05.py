@@ -127,7 +127,10 @@ def _validate_stats(stats, task):
         ("observation.state", "agent_pos_config"),
     ):
         layout = task[field]
-        if not layout or any(type(n) is not int or n <= 0 for n in layout.values()):
+        if not layout or any(
+            not isinstance(n, int) or isinstance(n, bool) or n <= 0
+            for n in layout.values()
+        ):
             raise ValueError(f"Invalid {field}")
         size = sum(layout.values())
         real = size - layout.get("action_padding", 0)

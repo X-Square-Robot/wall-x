@@ -41,10 +41,14 @@ class KeyboardThread(threading.Thread):
                     # Numeric input: switch instruction index
                     index = int(user_input)
                     self.new_instruction_index = index
-                    self.logger.info(f"[keyboard] switched to instruction index: {index}")
+                    self.logger.info(
+                        f"[keyboard] switched to instruction index: {index}"
+                    )
 
                 else:
-                    self.logger.info(f"[keyboard] input received: {user_input}. no action taken.")
+                    self.logger.info(
+                        f"[keyboard] input received: {user_input}. no action taken."
+                    )
 
             except EOFError:
                 break

@@ -228,10 +228,8 @@ def _flash_mask_attention_forward(
             )
 
     # Native GQA: K/V stay at num_kv_heads — flash_mask accepts num_heads_k !=
-    # num_heads, so no repeat_kv materialization is needed. This is a hard
-    # requirement on the pinned internal flashmask build; an older build fails
-    # loudly here with a head-count kernel error (upgrade flashmask if so).
-    # See docs qwen35_mfu_report (FlashMask native GQA).
+    # num_heads, so no repeat_kv materialization is needed. This requires
+    # a FlashMask build with native GQA support.
 
     # flash_mask_attn_func expects [B, seq_len, num_heads, head_dim]
     # but query/key/value arrive as [B, num_heads, seq_len, head_dim]
@@ -243,7 +241,7 @@ def _flash_mask_attention_forward(
     # native GQA, flash_mask requires startend_row_indices' head dim to equal
     # num_heads_k (= key's head count), not the query head count. When native
     # GQA is disabled, key was repeated to num_heads so key.shape[2] == num_heads
-    # and this is unchanged. See docs qwen35_mfu_report (mask at KV head count).
+    # and this is unchanged.
     if attention_mask is not None and attention_mask.shape[1] == 1:
         num_heads_k = key.shape[2]
         attention_mask = attention_mask.expand(-1, num_heads_k, -1, -1).contiguous()

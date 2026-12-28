@@ -157,7 +157,7 @@ def to_internal(payload, robot, *, robot_type="desktop"):
     body = payload.get("return_body")
     if body is not None:
         _fields(body, (), ("car_pose", "lift", "head_pose", "head_pos"))
-        if any(type(value) is not bool for value in body.values()) or (
+        if any(not isinstance(value, bool) for value in body.values()) or (
             mobile and "head_pose" in body and "head_pos" in body
         ):
             raise ValueError("Expected one boolean switch per body channel")

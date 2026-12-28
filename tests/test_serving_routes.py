@@ -169,3 +169,9 @@ def test_walloss05_unrelated_manifest_keeps_routing(tmp_path):
     (tmp_path / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
     (tmp_path / "manifest.json").write_text('{"format":"wall-x.other.v1"}')
     assert not is_mot2612_checkpoint(tmp_path)
+
+
+def test_legacy_desktop_manifest_does_not_fall_back_to_oss05(tmp_path):
+    (tmp_path / "manifest.json").write_text('{"format":"wall-x.old.desktop.v1"}')
+    with pytest.raises(ValueError, match="Unsupported legacy desktop"):
+        is_mot2612_checkpoint(tmp_path)

@@ -42,6 +42,11 @@ def test_public_package(tmp_path, monkeypatch):
         bundle.verify_public(root)
     extra.unlink()
 
+    manifest["finetune_step"] = True
+    path.write_bytes(bundle.encoded(manifest))
+    with pytest.raises(ValueError, match="Invalid fine-tuning manifest"):
+        bundle.read_manifest(root)
+
     manifest["finetune_step"] = 1
     for width in (2, 3):
         save_file({"tensor": torch.ones(width)}, weights)

@@ -63,7 +63,12 @@ def read_manifest(root: Path):
         # processor, normalizers, configs and file paths remain pinned.
         base = dict(data)
         step = base.pop("finetune_step")
-        if type(step) is not int or step <= 0 or raw != encoded(data):
+        if (
+            not isinstance(step, int)
+            or isinstance(step, bool)
+            or step <= 0
+            or raw != encoded(data)
+        ):
             raise ValueError("Invalid fine-tuning manifest")
         base["files"] = dict(data["files"])
         digest = base["files"].get("model.safetensors")

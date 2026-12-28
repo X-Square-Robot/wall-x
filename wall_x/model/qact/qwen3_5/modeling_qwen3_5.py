@@ -653,7 +653,6 @@ class Qwen3_5GatedDeltaNet(nn.Module):
             self.hidden_size, self.key_dim * 2 + self.value_dim, bias=False
         )
         # Fused z/b/a projection: one GEMM producing [z | b | a] instead of three.
-        # See docs qwen35_mfu_report (GatedDeltaNet z/b/a merge).
         self.in_proj_zba = nn.Linear(
             self.hidden_size, self.value_dim + 2 * self.num_v_heads, bias=False
         )
@@ -921,7 +920,7 @@ class Qwen3_5Attention(nn.Module):
         self.deterministic = getattr(config, "attn_deterministic", False)
         # Fused QKV(+gate) projection: one GEMM producing [q|gate | k | v]
         # instead of three. Split back in forward. q carries an extra per-head
-        # gate (hence head_dim * 2). See docs qwen35_mfu_report (structural merge).
+        # gate (hence head_dim * 2).
         self._q_gate_dim = config.num_attention_heads * self.head_dim * 2
         self._kv_dim = config.num_key_value_heads * self.head_dim
         self.qkv_proj = nn.Linear(
@@ -1042,7 +1041,6 @@ def _fuse_split_weights_for_load(state_dict, prefix, fused_key, src_keys, dim=0)
     Lets fused-linear modules load old checkpoints that still store the
     projections separately (e.g. gate_proj/up_proj -> gate_up_proj). No-op when
     the checkpoint already has the fused key or is missing the split keys.
-    See docs qwen35_mfu_reimpl_notes (Fused linear).
     """
     fk = prefix + fused_key
     src_full = [prefix + s for s in src_keys]
@@ -1065,7 +1063,6 @@ class Qwen3_5MLP(nn.Module):
         self.intermediate_size = intermediate_size
         # Fused gate+up projection: one GEMM producing [gate | up], instead of
         # two separate GEMMs. silu_and_mul splits and fuses silu(gate)*up.
-        # See docs qwen35_mfu_report (model structural merge).
         self.gate_up_proj = nn.Linear(
             self.hidden_size, 2 * self.intermediate_size, bias=False
         )
@@ -1332,7 +1329,6 @@ class Qwen3_5DecoderLayer(GradientCheckpointingLayer):
         # Fused post-attention residual add + RMSNorm. residual (materialized
         # sum) feeds the post-MLP residual add; hidden_states (normed) feeds the
         # MLP. Numerically matches `residual + h` then post_attention_layernorm.
-        # See docs qwen35_mfu_report (AddRMSNorm fast backward).
         residual, hidden_states = self._apply_post_attention_add_rmsnorm(
             residual, hidden_states
         )

@@ -46,6 +46,12 @@ def test_handshake_and_invalid_timing():
             openloop.check_server({**meta, key: val})
 
 
+def test_body_switch_rejects_integer(request_data):
+    request_data["return_body"] = {"lift": 0}
+    with pytest.raises(ValueError, match="boolean switch"):
+        form2.to_internal(request_data, None)
+
+
 def test_public_frame_and_replay_noise(request_data):
     request_data["_sampling"] = {"seed": "555"}
     request_data["return_body"] = {"head_pose": False, "lift": False, "car_pose": False}

@@ -1,21 +1,11 @@
-"""Physical Dynamics dual-token row embeddings, output heads, and checkpoint remapping.
+"""Physical Dynamics row embeddings and output heads for the S and R fields.
 
-Canonical v20 formulation on the Qwen3.5 AdaRMS ActionProcessor:
-- Dual token layout: 2 tokens per row at shared mRoPE position (even token ``2r`` = Follow ``S``
-  or ``G`` context row, odd token ``2r + 1`` = Residual/Master ``R``), each with its own AdaRMS
-  time condition via ``time_embed -> time_mlp_in -> time_mlp_out``.
-- ``x``-prediction on both ``S`` and ``R`` heads (``use_x_pred=True, use_x_loss=True``).
-- ``r_input='known'``: ``pd_w1_R([z_R ; mask_R])`` enters only rows where ``role_R == KNOWN``.
-- ``r_init='copy_s'`` without gates: all ``pd_*`` weights initialize to zero after ``post_init()``,
-  and ``copy_s_into_state_dict`` copies ``w1 -> pd_w1_R`` and ``action_proj_back -> pd_out_R``
-  when warm-starting from a single-head checkpoint that carries neither ``pd_*`` nor ``cb_*``.
-- Transparent legacy checkpoint compatibility: ``cb_<suffix> -> pd_<suffix>`` on both model
-  ``state_dict`` and DMuon / FSDP2 optimizer ``state_dict`` FQN keys.
+Both fields share rotary positions and use independent time conditioning.
+The load hook maps legacy parameter names to the current module names.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Any
 
@@ -66,61 +56,6 @@ LEGACY_OBSOLETE_CB_MODULES: tuple[str, ...] = (
     "cb_gate_in_R",
     "cb_gate_out_R",
 )
-_COPY_S_PAIRS: tuple[tuple[str, str], ...] = (
-    ("action_processor.w1.weight", "action_processor.pd_w1_R.weight"),
-    ("action_processor.action_proj_back.weight", "action_processor.pd_out_R.weight"),
-)
-
-
-def remap_legacy_cb_key(key: str) -> str | None:
-    """Remap a legacy ``cb_*`` parameter FQN to canonical ``pd_*``, or ``None`` if obsolete."""
-    if not isinstance(key, str):
-        return key
-    for obs in LEGACY_OBSOLETE_CB_MODULES:
-        if (
-            key.startswith(f"{obs}.")
-            or f".action_processor.{obs}." in key
-            or f".action_preprocessor.{obs}." in key
-            or key.startswith(f"action_processor.{obs}.")
-            or key.startswith(f"action_preprocessor.{obs}.")
-        ):
-            return None
-    for old_mod, new_mod in LEGACY_CB_TO_PD_MAP.items():
-        if key.startswith(f"{old_mod}."):
-            return f"{new_mod}.{key[len(old_mod) + 1 :]}"
-        for ap_name in ("action_processor", "action_preprocessor"):
-            needle = f"{ap_name}.{old_mod}."
-            if needle in key:
-                return key.replace(needle, f"{ap_name}.{new_mod}.", 1)
-    return key
-
-
-def remap_legacy_cb_state_dict(
-    state_dict: dict[str, Any], log_fn: Callable[[str], None] | None = None
-) -> dict[str, Any]:
-    """Return a state dict with legacy ``cb_*`` keys transparently renamed to ``pd_*``."""
-    if not state_dict:
-        return state_dict
-    out: dict[str, Any] = {}
-    remapped = 0
-    dropped = 0
-    for key, val in state_dict.items():
-        mapped = remap_legacy_cb_key(key)
-        if mapped is None:
-            dropped += 1
-        elif mapped == key:
-            out[key] = val
-    for key, val in state_dict.items():
-        mapped = remap_legacy_cb_key(key)
-        if mapped is not None and mapped != key:
-            if mapped not in out:
-                out[mapped] = val
-            remapped += 1
-    if log_fn is not None and (remapped or dropped):
-        log_fn(
-            f"[PhysicalDynamics] Remapped {remapped} legacy cb_* key(s) -> pd_* (dropped {dropped} obsolete pre-v20 key(s))."
-        )
-    return out
 
 
 def _install_ap_load_pre_hook(ap: nn.Module) -> None:
@@ -225,42 +160,6 @@ def find_physical_dynamics_processor(model: nn.Module) -> nn.Module | None:
         if hasattr(mod, "pd_field") and hasattr(mod, "pd_w1_R"):
             return mod
     return None
-
-
-def copy_s_into_state_dict(
-    state_dict: dict[str, Any], ap: nn.Module | None
-) -> list[str]:
-    """Warm-start ``pd_w1_R`` / ``pd_out_R`` from ``w1`` / ``action_proj_back`` when absent.
-
-    Must be called AFTER ``remap_legacy_cb_state_dict`` so legacy ``cb_w1_R`` / ``cb_out_R``
-    weights are preserved rather than overwritten by ``w1`` / ``action_proj_back``.
-    """
-    if ap is None or getattr(ap, "pd_r_init", None) != "copy_s":
-        return []
-    added: list[str] = []
-    for src_sfx, dst_sfx in _COPY_S_PAIRS:
-        alt_src_sfx = src_sfx.replace("action_processor.", "action_preprocessor.")
-        alt_dst_sfx = dst_sfx.replace("action_processor.", "action_preprocessor.")
-        if any((k.endswith(dst_sfx) or k.endswith(alt_dst_sfx) for k in state_dict)):
-            continue
-        src_keys = [k for k in state_dict if k.endswith(src_sfx)]
-        (matched_sfx, target_sfx) = (src_sfx, dst_sfx)
-        if not src_keys:
-            src_keys = [k for k in state_dict if k.endswith(alt_src_sfx)]
-            (matched_sfx, target_sfx) = (alt_src_sfx, alt_dst_sfx)
-        if len(src_keys) != 1:
-            raise KeyError(
-                f"Physical Dynamics copy_s warm-start requires one '*{src_sfx}' key in checkpoint, found {len(src_keys)}"
-            )
-        dst_key = src_keys[0][: -len(matched_sfx)] + target_sfx
-        state_dict[dst_key] = state_dict[src_keys[0]].clone()
-        added.append(dst_key)
-    return added
-
-
-def physical_dynamics_param_names(ap_prefix: str = "action_processor.") -> list[str]:
-    """Parameter-name substrings for the Physical Dynamics / action-head LR group."""
-    return [ap_prefix + "pd_", ap_prefix + "w1.", ap_prefix + "action_proj_back."]
 
 
 def _autocast_fp32(device: torch.device):
