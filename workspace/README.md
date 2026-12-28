@@ -4,11 +4,8 @@ This guide explains how to fine-tune, evaluate in simulation, and deploy on real
 
 > All commands below assume you are in the **repository root** (`wall-x/`).
 
-> **Note:** This open-source release targets **Wall-OSS-0.5**. If you are using **Wall-OSS-FLOW** or **Wall-OSS-FAST** instead, switch back to the previous codebase version:
->
-> ```bash
-> git checkout 97406f2ab5de414c79b091873f946c112d105c72
-> ```
+> This guide covers Wall-OSS-0.5. For 2612-2B, use the
+> [dual-head guide](../docs/MOT2612.md).
 
 ---
 
@@ -26,11 +23,14 @@ End-to-end examples (LeRobot data -> training -> inference deployment):
 
 ```bash
 # Training: copy the flower arrangement YAML from workspace/example/ and update the paths first
-torchrun --nproc_per_node=4 wall_x/trainer/fsdp_trainer/train_fsdp.py --config /path/to/my_flowers_train.yml
+torchrun --nproc_per_node=4 -m wall_x.trainer.fsdp_trainer.train_fsdp --config /path/to/my_flowers_train.yml
 
-# Inference: configure workspace/rtx5090/local/env.sh first
-bash workspace/rtx5090/install.sh
-bash workspace/rtx5090/run_server.sh
+# Local inference with a self-contained 0.5 checkpoint
+CKPT=/path/to/checkpoint
+ENABLE_FAST_PREPROCESS=false WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2 \
+bash scripts/run_serving.sh --checkpoint-path "$CKPT" --train-config-path "$CKPT/config.yml" \
+  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type ex001 --serialize-actions \
+  --action-horizon 32 -- --model-config.ex001-as-desktop
 ```
 
 Example configuration and cluster script: `workspace/example/arrange_3_flowers_wrc_red.yml`, `workspace/example/run_oss_wandb_local.sh`.
@@ -39,28 +39,10 @@ Example configuration and cluster script: `workspace/example/arrange_3_flowers_w
 
 ## Environment Setup
 
-```bash
-conda create --name wallx python=3.10
-conda activate wallx
-
-pip install -r requirements.txt
-pip install "dmuon @ git+https://github.com/X-Square-Robot/dmuon.git"
-
-git clone https://github.com/huggingface/lerobot.git
-cd lerobot
-pip install --no-deps -e .
-cd -
-
-# Optional: only needed for LIBERO simulator evaluation.
-pip install -r requirements-libero.txt
-mkdir -p third_party
-git clone https://github.com/Lifelong-Robot-Learning/LIBERO.git third_party/LIBERO
-
-# Install wall-x (from repo root)
-MAX_JOBS=8 pip install --no-build-isolation -e .
-```
-
----
+Follow the [Wall-OSS-0.5 GPU setup](../README.md#environment-setup).
+Use the wallx-oss05 environment for LeRobot training and deployment. For
+optional LIBERO simulation, create a different environment with NumPy 1.26.
+Keep the model server in its training environment.
 
 ## Part 1: Download Wall-OSS-0.5 Weights
 
@@ -167,13 +149,13 @@ Then set `data.norm_stats_path` to the generated JSON file.
 ```bash
 # Single GPU
 CUDA_VISIBLE_DEVICES=0 \
-  python wall_x/trainer/fsdp_trainer/train_fsdp.py \
+  torchrun --nproc_per_node=1 -m wall_x.trainer.fsdp_trainer.train_fsdp \
     --config /path/to/my_libero_config.yml
 
 # Multi-GPU (recommended)
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
   torchrun --nproc_per_node=4 \
-    wall_x/trainer/fsdp_trainer/train_fsdp.py \
+    -m wall_x.trainer.fsdp_trainer.train_fsdp \
     --config /path/to/my_libero_config.yml
 ```
 
@@ -192,7 +174,7 @@ Single-GPU training needs at least **48 GB** VRAM. For multi-GPU runs, enable `d
 `scripts/run_libero.sh` requires the optional LIBERO simulator stack:
 
 ```bash
-pip install -r requirements-libero.txt
+python -m pip install -r requirements.txt -r requirements-libero.txt
 mkdir -p third_party
 git clone https://github.com/Lifelong-Robot-Learning/LIBERO.git third_party/LIBERO
 ```
@@ -281,7 +263,7 @@ python scripts/compute_norm_stats.py \
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
   torchrun --nproc_per_node=4 \
-    wall_x/trainer/fsdp_trainer/train_fsdp.py \
+    -m wall_x.trainer.fsdp_trainer.train_fsdp \
     --config /path/to/my_robot_config.yml
 ```
 
@@ -295,7 +277,7 @@ Use `scripts/run_serving.sh` to launch the inference server for real-robot clien
 bash scripts/run_serving.sh \
   --checkpoint-path /path/to/checkpoint \
   --train-config-path /path/to/my_robot_config.yml \
-  --port 32195
+  --port 43821
 ```
 
 By default this wrapper returns raw model action chunks, which is the expected
@@ -312,7 +294,7 @@ CKPT_PATH=/path/to/checkpoint
 
 python -m wall_x._vendor.harrix.serving.launch_serving \
   --env X2ROBOT \
-  --port 32195 \
+  --port 43821 \
   --no-serialize-actions \
   model-config:server-model-config \
   --model-config.checkpoint-path "$CKPT_PATH" \
@@ -323,7 +305,7 @@ python -m wall_x._vendor.harrix.serving.launch_serving \
   --model-config.robot-type desktop
 ```
 
-Clients connect at `ws://127.0.0.1:32195` to send observations and receive predicted actions.
+Clients connect at `ws://127.0.0.1:43821` to send observations and receive predicted actions.
 
 ### 3.6 Plot Open-Loop Results to Verify the Server
 
@@ -335,7 +317,7 @@ Open-loop evaluation compares model-predicted action trajectories against datase
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:32195 \
+  --uri ws://127.0.0.1:43821 \
   --dataset-root /path/to/your_robot_dataset \
   --train-config /path/to/my_robot_config.yml \
   --episode-indices 0,1,2 \

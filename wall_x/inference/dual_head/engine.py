@@ -1,0 +1,302 @@
+"""Dual-head synchronous inference; never connects to robot hardware."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import logging
+import os
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+LOG = logging.getLogger(__name__)
+SEMANTIC_ENV = {
+    "WALLX_DISABLE_FLASH_QLA": "1",
+    "ENABLE_FAST_PREPROCESS": "false",
+    "ENABLE_GPU_RESIZE": "false",
+    "SERVE_PER_TURN_THINK": "0",
+    "PD_THINK_AR_MASK": "1",
+    "PD_NATIVE": "0",
+    "PD_KV_REUSE": "0",
+    "PD_POST_HOST": "0",
+    "SERVE_EX_FLANGE_V1": "0",
+    "SERVE_DOWNUP_RESIZE": "0",
+    "SERVE_GRIPPER_G_CLAMP_GUARD": "1",
+    "SERVE_GRIPPER_G_189_RAMP_GUARD": "0",
+    "SERVE_TAIL_ANTI_WINDUP": "1",
+    "SERVE_BASE_ONSET_GUARD": "1",
+    "SERVE_TRANSLATE_CJK_PROMPT": "0",
+    "SERVE_CONTROL_CONTEXT_CLIENT": "1",
+    "SERVE_FOLLOW_GRIPPER_ZERO_CLIENT": "1",
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+}
+CAMERAS = {
+    "camera_front": "face_view",
+    "camera_left": "left_wrist_view",
+    "camera_right": "right_wrist_view",
+}
+
+
+def configure_runtime():
+    """Select the reference BF16 L2 reduction before importing FLA."""
+    os.environ.update(SEMANTIC_ENV)
+    # Different warp counts change rounding across the ten denoising steps.
+    # Strict matching leaves other shapes and all other kernels autotuned.
+    if "FLA_CONFIG_DIR" not in os.environ and "FLA_CACHE_MODE" not in os.environ:
+        os.environ["FLA_CONFIG_DIR"] = str(
+            Path(__file__).resolve().parent / "fla_configs"
+        )
+        os.environ["FLA_CACHE_MODE"] = "strict"
+
+
+class DualHeadEngine:
+    default_ctrl_id = 1
+    model_id: str
+    robot_type = "desktop"
+
+    def __init__(self, checkpoint_path, device="cuda:0", robot_id=None):
+        configure_runtime()
+        from ._reference.infer.infer_config import InferConfig
+        from ._reference.infer.model_wrapper import WallxModelWrapper
+        from ._reference.infer.robot import (
+            DesktopRobotPreprocessor,
+            EX001RobotPreprocessor,
+        )
+
+        self._lock = threading.Lock()
+        self.config = InferConfig(
+            checkpoint_path=str(Path(checkpoint_path).resolve()),
+            model_device=device,
+            robot_type=self.robot_type,
+            norm_key="ex_normal",
+            end_effector_type="gripper-G",
+            robot_id=robot_id,
+            action_horizon=32,
+            num_inference_timesteps=10,
+            robot_action_start_ratio=0.0,
+            robot_action_end_ratio=1.0,
+            robot_action_interpolate_multiplier=1,
+        )
+        self.wrapper = WallxModelWrapper(self.config)
+        robot_cls = (
+            EX001RobotPreprocessor
+            if self.robot_type == "ex001"
+            else DesktopRobotPreprocessor
+        )
+        self.robot = robot_cls(self.config)
+        self.calls = 0
+        LOG.info(
+            "%s engine ready: %s, sync, horizon=32, nfe=10",
+            self.model_id,
+            self.robot_type,
+        )
+
+    @property
+    def metadata(self):
+        return {
+            "model": self.model_id,
+            "api_schema": "internal",
+            "default_ctrl_id": self.default_ctrl_id,
+            "infer_type": "sync",
+            "action_horizon": 32,
+            "model_valid_rows": 31,
+            "serialized_horizon": 33,
+            "anchor_rows": 1,
+            "terminal_repeat_rows": 1,
+            "action_dim": 26,
+            "robot_type": self.robot_type,
+            "norm_key": "ex_normal/gripper-G",
+            "image_wire_format": "base64",
+            "use_history": False,
+            "explicit_history_max_rows": 4,
+            "rtc_enabled": False,
+            "gripper_unit": "radians",
+            "num_inference_timesteps": 10,
+        }
+
+    def _prepare(self, request):
+        if not isinstance(request, dict):
+            raise ValueError("Request must be a mapping")
+        if request.get("api_schema", "internal") != "internal":
+            raise ValueError("This entry point accepts api_schema=internal")
+        if (
+            request.get("infer_type", "sync") != "sync"
+            or request.get("infer_mode", "flow") != "flow"
+        ):
+            raise ValueError("Only synchronous flow inference is supported")
+        for key in ("prev_action_chunk", "rtc", "pd_rtc", "cb_rtc", "inference_delay"):
+            if key in request:
+                raise ValueError(f"RTC is outside this inference port: {key}")
+        if request.get("use_history", False):
+            raise ValueError(
+                "Automatic history caching is not enabled; send explicit physical_dynamics history"
+            )
+        obs = copy.deepcopy(request)
+        from ._reference.serving import control_context, gripper_zero
+
+        zeros = gripper_zero.resolve(obs)
+        if zeros is not None:
+            obs, _ = gripper_zero.correct_obs(obs, zeros)
+        state = obs.get("state")
+        if not isinstance(state, dict):
+            raise ValueError("state must contain follow1_pos and follow2_pos")
+        for name in ("follow1_pos", "follow2_pos"):
+            arr = np.asarray(state.get(name), dtype=np.float64).reshape(-1)
+            if arr.shape != (7,) or not np.isfinite(arr).all():
+                raise ValueError(
+                    f"{name} must contain seven finite [xyz, euler_xyz, gripper] values"
+                )
+            state[name] = arr
+        if self.robot_type == "desktop":
+            for key in (
+                "velocity_decomposed",
+                "velocity_decomposed_odom",
+                "lift",
+                "head_pos",
+            ):
+                state.pop(key, None)
+        views = {}
+        source_views = obs.get("views", {})
+        if not isinstance(source_views, dict):
+            raise ValueError("views must be a mapping")
+        for name, alias in CAMERAS.items():
+            if name in source_views and alias in source_views:
+                raise ValueError(f"Provide only one of {name} and {alias}")
+            value = source_views.get(name, source_views.get(alias))
+            if isinstance(value, str):
+                value = cv2.imdecode(
+                    np.frombuffer(base64.b64decode(value, validate=True), np.uint8),
+                    cv2.IMREAD_COLOR,
+                )
+            elif isinstance(value, bytes):
+                value = cv2.imdecode(np.frombuffer(value, np.uint8), cv2.IMREAD_COLOR)
+            else:
+                value = np.asarray(value)
+                if value.ndim == 4 and value.shape[0] == 1:
+                    value = value[0]
+            if (
+                value is None
+                or value.ndim != 3
+                or value.shape[2] != 3
+                or value.dtype != np.uint8
+                or not value.size
+            ):
+                raise ValueError(
+                    f"{name} must be a decodable image or uint8 BGR [H,W,3]"
+                )
+            # OpenCV decodes JPEG to BGR. Raw arrays use the same wire order.
+            # The model wrapper constructs an RGB PIL image from these bytes.
+            views[name] = cv2.cvtColor(value, cv2.COLOR_BGR2RGB)
+        instruction = obs.get("instruction")
+        if instruction is None:
+            raise ValueError("instruction is required")
+        blocks = [
+            obs[k] for k in ("physical_dynamics", "pd", "cerebellum", "cb") if k in obs
+        ]
+        if len(blocks) > 1:
+            raise ValueError("Provide exactly one physical_dynamics history block")
+        history = blocks[0] if blocks else {}
+        if not isinstance(history, dict):
+            raise ValueError("physical_dynamics must be a mapping")
+        allowed = {
+            "hist_follow",
+            "hist_cmd",
+            "ctrl_id",
+            "init_noise",
+            "control_context",
+        }
+        if set(history) - allowed:
+            raise ValueError(
+                f"Unsupported history fields: {sorted(set(history) - allowed)}"
+            )
+        follow, command = history.get("hist_follow"), history.get("hist_cmd")
+        if follow is None and command is not None:
+            raise ValueError("hist_cmd requires matching hist_follow rows")
+        if follow is not None:
+            follow, command = (
+                np.asarray(follow, np.float64),
+                np.asarray(command, np.float64) if command is not None else None,
+            )
+            if (
+                follow.ndim != 2
+                or (command is not None and follow.shape != command.shape)
+                or follow.shape[1] != 26
+                or not 0 <= len(follow) <= 4
+            ):
+                raise ValueError(
+                    "Physical history must have matching [L,26] shape, 0<=L<=4"
+                )
+            if not np.isfinite(follow).all() or (
+                command is not None and not np.isfinite(command).all()
+            ):
+                raise ValueError("Physical history must be finite")
+        ctrl_id = history.get("ctrl_id", self.default_ctrl_id)
+        from wall_x.model.physical_dynamics.rows import N_CTRL
+
+        if (
+            not isinstance(ctrl_id, int)
+            or isinstance(ctrl_id, bool)
+            or not 0 <= ctrl_id < N_CTRL
+        ):
+            raise ValueError("ctrl_id must be a valid integer controller code")
+        ctx_req = (
+            {"control_context": history["control_context"]}
+            if "control_context" in history
+            else obs
+        )
+        ctx = control_context.resolve(
+            ctx_req, getattr(self.wrapper.pd, "control_context", None)
+        )
+        model_obs = self.robot.get_observation(state, views)
+        return (
+            model_obs,
+            instruction,
+            dict(
+                hist_follow=follow,
+                hist_cmd=command,
+                ctrl_id=ctrl_id,
+                noise=history.get("init_noise"),
+                control_context=ctx,
+            ),
+        )
+
+    def infer(self, request):
+        with self._lock:
+            changed = [k for k, v in SEMANTIC_ENV.items() if os.environ.get(k) != v]
+            if changed:
+                raise RuntimeError(
+                    f"Semantic environment changed after loading: {changed}"
+                )
+            obs, instruction, kwargs = self._prepare(request)
+            self.calls += 1
+            start = time.perf_counter()
+            LOG.info("Inference request %d started", self.calls)
+            output = self.wrapper.infer_flow_pd(obs, instruction, **kwargs)
+            serialized = self.robot.get_serialized_actions(
+                output, robot_action_interpolate_multiplier=1
+            )
+            from .wire import finalize
+
+            serialized = finalize(serialized, request, self.config.norm_key)
+            serialized["model_valid_rows"] = int(output["valid_rows"][0])
+            serialized["action_horizon"] = len(serialized["follow1_pos"])
+            serialized["native_horizon"] = 32
+            serialized["pd_prediction"] = output["pd_prediction"]
+            serialized["server_timing"] = {
+                "infer_ms": (time.perf_counter() - start) * 1000
+            }
+            LOG.info(
+                "Inference request %d completed: rows=%d, %.1f ms",
+                self.calls,
+                serialized["action_horizon"],
+                serialized["server_timing"]["infer_ms"],
+            )
+            return serialized
+
+    def reset(self):
+        """Explicit histories are request-local; no robot state is retained."""

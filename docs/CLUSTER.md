@@ -1,0 +1,132 @@
+# GPU cluster setup
+
+These examples use one Linux node per job. Run the commands in Bash from
+the checkout root. Use a separate checkout and Python 3.10 environment for
+each model. The [installation guide](../README.md#environment-setup) lists
+the host prerequisites. Reserve GPUs through your scheduler before testing.
+
+## Storage and processes
+
+Keep recordings, prepared data, normalization statistics, weights and run
+outputs on persistent storage. Use absolute paths visible to every worker.
+Give each run a new output directory. Check that every video symlink resolves
+inside the worker container. Put build files, multiprocessing sockets and JIT
+caches on local storage. Run this block once per job on each node before
+starting Python. Child workers inherit the same directory.
+
+~~~bash
+set -euo pipefail
+umask 077
+scratch_base="${WALLX_LOCAL_SCRATCH:-/tmp}"
+df -h "$scratch_base"
+job_tmp=$(mktemp -d "$scratch_base/wallx.XXXXXXXX")
+export TMPDIR="$job_tmp/tmp" TRITON_CACHE_DIR="$job_tmp/triton"
+export TORCH_EXTENSIONS_DIR="$job_tmp/extensions"
+mkdir -p "$TMPDIR" "$TRITON_CACHE_DIR" "$TORCH_EXTENSIONS_DIR"
+export OMP_NUM_THREADS=4 TOKENIZERS_PARALLELISM=false
+export MASTER_ADDR=127.0.0.1 MASTER_PORT=29501 NPROC_PER_NODE=2
+python - <<'PY'
+import os, socket, tempfile
+with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as sock:
+    sock.bind(os.path.join(tmp, "probe"))
+with socket.socket() as sock:
+    sock.bind((os.environ["MASTER_ADDR"], int(os.environ["MASTER_PORT"])))
+PY
+~~~
+
+Pick a short, writable, executable scratch path with room for CUDA builds and
+wheel extraction. Use the scheduler's scratch volume if the container's
+`/tmp` is small. Keep the directory until every worker exits, then let the
+scheduler reclaim it. A stale file handle during Triton compilation or
+`Operation not supported` while creating a socket can indicate a remote
+filesystem. Check `/dev/shm` capacity and worker counts if data loaders fail.
+
+Respect the scheduler's `CUDA_VISIBLE_DEVICES`. Set `NPROC_PER_NODE` to the
+number of GPUs allocated to this job. Choose an available, permitted
+`MASTER_PORT` per job. The probe only checks availability at startup.
+Choose a separate port for the WebSocket service. These commands launch
+their own workers. Configure the scheduler to invoke the launcher once.
+
+## Network and builds
+
+Use the installer once in the build environment, before launching workers.
+Allow access to PyPI, its distribution files, the PyTorch cu128 index, GitHub
+and GitHub release assets. If necessary, point `PIP_INDEX_URL` at a trusted
+public PyPI mirror. The PyTorch step explicitly selects the cu128 index.
+Check mirrored wheels against the SHA-256 published by the upstream index.
+Keep TLS certificate verification enabled.
+
+~~~bash
+export CUDA_HOME=/path/to/cuda-12.8
+export PATH="$CUDA_HOME/bin:$PATH"
+"$CUDA_HOME/bin/nvcc" --version
+# A800 example. Change both architecture settings for a different target.
+export TORCH_CUDA_ARCH_LIST=8.0 FLASH_ATTN_CUDA_ARCHS=80
+export MAX_JOBS=4 NVCC_THREADS=1
+MODEL=oss05  # or mot2612
+bash scripts/install_gpu.sh "$MODEL"
+python -m pip check
+python -c 'import os, torch; print(torch.__version__, torch.version.cuda, torch.cuda.device_count()); assert torch.cuda.device_count() >= int(os.environ["NPROC_PER_NODE"])'
+~~~
+
+When the GPU workers have no internet access, prepare a complete wheel
+directory on a connected build host with matching Python, Linux, GPU
+architecture, CUDA, Torch and C++ ABI. Include the build tools, transitive
+dependencies, a matching FlashAttention wheel and, for 2612-2B, the wheel
+from `python scripts/fetch_causal_wheel.py "$WHEELS"`. For Wall-OSS-0.5
+also provide the DMuon wheel or source at the revision pinned in
+`scripts/install_gpu.sh`. On the worker, use the same CUDA settings.
+
+~~~bash
+export WHEELS=/path/to/verified-wheels
+export PIP_NO_INDEX=1 PIP_FIND_LINKS="$WHEELS"
+# Only for oss05
+export DMUON_PACKAGE=/path/to/pinned-dmuon
+bash scripts/install_gpu.sh "$MODEL"
+~~~
+
+A missing `cusparse.h` during a manual DMuon build can occur when the
+CUDA headers are split between the toolkit and the installed NVIDIA wheels.
+Use the installer so it adds both include locations to `CPATH` after Torch
+is installed. A successful `pip check` alone does not test native imports.
+The installer also imports the model's extensions outside the checkout.
+
+## Single-node fine-tuning
+
+Activate the matching environment and repeat the scratch and port setup in
+the training job. Set `CONFIG` to an edited copy of the model example.
+Keep the original full checkpoints to resume training.
+
+### Wall-OSS-0.5
+
+Follow the [LeRobot example](../README.md#finetune-on-lerobot-datasets).
+Compute statistics once for the configured data and pose layout. Recompute
+them when either changes. Start training after the file is complete.
+
+~~~bash
+CONFIG=/path/to/my_dualarm.yml
+python scripts/compute_norm_stats.py --train_config "$CONFIG"
+export WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2
+torchrun --master_addr="$MASTER_ADDR" --master_port="$MASTER_PORT" \
+  --nproc_per_node="$NPROC_PER_NODE" \
+  -m wall_x.trainer.fsdp_trainer.train_fsdp --config "$CONFIG"
+~~~
+
+For serving, [export the completed checkpoint](../README.md#wall-oss-05-inference-export).
+
+### 2612-2B
+
+Choose the [desktop](MOT2612.md#desktop-fine-tuning) or
+[EX001](MOT2612.md#ex001-fine-tuning) config and its matching calibration.
+The wrapper calls torchrun internally. Preparation is optional and useful
+for checking data access before reserving the full training allocation.
+
+~~~bash
+CONFIG=/path/to/train.yml
+bash scripts/run_training_mot2612.sh --config "$CONFIG" --prepare-only
+bash scripts/run_training_mot2612.sh --config "$CONFIG"
+~~~
+
+For a short check, append `--max-steps 1` to the last command and use a
+separate run directory. Follow the [DCP export guide](MOT2612.md#export-and-verification)
+after the step has a `_SUCCESS` marker.

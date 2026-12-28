@@ -13,10 +13,6 @@ class PosEmbedInterpOp(OpsProxy):
                        spatial_merge_size, total_output_tokens=None)
     """
 
-    @property
-    def _cuda_op_name(self):
-        return "pos_embed_interp"
-
     def _pytorch_fallback(
         self,
         grid_thw,
@@ -25,10 +21,9 @@ class PosEmbedInterpOp(OpsProxy):
         spatial_merge_size: int,
         total_output_tokens=None,
     ):
-        # total_output_tokens lets the compiled CUDA extension backend skip a GPU->CPU sync;
+        # total_output_tokens lets a CUDA backend skip a GPU->CPU sync;
         # the PyTorch fallback derives sizes from grid_thw directly.
         del total_output_tokens
-        out_dtype = pos_embed_weight.dtype
         pos_embed_weight = pos_embed_weight.float()
         grid_thw_list = grid_thw.tolist()
         grid_ts = [row[0] for row in grid_thw_list]
@@ -91,7 +86,7 @@ class PosEmbedInterpOp(OpsProxy):
                 .flatten(0, 4)
             )
             patch_pos_embeds_permute.append(pos_embed)
-        return torch.cat(patch_pos_embeds_permute).to(out_dtype)
+        return torch.cat(patch_pos_embeds_permute)
 
 
 pos_embed_interp = PosEmbedInterpOp()

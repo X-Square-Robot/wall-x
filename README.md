@@ -14,7 +14,7 @@
 <img src="https://img.shields.io/badge/PyTorch-EE4C2C?style=flat&logo=pytorch&logoColor=fff" alt="PyTorch">
 <img src="https://img.shields.io/badge/FlashAttention-0F9D58?style=flat&logo=nvidia&logoColor=fff" alt="FlashAttention">
 <img src="https://img.shields.io/badge/LeRobot-222?style=flat&logo=huggingface&logoColor=ffd21e" alt="LeRobot">
-<img src="https://img.shields.io/badge/CUDA-12.x-76B900?style=flat&logo=nvidia&logoColor=fff" alt="CUDA">
+<img src="https://img.shields.io/badge/CUDA-12.8-76B900?style=flat&logo=nvidia&logoColor=fff" alt="CUDA">
 <img src="https://img.shields.io/badge/OS-Ubuntu%2022.04-E95420?style=flat&logo=ubuntu&logoColor=fff" alt="Ubuntu 22.04">
 
 </div>
@@ -47,66 +47,93 @@ package installation.
 
 ## Models
 
-- WALL-OSS-0.5: https://huggingface.co/x-square-robot/wall-oss-0.5
-- WALL-OSS-FLOW-0.1: https://huggingface.co/x-square-robot/wall-oss-flow-0.1
-- WALL-OSS-FLOW: https://huggingface.co/x-square-robot/wall-oss-flow
-- WALL-OSS-FAST: https://huggingface.co/x-square-robot/wall-oss-fast
+| Checkpoint | Installer target | Where to start |
+| --- | --- | --- |
+| [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5) (Qwen2.5-VL) | `oss05` | [LeRobot training](#training), [serving and evaluation](#inference) |
+| 2612-2B (Qwen3.5, dual head) | `mot2612` | [Desktop replay](docs/MOT2612.md) · [EX001 full-body replay](docs/MOT2612.md#ex001-full-body-replay) · [Open-loop evaluation](docs/MOT2612.md#open-loop-evaluation) · [Desktop fine-tuning](docs/MOT2612.md#desktop-fine-tuning) · [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) |
+
+Both models use `bash scripts/run_serving.sh --checkpoint-path DIR`.
+Wall-OSS-0.5 returns raw actions by default. 2612-2B uses S and R together
+during denoising and returns R arm commands plus S body predictions on EX001. Supply the
+2612-2B bundle and its reference fixture separately.
+
+### Network settings
+
+The service listens on `127.0.0.1:32195` by default.
+For a remote client, pass `--host` with the server's private interface address.
+Use a trusted network or an authenticated tunnel. The WebSocket server does
+not authenticate clients. Health checks use `/healthz`. Each message is limited
+to 32 MiB. A text error includes a request ID that matches the server log.
+Reconnect after an error. The default preprocessing path uses the reference
+image pipeline. Enable fast preprocessing only after validating Wall-OSS-0.5 outputs.
 
 ## Environment Setup
 
-For **Wall-OSS (Qwen3.5)**, follow the dedicated [environment recipe](docs/qwen35/ENVIRONMENT.md)
-before loading the model. It includes the required FLA and causal-conv1d wheels;
-the general setup below does not install that overlay.
+For scheduled jobs, see [GPU cluster setup](docs/CLUSTER.md) for local storage, network access, CUDA builds and worker launch commands.
 
-Create and activate a conda environment:
+Use a separate Python 3.10 environment for each model. Wall-OSS-0.5 uses
+Transformers 4.57.6 and LeRobot 0.4.4. 2612-2B uses Transformers 5.2.0 and its
+own LeRobot reader. Installing both dependency sets together breaks the Hub
+and NumPy version constraints.
 
-```bash
-conda create --name wallx python=3.10
-conda activate wallx
-```
+On Linux, start from a clean checkout with Git, GCC/G++, Linux input headers
+(for evdev), an NVIDIA driver compatible with cu128 and a CUDA 12.8 toolkit.
+Set *CUDA_HOME* to the toolkit root if nvcc is outside PATH. Run the commands
+for the model you need from the repository root.
 
-Install requirements:
+~~~bash
+# Wall-OSS-0.5
+conda create -y -n wallx-oss05 python=3.10 pip=24.3.1
+conda activate wallx-oss05
+bash scripts/install_gpu.sh oss05
+~~~
 
-```bash
-pip install -r requirements.txt
-export FLASH_ATTN_CUDA_ARCHS=$(python -c 'import torch; print(f"{torch.cuda.get_device_capability()[0]}{torch.cuda.get_device_capability()[1]}")')
-MAX_JOBS=4 pip install flash-attn==2.8.3 --no-build-isolation
-```
+~~~bash
+# 2612-2B
+conda create -y -n wallx-mot2612 python=3.10 pip=24.3.1
+conda activate wallx-mot2612
+bash scripts/install_gpu.sh mot2612
+~~~
 
-Install DMuon, which is used by the default training configs:
+The [installer](scripts/install_gpu.sh) installs PyTorch 2.10.0+cu128 first,
+then the model dependencies, including Wall-OSS-0.5 fine-tuning dependencies, and runs pip check and
+native import checks. It builds Wall-OSS-0.5 in editable mode so source
+launchers find its CUDA operators. Keep that checkout in place. 2612-2B uses
+a wheel without the Wall-OSS-0.5 extension. Use a clean checkout for 2612-2B source
+commands so they cannot import a leftover Wall-OSS-0.5 binary.
 
-```bash
-pip install "dmuon @ git+https://github.com/X-Square-Robot/dmuon.git"
-```
+- The tested GPU is an A800 (SM80). On a build host without a visible GPU,
+  set TORCH_CUDA_ARCH_LIST to the target architecture, e.g. 8.0 for A800.
+  Make sure third-party CUDA wheels match Python, Torch, CUDA and the C++ ABI.
+- If a compiler runs out of memory, retry with MAX_JOBS=1. Use a node-local
+  TMPDIR and TRITON_CACHE_DIR on network filesystems.
+- Keep the optional LIBERO simulator in a separate environment. Its NumPy
+  requirement conflicts with the Wall-OSS-0.5 LeRobot training environment.
 
-Install LeRobot:
+### Building from public sources
 
-```bash
-git clone https://github.com/huggingface/lerobot.git
-cd lerobot
-pip install --no-deps -e .
-```
+The installer needs PyPI and the PyTorch cu128 index. Wall-OSS-0.5 also
+fetches a pinned DMuon revision from GitHub. FlashAttention 2.8.3 on
+Torch 2.10 may need a lengthy CUDA build. For a source build on A800,
+set `FLASH_ATTENTION_FORCE_BUILD=TRUE`, `FLASH_ATTN_CUDA_ARCHS=80` and
+`TORCH_CUDA_ARCH_LIST=8.0` before installing. Use `NVCC_THREADS=1` to
+limit compiler memory. A GPU-specific build must be rebuilt for other SMs.
 
-Use `--no-deps` for LeRobot so it does not override the Wall-X dependency
-versions installed from `requirements.txt`.
+On Linux x86-64 with the matching ABI, 2612-2B downloads the causal-conv1d
+wheel from its GitHub release, verifies SHA-256 and aligns the local filename
+with the version in its metadata. If GitHub assets are unavailable, use
+`WALLX_CAUSAL_SOURCE=1 CAUSAL_CONV1D_FORCE_BUILD=TRUE` for a source build.
+For a public PyPI mirror, set `PIP_INDEX_URL` and verify downloaded packages
+against PyPI hashes. The Torch step uses its own index.
 
-Install Wall-X:
-
-```bash
-MAX_JOBS=8 pip install --no-build-isolation -e .
-```
-
-Public helper scripts live under `scripts/`; the examples below use the
-repository-root form, such as `python scripts/fake_inference.py`.
-
-The exported CUDA operator sources are included in
-`wall_x/model/core/ops/csrc/`. `setup.py` builds them with PyTorch
-`CUDAExtension` when Wall-X is installed. `ninja` is included in
-`requirements.txt` for parallel builds, and `MAX_JOBS` controls compile
-parallelism. `--no-build-isolation` is required so the build can use the torch
-package already installed in the active environment.
+For the dual-head model follow the [2612-2B guide](docs/MOT2612.md)
+for the package layout, numerical check and local replay.
 
 ## Training
+
+For **2612-2B**, follow [desktop](docs/MOT2612.md#desktop-fine-tuning) or [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
+
+The following training and inference examples use **Wall-OSS-0.5**.
 
 ### Finetune on LeRobot Datasets
 
@@ -119,25 +146,63 @@ including:
 - Robot DOF configuration
 - Training hyperparameters
 
-Download the pretrained checkpoint, copy
-`workspace/example/lerobot/qwen2_5_lerobot_template.yml`, replace the
-placeholder paths, and launch training with:
+For a one-step Wall-OSS-0.5 check, [download the base weights](workspace/README.md#11-download-wall-oss-05)
+and copy the [dual-arm example](workspace/example/lerobot/wall_oss05_dualarm_smoke.yml).
+Set the checkpoint, dataset, statistics and output paths. Check the camera
+keys and pose layout before computing statistics. This example uses absolute
+XYZ, 6D rotation and a gripper per arm, left arm first. It trains on relative
+poses and pads the 20 channels to 26. Use a new output directory.
 
-```bash
-python -m wall_x.trainer.fsdp_trainer.train_fsdp --config <path/to/config.yml>
-```
+~~~bash
+conda activate wallx-oss05
+CONFIG=/path/to/my_dualarm.yml
+python scripts/compute_norm_stats.py --train_config "$CONFIG"
+WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2 torchrun --nproc_per_node=2 -m wall_x.trainer.fsdp_trainer.train_fsdp --config "$CONFIG"
+~~~
+
+Use the base model's 512-bin text state encoding in this example. The
+trainer reads it from `task.use_state_string_representation` and
+`data.state_bins`. The first update saves checkpoint `0`. For a full run, set the scheduler
+duration, warmup, logging and save intervals for your dataset. For a custom
+robot see the [mapping template](workspace/example/lerobot/qwen2_5_lerobot_template.yml).
 
 For Wall-OSS-0.5 fine-tuning, normalization, LIBERO evaluation, and open-loop
 WebSocket evaluation instructions, see `workspace/README.md`.
 
+### Wall-OSS-0.5 inference export
+
+Use a completed, unsharded Wall-OSS-0.5 LeRobot fine-tuning checkpoint
+with a typed `config.yml`, `model.safetensors`, processor and tokenizer
+files, and `norm_stats.json`. Run in the Wall-OSS-0.5 environment on CPU.
+Choose a new output directory outside the checkpoint.
+
+~~~bash
+python -m wall_x.trainer.export_oss05 \
+  --checkpoint-path /path/to/output/0 --out /path/to/oss05-serving
+~~~
+
+The export keeps the model tensors in their original precision and verifies
+them on readback. It omits training state and redundant normalizer buffers.
+Serving rebuilds the normalizers from the packaged action and state quantiles.
+Allow space for a full copy of the model. This command supports the standard
+LeRobot flow setup without an external action tokenizer. The flat base
+checkpoint and 2612-2B use different formats.
+
+Copy the entire output directory and use it as `CKPT` in the
+[serving example](#websocket-serving). Keep the original checkpoint for
+training. Before distribution, review custom metadata and replay a known
+observation with identical preprocessing and noise.
+
 ## Inference
+
+For 2612-2B see [desktop](docs/MOT2612.md#local-replay) or [EX001 full-body](docs/MOT2612.md#ex001-full-body-replay) inference.
 
 ### Basic Action Inference
 
 For a minimal end-to-end example, run:
 
 ```bash
-python scripts/fake_inference.py --checkpoint-path <path/to/checkpoint>
+python scripts/fake_inference.py --checkpoint-path /path/to/checkpoint
 ```
 
 This script demonstrates how to:
@@ -154,19 +219,30 @@ Convenience launchers for closed-loop simulator evaluation live under
 scripts; see `scripts/README.md`.
 
 ```bash
-bash scripts/run_libero.sh <path/to/checkpoint>
+bash scripts/run_libero.sh /path/to/checkpoint
 ```
 
 ### WebSocket Serving
 
-Start a Wall-X WebSocket server with:
+For a local desktop replay, use the Wall-OSS-0.5 base directory or the
+checkpoint from the dual-arm example. Both must contain a `config.yml`.
+The published 0.5 base uses a flat `dof_config`. When the typed loader warns
+that `task.dof_config` is empty, the service can still load the flat layout.
+Verify the actual health response and replay output before deployment.
 
-```bash
+~~~bash
+conda activate wallx-oss05
+export ENABLE_FAST_PREPROCESS=false
+export WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2
+CKPT=/path/to/output/0
 bash scripts/run_serving.sh \
-  --checkpoint-path <path/to/checkpoint> \
-  --train-config-path <path/to/config.yml> \
-  --port 32195
-```
+  --checkpoint-path "$CKPT" --train-config-path "$CKPT/config.yml" \
+  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type ex001 \
+  --serialize-actions --action-horizon 32 -- --model-config.ex001-as-desktop
+~~~
+
+From a second shell run `curl -f http://127.0.0.1:43821/healthz`.
+Use the [2612-2B startup command](docs/MOT2612.md#local-replay) for the dual-head bundle.
 
 The wrapper has no built-in checkpoint path. It returns raw model action chunks
 by default, which is suitable for open-loop evaluation. Pass
@@ -175,13 +251,14 @@ by default, which is suitable for open-loop evaluation. Pass
 ### Open-Loop WebSocket Evaluation
 
 To compare predictions from a running Wall-X WebSocket server against LeRobot
-ground truth, run:
+ground truth, omit `--serialize-actions` when starting the 0.5 server.
+Then run the evaluator against that server.
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:32195 \
-  --dataset-root <path/to/lerobot_dataset> \
-  --train-config <path/to/config.yml> \
+  --uri ws://127.0.0.1:43821 \
+  --dataset-root /path/to/lerobot_dataset \
+  --train-config /path/to/config.yml \
   --episode-indices 0,1,2
 ```
 
@@ -203,17 +280,3 @@ If you find WALL-OSS models useful, please cite:
   year    = {2025}
 }
 ```
-
-## Wall-OSS (Qwen3.5) desktop inference and post-training
-
-For the Wall-OSS (Qwen3.5-2B) checkpoint, see the
-[Qwen3.5 inference guide](docs/qwen35/README.md) for checkpoint-local loading,
-desktop serving, and fixed-input numerical validation.
-
-The Qwen3.5 path also provides a [post-training guide](docs/qwen35/POSTTRAINING.md),
-a [pinned environment recipe](docs/qwen35/ENVIRONMENT.md), and
-[release packaging instructions](docs/qwen35/RELEASE.md).
-Use the public config generator and scripts/run_qwen35_training.sh for local
-or DLC training. W&B is optional. The Qwen3.5 path uses SDPA/FLA; set
-WALLX_BUILD_CUDA=0 when installing to skip the separate upstream CUDA extension.
-The upstream default build remains unchanged.

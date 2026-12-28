@@ -8,7 +8,7 @@ from transformers.utils import is_torch_xla_available, logging
 ALL_ATTENTION_FUNCTIONS: AttentionInterface = AttentionInterface()
 logger = logging.get_logger(__name__)
 
-CUSTOM_ATTENTION_FUNCTIONS = [
+X2ROBOT_ATTENTION_FUNCTIONS = [
     "flash_attention_2_ki",
     "flash_attention_2_triton",
     "flash_mask",
@@ -61,7 +61,7 @@ class AttentionsSelectorMixin:
                 and config._attn_implementation
                 not in ["eager"]
                 + ALL_ATTENTION_FUNCTIONS.valid_keys()
-                + CUSTOM_ATTENTION_FUNCTIONS
+                + X2ROBOT_ATTENTION_FUNCTIONS
             ):
                 message = f'Specified `attn_implementation="{config._attn_implementation}"` is not supported. The only possible arguments are `attn_implementation="eager"` (manual attention implementation)'
                 if cls._supports_flash_attn_2:
@@ -117,7 +117,7 @@ class AttentionsSelectorMixin:
             config._attn_implementation = requested_attn_implementation
         elif isinstance(requested_attn_implementation, dict):
             config._attn_implementation = None
-        elif config._attn_implementation in CUSTOM_ATTENTION_FUNCTIONS:
+        elif config._attn_implementation in X2ROBOT_ATTENTION_FUNCTIONS:
             pass
         else:
             config._attn_implementation = "eager"
@@ -130,6 +130,6 @@ class AttentionsSelectorMixin:
     ) -> str:
         assert (
             attn_implementation
-            in ["eager", "flash_attention_2", "sdpa"] + CUSTOM_ATTENTION_FUNCTIONS
+            in ["eager", "flash_attention_2", "sdpa"] + X2ROBOT_ATTENTION_FUNCTIONS
         )
         return attn_implementation

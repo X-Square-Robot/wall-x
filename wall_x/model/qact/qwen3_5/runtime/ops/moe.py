@@ -1,8 +1,4 @@
-"""MoE routing operators (permute/unpermute).
-
-These operators reorder tokens by expert assignment for efficient
-Mixture-of-Experts processing.
-"""
+"""Pack and unpack the text and action expert streams."""
 
 import logging
 
@@ -21,98 +17,9 @@ def _warn_slow_two_expert_fallback(op_name: str) -> None:
     _SLOW_TWO_EXPERT_FALLBACK_WARNED.add(op_name)
     logger.warning(
         "%s: using PyTorch fallback with per-batch Python loops. "
-        "This public Qwen3.5 port uses the reference implementation; "
-        "per-batch Python loops can limit throughput.",
+        "Use a precomputed two-expert layout to avoid per-sample indexing.",
         op_name,
     )
-
-
-class PermuteOp(OpsProxy):
-    """Reorder tokens by expert assignment for MoE processing.
-
-    Signature: permute(tokens, indices, num_out_tokens=None, max_token_num=0) -> (permuted_tokens, sorted_indices)
-    """
-
-    @property
-    def _cuda_op_name(self):
-        return "permute"
-
-    def _get_cuda_kernel(self):
-        try:
-            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import (
-                permute_kernel,
-            )
-
-            return permute_kernel
-        except ImportError:
-            return None
-        except Exception as e:
-            logger.warning("PermuteOp: CUDA kernel load failed: %s", e)
-            return None
-
-    def _pytorch_fallback(self, tokens, indices, num_out_tokens=None, max_token_num=0):
-        """PyTorch fallback for permute.
-
-        Args:
-            num_out_tokens: If set, truncate output to this many tokens (matches
-                compiled CUDA extension behavior of discarding padding expert assignments).
-            max_token_num: Unused, kept for compiled CUDA extension API compatibility.
-        """
-        del max_token_num  # unused, compiled CUDA extension API compat
-        if indices.dim() == 1:
-            indices = indices.view(-1, 1)
-        expand_factor = indices.size(1)
-        flatten_indices = indices.view(-1)
-        # Keep int64 throughout to avoid precision loss on large token counts
-        sorted_indices = torch.argsort(flatten_indices, stable=True)
-        permuted_tokens = tokens.index_select(0, sorted_indices // expand_factor)
-        if num_out_tokens is not None:
-            permuted_tokens = permuted_tokens[:num_out_tokens]
-            sorted_indices = sorted_indices[:num_out_tokens]
-        return permuted_tokens, sorted_indices
-
-
-class UnpermuteOp(OpsProxy):
-    """Restore tokens to original order after MoE processing.
-
-    Signature: unpermute(permuted_tokens, sorted_indices, probs=None) -> restored_tokens
-    """
-
-    @property
-    def _cuda_op_name(self):
-        return "unpermute"
-
-    def _get_cuda_kernel(self):
-        try:
-            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import (
-                unpermute_kernel,
-            )
-
-            return unpermute_kernel
-        except ImportError:
-            return None
-        except Exception as e:
-            logger.warning("UnpermuteOp: CUDA kernel load failed: %s", e)
-            return None
-
-    def _pytorch_fallback(self, permuted_tokens, sorted_indices, probs=None):
-        if probs is not None:
-            merge_factor = probs.size(1)
-        else:
-            merge_factor = 1
-        unpermuted_tokens = torch.zeros_like(permuted_tokens)
-        unpermuted_tokens.index_copy_(0, sorted_indices.long(), permuted_tokens)
-        unpermuted_tokens = unpermuted_tokens.reshape(
-            -1, merge_factor, permuted_tokens.size(-1)
-        )
-        if probs is not None:
-            unpermuted_tokens = unpermuted_tokens * probs.unsqueeze(-1)
-        unpermuted_tokens = unpermuted_tokens.sum(dim=1)
-        return unpermuted_tokens
-
-
-permute = PermuteOp()
-unpermute = UnpermuteOp()
 
 
 class _PermGatherPack(torch.autograd.Function):
@@ -146,10 +53,6 @@ class TwoExpertPackOp(OpsProxy):
     are routed to expert 1/action; all other tokens are routed to expert 0/LLM. Output
     shape is [B*S, D], ordered as [all LLM tokens][all action tokens].
     """
-
-    @property
-    def _cuda_op_name(self):
-        return "two_expert_pack"
 
     def __call__(
         self,
@@ -236,10 +139,6 @@ class TwoExpertPackOp(OpsProxy):
 
 class TwoExpertUnpackOp(OpsProxy):
     """Restore fixed two-expert packed tokens back to [B, S, D]."""
-
-    @property
-    def _cuda_op_name(self):
-        return "two_expert_unpack"
 
     def __call__(
         self,

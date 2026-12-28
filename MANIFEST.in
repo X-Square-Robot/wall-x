@@ -2,13 +2,20 @@ include README.md
 include README.zh-CN.md
 include LICENSE
 include requirements.txt
+include requirements-oss05-training.txt
 include requirements-libero.txt
+include scripts/install_gpu.sh
+include scripts/fetch_causal_wheel.py
+include workspace/example/lerobot/qwen2_5_lerobot_template.yml
+include workspace/example/lerobot/wall_oss05_dualarm_smoke.yml
+include workspace/models_config/qwen2_5_moe_flash.json
 recursive-include wall_x/model/core/ops/csrc *.cu *.cuh *.h
-include requirements-qwen35.txt
-recursive-include docs/qwen35 *.md
-
-include requirements-qwen35-training.txt
+include requirements-mot2612.txt
+include requirements-mot2612-training.txt
+include requirements-mot2612-wandb.txt
 include THIRD_PARTY_NOTICES.md
-include train_configs/qwen35_posttrain.yml
-include train_configs/assets/qwen35_ex_normal.json
-exclude train_configs/*.local.yml
+include docs/MOT2612.md
+include docs/CLUSTER.md
+include workspace/example/mot2612_lerobot.yml
+include workspace/example/mot2612_ex001_lerobot.yml
+global-exclude *.local.yml

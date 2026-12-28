@@ -1,1 +1,1 @@
-"""Qwen3.5 runtime isolated from the upstream Qwen2.5 operators."""
+"""Qwen3.5 dual-head operators, independent of the Qwen2.5 runtime."""

@@ -4,12 +4,12 @@ Thanks for your interest in contributing to Wall-X.
 
 ## Development Setup
 
-Install the project dependencies and the package in editable mode:
-
-```bash
-pip install -r requirements.txt
-pip install -e .
-```
+Follow the [GPU installation guide](README.md#environment-setup) for your
+model. Run tests from the checkout with pytest installed. In the 2612-2B environment run
+`python -m pytest -q tests --ignore=tests/test_qwen25_compat.py`.
+In the Wall-OSS-0.5 environment run `python -m pytest -q tests/test_qwen25_compat.py tests/test_serving_routes.py tests/test_websocket.py tests/test_ops_fallback.py tests/test_release.py`.
+Set `WALLX_RELEASE_DIST` to a directory containing one wheel and one sdist
+to include the package inventory check.
 
 Install pre-commit hooks:
 

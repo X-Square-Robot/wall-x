@@ -1,0 +1,171 @@
+"""Exercise the public shell/tyro boundary without importing GPU models."""
+
+import hashlib
+import json
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+import tyro
+
+from wall_x._vendor.harrix.serving import launch_serving as serving
+from wall_x._vendor.harrix.utils.train_config import load_train_config_with_ckpt_overlay
+from wall_x.inference.mot2612 import bundle, engine
+from wall_x.inference.routing import is_mot2612_checkpoint
+
+
+def parse(root, *extra, env=None):
+    shell = Path(__file__).resolve().parents[1] / "scripts/run_serving.sh"
+    output = subprocess.check_output(
+        ["bash", str(shell), "--dry-run", "--checkpoint-path", str(root), *extra],
+        text=True,
+        env={"PATH": "/usr/bin:/bin", **(env or {})},
+    )
+    command = shlex.split(output.splitlines()[-1])
+    assert command[:3] == ["python", "-m", serving.__name__]
+    return tyro.cli(serving.Args, args=command[3:])
+
+
+@pytest.fixture
+def dual(tmp_path, monkeypatch):
+    root = tmp_path / "model directory"
+    root.mkdir()
+    cfg = {
+        "model_type": "qwen3_5",
+        "vla_config": {"physical_dynamics": {"enabled": True, "token_layout": "dual"}},
+    }
+    (root / "config.json").write_text(json.dumps(cfg))
+    raw = json.dumps(
+        {"format": 1, "model_id": bundle.MODEL_ID, "step": bundle.STEP}
+    ).encode()
+    (root / "mot.json").write_bytes(raw)
+    monkeypatch.setattr(bundle, "MANIFEST_SHA256", hashlib.sha256(raw).hexdigest())
+    return root
+
+
+def test_dual_uses_engine_and_checks_before_returning(dual, monkeypatch):
+    args = parse(dual, "--selfcheck", "golden", "--robot-id", "14574")
+    calls = []
+    monkeypatch.setattr(engine, "MoT2612Engine", lambda *a: a)
+    monkeypatch.setattr(engine, "run_selfcheck", lambda *a: calls.append(a))
+    policy = serving.create_policy(args)
+    assert args.serialize_actions
+    assert policy == (str(dual), "cuda:0", "14574", "desktop")
+    assert calls == [(policy, "golden")]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--robot-type", "turtle"],
+        ["--raw-actions"],
+        ["--enable-cuda-graph"],
+        ["--max-batch-size", "2"],
+        ["--action-horizon", "16"],
+        ["--train-config-path", "legacy.yml"],
+    ],
+)
+def test_dual_rejects_incompatible_overrides(dual, extra):
+    with pytest.raises(ValueError, match="2612-2B"):
+        serving.create_policy(parse(dual, *extra))
+
+
+def test_reject_single_head_and_incomplete_packages(dual):
+    config = dual / "config.json"
+    config.unlink()
+    with pytest.raises(ValueError, match="inconsistent"):
+        is_mot2612_checkpoint(dual)
+    config.write_text('{"model_type":"qwen3_5"}')
+    with pytest.raises(ValueError, match="single-head"):
+        is_mot2612_checkpoint(dual)
+
+
+def test_reject_legacy_sibling_assets(dual):
+    (dual / "mot.json").unlink()
+    (dual.parent / "assets").mkdir()
+    with pytest.raises(ValueError, match="Missing"):
+        is_mot2612_checkpoint(dual)
+
+
+def test_reject_wrong_size_or_modified_manifest(dual):
+    marker = dual / "mot.json"
+    raw = marker.read_text()
+    marker.write_text(raw.replace("2b-api", "4b-api"))
+    with pytest.raises(ValueError, match="2612-2B"):
+        is_mot2612_checkpoint(dual)
+    marker.write_text(raw + " ")
+    with pytest.raises(ValueError, match="manifest"):
+        is_mot2612_checkpoint(dual)
+
+
+@pytest.mark.parametrize("serialize", [False, True])
+def test_walloss05_preserves_shell_defaults_and_flags(tmp_path, monkeypatch, serialize):
+    (tmp_path / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
+    extra = ["--serialize-actions"] if serialize else []
+    args = parse(tmp_path, "--train-config-path", "train.yml", *extra)
+    with pytest.raises(ValueError, match="2612-2B"):
+        serving.create_policy(parse(tmp_path, "--selfcheck", "golden"))
+    monkeypatch.setattr(
+        serving,
+        "get_wallx_policy",
+        lambda cfg, mode, flag, *, dual: (cfg.train_config_path, flag, dual),
+    )
+    assert serving.create_policy(args) == ("train.yml", serialize, False)
+
+
+@pytest.mark.parametrize("name", ["processor_config.json", "preprocessor_config.json"])
+def test_portable_walloss05_processor(tmp_path, name):
+    path = tmp_path / "config.yml"
+    path.write_text("model:\n  processor_path: ../assets/processor\n")
+    (tmp_path / name).write_text("{}")
+    (tmp_path / "tokenizer.json").write_text("{}")
+    cfg = load_train_config_with_ckpt_overlay(str(path), str(tmp_path))
+    assert cfg["processor_path"] == str(tmp_path)
+
+
+def test_qwen35_exposes_dual_field_sampling_only():
+    from wall_x.model.qact.qwen3_5.qwen3_5_inference_mixin import (
+        Qwen3_5VLAInferenceMixin,
+    )
+
+    assert callable(Qwen3_5VLAInferenceMixin.predict_physical_dynamics)
+    assert not hasattr(Qwen3_5VLAInferenceMixin, "generate_flow_action")
+    assert not hasattr(Qwen3_5VLAInferenceMixin, "generate_ar_action")
+
+
+def test_dual_ex001(dual, monkeypatch):
+    args = parse(dual, "--robot-type", "ex001")
+    monkeypatch.setattr(engine, "MoT2612Engine", lambda *a: a)
+    assert serving.create_policy(args) == (str(dual), "cuda:0", None, "ex001")
+
+
+def test_server_defaults_and_host_override(tmp_path):
+    args = parse(tmp_path)
+    assert args.host == serving.Args.host == "127.0.0.1"
+    assert args.port == serving.Args.port == 32195
+    assert args.model_config.robot_action_interpolate_multiplier == 1
+    assert parse(tmp_path, "--host", "192.0.2.1").host == "192.0.2.1"
+    with pytest.raises(ValueError, match="checkpoint-path"):
+        serving.create_policy(serving.Args())
+
+
+def test_shell_ignores_compiler_target_and_honors_host_precedence(tmp_path):
+    env = {"HOST": "x86_64-conda-linux-gnu"}
+    assert parse(tmp_path, env=env).host == "127.0.0.1"
+    env["WALLX_HOST"] = "192.0.2.5"
+    assert parse(tmp_path, env=env).host == "192.0.2.5"
+    assert parse(tmp_path, "--host", "127.0.0.1", env=env).host == "127.0.0.1"
+
+
+@pytest.mark.parametrize("port", ["0", "-1", "65536", "abc"])
+def test_shell_rejects_invalid_port_before_launch(tmp_path, port):
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        parse(tmp_path, "--port", port)
+    assert exc.value.returncode == 2
+
+
+def test_walloss05_unrelated_manifest_keeps_routing(tmp_path):
+    (tmp_path / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
+    (tmp_path / "manifest.json").write_text('{"format":"wall-x.other.v1"}')
+    assert not is_mot2612_checkpoint(tmp_path)

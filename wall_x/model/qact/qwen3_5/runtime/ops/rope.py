@@ -1,13 +1,8 @@
 """Rotary position embedding operators."""
 
-import logging
-from typing import List
-
 import torch
 
 from wall_x.model.qact.qwen3_5.runtime.ops.base import OpsProxy
-
-logger = logging.getLogger(__name__)
 
 
 def _rotate_half(x):
@@ -29,21 +24,6 @@ class RoPEOp(OpsProxy):
 
     Signature: rope(q, k, cos, sin, interleave=False) -> (q_embed, k_embed)
     """
-
-    @property
-    def _cuda_op_name(self):
-        return "rope"
-
-    def _get_cuda_kernel(self):
-        try:
-            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import Rope
-
-            return Rope()
-        except ImportError:
-            return None
-        except Exception as e:
-            logger.warning("RoPEOp: CUDA kernel load failed: %s", e)
-            return None
 
     def _pytorch_fallback(self, q, k, cos, sin, interleave=False, **kwargs):
         cos = cos.float()
@@ -82,35 +62,7 @@ class RoPEOp(OpsProxy):
         return q_embed, k_embed
 
     def full(self, q, k, cos, sin, interleave=False, rotary_dim=None):
-        """Partial-rotary RoPE that also emits the pass-through part.
-
-        Fuses the rotary-prefix rotation and the pass-through copy into a single
-        compiled CUDA extension kernel, avoiding the Python-side ``torch.cat([rotated, pass])``.
-        q/k are the FULL head tensors ([..., head_dim]); cos/sin are the compact
-        half-dim (rotary_dim // 2). Falls back to slice + rope + cat when the
-        compiled CUDA extension ``.full`` kernel is unavailable.
-        """
-        if self._resolved_fn is None:
-            self._resolve()
-        # compiled CUDA extension rope_full fuses the rotary-prefix rotation and pass-through
-        # copy into one kernel. Verified numerically equal to a pure-PyTorch
-        # partial-rotary reference (bf16 tolerance). Used whenever the loaded
-        use_cuda_op_full = hasattr(self._resolved_fn, "full")
-        if use_cuda_op_full:
-            try:
-                return self._resolved_fn.full(
-                    q, k, cos, sin, interleave=interleave, rotary_dim=rotary_dim
-                )
-            except Exception as exc:
-                logger.warning(
-                    "RoPEOp.full: compiled CUDA extension path failed (%s); using PyTorch fallback",
-                    exc,
-                )
-        return self._pytorch_full_fallback(
-            q, k, cos, sin, interleave=interleave, rotary_dim=rotary_dim
-        )
-
-    def _pytorch_full_fallback(self, q, k, cos, sin, interleave=False, rotary_dim=None):
+        """Rotate the prefix using compact frequencies and preserve the remaining channels."""
         if rotary_dim is None:
             rotary_dim = cos.size(-1) * 2
         q_rot, q_pass = q[..., :rotary_dim], q[..., rotary_dim:]
@@ -170,132 +122,12 @@ class RoPEOp(OpsProxy):
         return qkv
 
 
-class MRoPEOp(OpsProxy):
-    """Multi-head rotary position embedding (used by Qwen2.5-VL models).
-
-    Signature: m_rope(query_states, key_states, cos, sin, mrope_section, interleaved=False) -> (q_embed, k_embed)
-
-    cos/sin shape: (3, B, S, D//2). mrope_section like [16, 24, 24] specifies
-    how many head dims each of T/H/W occupies. After split by mrope_section * 2,
-    uses i % 3 to select from corresponding temporal/height/width rows.
-    """
-
-    @property
-    def _cuda_op_name(self):
-        return "m_rope"
-
-    def _get_cuda_kernel(self):
-        try:
-            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import MRope
-
-            return MRope()
-        except ImportError:
-            return None
-        except Exception as e:
-            logger.warning("MRoPEOp: CUDA kernel load failed: %s", e)
-            return None
-
-    def _pytorch_fallback(
-        self,
-        query_states,
-        key_states,
-        cos,
-        sin,
-        mrope_section: List[int],
-        interleaved=False,
-        **kwargs,
-    ):
-        cos = cos.float()
-        sin = sin.float()
-        # Double cos/sin along last dim (matching compiled CUDA extension kernel's internal behavior)
-        cos = torch.cat((cos, cos), dim=-1)
-        sin = torch.cat((sin, sin), dim=-1)
-        # List concatenation: [16,24,24] -> [16,24,24,16,24,24] (NOT element-wise multiply)
-        mrope_section_doubled = mrope_section + mrope_section
-        cos_split = torch.cat(
-            [m[i % 3] for i, m in enumerate(cos.split(mrope_section_doubled, dim=-1))],
-            dim=-1,
-        ).unsqueeze(
-            2
-        )  # (B, S, 1, D)
-        sin_split = torch.cat(
-            [m[i % 3] for i, m in enumerate(sin.split(mrope_section_doubled, dim=-1))],
-            dim=-1,
-        ).unsqueeze(2)
-        q_embed = (query_states.float() * cos_split) + (
-            _rotate_half(query_states.float()) * sin_split
-        )
-        k_embed = (key_states.float() * cos_split) + (
-            _rotate_half(key_states.float()) * sin_split
-        )
-        return q_embed.to(query_states.dtype), k_embed.to(key_states.dtype)
-
-    def pack(self, *args, **kwargs):
-        """Apply MRoPE to packed qkv through the selected backend.
-
-        See RoPEOp.pack: the infer kvcache path ignores the return value and
-        relies on the in-place q/k writes, so the fallback must apply MRoPE in
-        place rather than return the raw args.
-        """
-        if self._resolved_fn is None:
-            self._resolve()
-        if hasattr(self._resolved_fn, "pack"):
-            return self._resolved_fn.pack(*args, **kwargs)
-        return self._pytorch_pack_fallback(*args, **kwargs)
-
-    def _pytorch_pack_fallback(
-        self, qkv, q_num_heads, kv_num_heads, cos, sin, mrope_section, **kwargs
-    ):
-        if qkv.dim() != 3:
-            raise ValueError(f"Expected packed qkv to be 3D, got {qkv.dim()}D")
-        if qkv.stride(-1) != 1:
-            raise ValueError("Expected packed qkv last dimension to have stride 1")
-
-        head_dim = sum(mrope_section) * 2
-        q_dim = q_num_heads * head_dim
-        kv_dim = kv_num_heads * head_dim
-        if qkv.size(-1) != q_dim + 2 * kv_dim:
-            raise ValueError(
-                f"Expected packed qkv last dim {q_dim + 2 * kv_dim}, got {qkv.size(-1)}"
-            )
-
-        q = qkv[..., :q_dim].view(*qkv.shape[:-1], q_num_heads, head_dim)
-        k = qkv[..., q_dim : q_dim + kv_dim].view(
-            *qkv.shape[:-1], kv_num_heads, head_dim
-        )
-
-        q_embed, k_embed = self._pytorch_fallback(q, k, cos, sin, mrope_section)
-        q.copy_(q_embed)
-        k.copy_(k_embed)
-        return qkv
-
-
 class RotPosEmbOp(OpsProxy):
-    """Rotary position embedding computation for ViT (used by Qwen2.5-VL vision encoder).
-
-    Signature: rot_pos_emb(inv_freq, grid_thw, spatial_merge_size) -> rotary_pos_emb
-    """
-
-    @property
-    def _cuda_op_name(self):
-        return "rot_pos_emb"
-
-    def _get_cuda_kernel(self):
-        try:
-            from wall_x.model.qact.qwen3_5.runtime.ops._cuda_wrappers import RotPos
-
-            return RotPos()
-        except ImportError:
-            return None
-        except Exception as e:
-            logger.warning("RotPosEmbOp: CUDA kernel load failed: %s", e)
-            return None
+    """Compute 2D rotary embeddings for merged vision patches."""
 
     def _pytorch_fallback(
         self, inv_freq, grid_thw, spatial_merge_size, total_output_tokens=None
     ):
-        # total_output_tokens lets the compiled CUDA extension backend skip a GPU->CPU sync;
-        # the PyTorch fallback derives sizes from grid_thw directly.
         del total_output_tokens
         if inv_freq.dtype != torch.float32:
             inv_freq = inv_freq.to(torch.float32)
@@ -346,5 +178,4 @@ class RotPosEmbOp(OpsProxy):
 
 
 rope = RoPEOp()
-m_rope = MRoPEOp()
 rot_pos_emb = RotPosEmbOp()

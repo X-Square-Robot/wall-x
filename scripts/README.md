@@ -4,7 +4,12 @@ This directory contains the public Wall-X command-line helpers. Run the examples
 below from the repository root, using `python scripts/...` and `bash scripts/...`.
 Pass file and directory paths explicitly.
 
-## Inference smoke test
+[Install the matching environment](../README.md#environment-setup) first.
+Both models use `run_serving.sh --checkpoint-path DIR`. The service
+binds to `127.0.0.1:32195` by default. See [network settings](../README.md#network-settings)
+and the [2612-2B guide](../docs/MOT2612.md) for model-specific options.
+
+## Inference smoke test (Wall-OSS-0.5)
 
 Use `fake_inference.py` to verify that a checkpoint can be loaded and can
 produce one action chunk from a synthetic LIBERO-style observation.
@@ -22,7 +27,7 @@ python scripts/fake_inference.py \
   --train-config-path /path/to/config.yml
 ```
 
-## LIBERO evaluation
+## LIBERO evaluation (Wall-OSS-0.5)
 
 `run_libero.sh` is a small shell wrapper around `infer_libero.py`. It requires
 the optional LIBERO simulator stack:
@@ -74,7 +79,7 @@ You can also pass a complete eval config:
 python scripts/infer_libero.py --config /path/to/eval_config.yml
 ```
 
-## WebSocket serving
+## WebSocket serving (Wall-OSS-0.5)
 
 `run_serving.sh` launches the Wall-X WebSocket server through the public
 vendored serving runtime. Pass paths explicitly; the script has no built-in
@@ -84,7 +89,7 @@ checkpoint path.
 bash scripts/run_serving.sh \
   --checkpoint-path /path/to/checkpoint \
   --train-config-path /path/to/config.yml \
-  --port 32195
+  --host 127.0.0.1 --port 43821
 ```
 
 By default the script returns raw model action chunks, which is the expected
@@ -110,19 +115,28 @@ bash scripts/run_serving.sh --checkpoint-path /path/to/checkpoint -- \
 ## Open-loop WebSocket evaluation
 
 `draw_openloop_plot.py` compares predicted action chunks from a running
-WebSocket server against LeRobot dataset ground truth. `--dataset-root` and
-`--train-config` are required and have no built-in default.
+WebSocket server against LeRobot dataset ground truth. 2612-2B uses [`--mot2612-cache`](../docs/MOT2612.md#open-loop-evaluation).
+For Wall-OSS-0.5, start the raw action server above and supply both
+`--dataset-root` and `--train-config`.
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:32195 \
+  --uri ws://127.0.0.1:43821 \
   --dataset-root /path/to/lerobot_dataset \
   --train-config /path/to/train_config.yml \
   --episode-indices 0,1,2 \
   --save-dir ./openloop_plots
 ```
 
-## Dataset and checkpoint utilities
+## Dataset and checkpoint utilities (Wall-OSS-0.5)
+
+See [GPU cluster setup](../docs/CLUSTER.md) for job configuration.
+To build a serving directory from a completed LeRobot run, use the
+[inference export](../README.md#wall-oss-05-inference-export).
+
+~~~bash
+python -m wall_x.trainer.export_oss05 --checkpoint-path /path/to/output/0 --out /path/to/oss05-serving
+~~~
 
 - `compute_norm_stats.py`: compute action normalization statistics for a
   local LeRobot v3 dataset. The script reads state/action parquet columns
@@ -141,13 +155,12 @@ python scripts/merge_tokenizer.py \
 
 Most scripts support `--help` for their command-line options.
 
-## Wall-OSS (Qwen3.5) desktop tools
+## 2612-2B desktop and EX001 tools
 
-- prepare_qwen35_config.py: create an absolute-path post-training YAML;
-  W&B is opt-in and existing config files are never overwritten.
-- run_qwen35_training.sh: single-node or multi-node torchrun launcher;
-  --dlc maps platform node variables, --dry-run prints the command.
-- check_qwen35.py: fixed-input numerical comparison.
-- check_qwen35_release.py: checkpoint inventory and SHA-256 manifest checks.
+- `run_serving.sh --checkpoint-path DIR` selects the runtime from metadata.
+- `check_mot2612_numerics.py` compares the base model to an RGB v2 fixture.
+- `run_training_mot2612.sh` prepares the LeRobot cache and launches Task B.
+- `check_mot2612_export.py` compares an exported package with a DCP restore.
+- `draw_openloop_plot.py` also evaluates R arm commands and EX001 S body predictions.
 
-See ../docs/qwen35/README.md for supported models and output conventions.
+See the [2612-2B guide](../docs/MOT2612.md) for examples and limitations.

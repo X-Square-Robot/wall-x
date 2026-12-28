@@ -1,0 +1,29 @@
+# Tested 2612-2B inference environment: Python 3.10, CUDA 12.8, A800 (sm80).
+# Install torch/torchvision CUDA wheels from the official cu128 index first.
+# Build flash-attn and causal-conv1d against that torch/CUDA installation.
+# This is an inference dependency snapshot, not the repository training environment.
+torch==2.10.0+cu128
+torchvision==0.25.0+cu128
+transformers==5.2.0
+flash-attn==2.8.3
+flash-linear-attention==0.5.2
+fla-core==0.5.2
+causal-conv1d==1.6.2.post1
+numpy==1.26.4
+scipy==1.15.3
+opencv-python-headless==4.11.0.86
+PyYAML==6.0.3
+safetensors==0.8.0
+Pillow==11.3.0
+einops==0.8.2
+websockets==15.0.1
+tyro==0.9.35
+msgpack==1.2.3
+msgpack-numpy==0.4.8
+accelerate==1.13.0
+triton==3.6.0
+tokenizers==0.22.2
+pydantic==2.14.0
+qwen-vl-utils==0.0.11
+torchdiffeq==0.2.5
+numba==0.61.2

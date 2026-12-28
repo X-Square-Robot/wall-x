@@ -364,7 +364,7 @@ Refer to `workspace/rtx5090/DEPLOY.md` to deploy the checkpoint on the inference
 
 ### Q5: Incorrect lerobot Version
 
-Pin to the **v0.4.4** tag and install with `pip install --no-deps -e .`.
+Use the [Wall-OSS-0.5 installer](../README.md#environment-setup) in a clean environment. It resolves LeRobot 0.4.4 with its dependencies.
 
 ---
 

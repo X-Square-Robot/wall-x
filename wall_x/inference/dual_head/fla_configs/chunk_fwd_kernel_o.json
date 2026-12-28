@@ -1,0 +1,30 @@
+{
+  "kernel_name": "chunk_fwd_kernel_o",
+  "autotune_entries": {
+    "a475921e314df92f25eeb57753da6165": {
+      "autotune_key": [
+        32,
+        32,
+        128,
+        128,
+        64,
+        false,
+        "torch.bfloat16",
+        "torch.bfloat16",
+        "torch.bfloat16",
+        "torch.bfloat16",
+        "torch.float32",
+        "torch.bfloat16"
+      ],
+      "config": {
+        "kwargs": {
+          "BK": 128,
+          "BV": 128
+        },
+        "num_warps": 8,
+        "num_ctas": 1,
+        "num_stages": 3
+      }
+    }
+  }
+}

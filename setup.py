@@ -8,10 +8,9 @@ OPS_DIR = Path("wall_x") / "model" / "core" / "ops"
 CSRC_DIR = OPS_DIR / "csrc"
 
 PUBLIC_SCRIPTS = [
-    "scripts/check_qwen35.py",
-    "scripts/prepare_qwen35_config.py",
-    "scripts/run_qwen35_training.sh",
-    "scripts/check_qwen35_release.py",
+    "scripts/check_mot2612_numerics.py",
+    "scripts/check_mot2612_export.py",
+    "scripts/run_training_mot2612.sh",
     "scripts/compute_norm_stats.py",
     "scripts/draw_openloop_plot.py",
     "scripts/fake_inference.py",
@@ -71,21 +70,34 @@ if build_cuda == "1":
     commands = {"build_ext": BuildExtension.with_options(use_ninja=True)}
 
 release_data = [
-    ("share/wall_x/train_configs", ["train_configs/qwen35_posttrain.yml"]),
     (
-        "share/wall_x/train_configs/assets",
-        ["train_configs/assets/qwen35_ex_normal.json"],
+        "share/wall_x/workspace/example/lerobot",
+        [
+            "workspace/example/lerobot/wall_oss05_dualarm_smoke.yml",
+            "workspace/example/lerobot/qwen2_5_lerobot_template.yml",
+        ],
     ),
     (
-        "share/wall_x/docs/qwen35",
-        [str(p.relative_to(ROOT)) for p in sorted((ROOT / "docs/qwen35").glob("*.md"))],
+        "share/wall_x/workspace/models_config",
+        ["workspace/models_config/qwen2_5_moe_flash.json"],
     ),
+    (
+        "share/wall_x/workspace/example",
+        [
+            "workspace/example/mot2612_lerobot.yml",
+            "workspace/example/mot2612_ex001_lerobot.yml",
+        ],
+    ),
+    ("share/wall_x/docs", ["docs/MOT2612.md", "docs/CLUSTER.md"]),
     (
         "share/wall_x",
         [
+            "README.md",
             "requirements.txt",
-            "requirements-qwen35.txt",
-            "requirements-qwen35-training.txt",
+            "requirements-oss05-training.txt",
+            "requirements-mot2612.txt",
+            "requirements-mot2612-training.txt",
+            "requirements-mot2612-wandb.txt",
             "THIRD_PARTY_NOTICES.md",
         ],
     ),
@@ -101,6 +113,7 @@ setup(
     url="https://github.com/X-Square-Robot/wall-x",
     python_requires=">=3.10",
     packages=find_packages(exclude=("tests", "tests.*")),
+    package_data={"wall_x.inference.dual_head": ["fla_configs/*.json"]},
     scripts=PUBLIC_SCRIPTS,
     data_files=release_data,
     ext_modules=extensions,

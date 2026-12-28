@@ -12,15 +12,17 @@ Required:
 Common options:
   --train-config-path PATH       Training config used by the checkpoint.
   --port PORT                    WebSocket port. Default: 32195.
-  --host HOST                    Bind host. Default: 0.0.0.0.
+  --host HOST                    Bind host. Default: 127.0.0.1.
   --env X2ROBOT|LIBERO           Serving environment. Default: X2ROBOT.
   --cuda-id ID                   Sets CUDA_VISIBLE_DEVICES. Default: 0.
   --image-passing-mode MODE      base64 or numpy. Default: base64.
   --action-horizon N             Model action horizon. Default: 32.
-  --robot-type TYPE              desktop, turtle, or ex001. Default: desktop.
+  --robot-type TYPE              desktop (default), ex001, or turtle (Wall-OSS-0.5 only).
   --raw-actions                  Alias for --no-serialize-actions.
   --serialize-actions            Return robot-serialized actions.
-  --no-serialize-actions         Return raw model action chunks. Default.
+  --no-serialize-actions         Return raw chunks (Wall-OSS-0.5 default only).
+  --selfcheck PATH               Verify 2612-2B with a robot-specific RGB v2 fixture before serving.
+  --robot-id ID                  Override the 2612-2B prompt robot ID.
   --max-batch-size N             Enable dynamic batching.
   --enable-cuda-graph            Enable CUDA graph in the serving runtime.
   --enable-experimental-engine   Enable the experimental inference engine.
@@ -32,7 +34,7 @@ Additional arguments after "--" are forwarded to launch_serving.py, for example:
     --model-config.norm-key libero_all
 
 Environment variables can also be used, e.g. CHECKPOINT_PATH,
-TRAIN_CONFIG_PATH, PORT, CUDA_ID, ACTION_HORIZON, WALLX_ENV.
+TRAIN_CONFIG_PATH, WALLX_HOST, PORT, CUDA_ID, ACTION_HORIZON, WALLX_ENV.
 EOF
 }
 
@@ -47,7 +49,11 @@ PYTHON_BIN="${PYTHON_BIN:-python}"
 CHECKPOINT_PATH="${CHECKPOINT_PATH:-}"
 TRAIN_CONFIG_PATH="${TRAIN_CONFIG_PATH:-}"
 PORT="${PORT:-32195}"
-HOST="${HOST:-0.0.0.0}"
+# Conda toolchains sometimes export HOST as a compiler target.
+case "${HOST:-}" in
+    *-conda-*|*-conda_cos*-*) HOST="" ;;
+esac
+HOST="${WALLX_HOST:-${HOST:-127.0.0.1}}"
 WALLX_ENV="${WALLX_ENV:-X2ROBOT}"
 CUDA_ID="${CUDA_ID:-0}"
 IMAGE_PASSING_MODE="${IMAGE_PASSING_MODE:-base64}"
@@ -58,7 +64,7 @@ ROBOT_ACTION_END_RATIO="${ROBOT_ACTION_END_RATIO:-1.0}"
 MODEL_DEVICE="${MODEL_DEVICE:-cuda}"
 MAX_BATCH_SIZE="${MAX_BATCH_SIZE:-}"
 DEFAULT_PROMPT="${DEFAULT_PROMPT:-}"
-SERIALIZE_ACTIONS="${SERIALIZE_ACTIONS:-0}"
+SERIALIZE_ACTIONS="${SERIALIZE_ACTIONS:-auto}"
 ENABLE_CUDA_GRAPH="${ENABLE_CUDA_GRAPH:-0}"
 ENABLE_EXPERIMENTAL_ENGINE="${ENABLE_EXPERIMENTAL_ENGINE:-0}"
 DEBUG="${DEBUG:-0}"
@@ -183,6 +189,14 @@ while [[ $# -gt 0 ]]; do
             DEFAULT_PROMPT="${1#*=}"
             shift
             ;;
+        --robot-id|--selfcheck)
+            EXTRA_ARGS+=("--model-config.${1#--}" "${2:?missing option value}")
+            shift 2
+            ;;
+        --robot-id=*|--selfcheck=*)
+            EXTRA_ARGS+=("--model-config.${1#--}")
+            shift
+            ;;
         --serialize-actions)
             SERIALIZE_ACTIONS=1
             shift
@@ -226,8 +240,19 @@ if [[ -z "${CHECKPOINT_PATH}" ]]; then
     exit 2
 fi
 
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+    echo "error: --port must be between 1 and 65535." >&2
+    exit 2
+fi
+case "$SERIALIZE_ACTIONS" in
+    1|true|True) SERIALIZE_ACTIONS=1 ;;
+    0|false|False) SERIALIZE_ACTIONS=0 ;;
+    auto) ;;
+    *) echo "error: SERIALIZE_ACTIONS must be auto, true, false, 1 or 0." >&2; exit 2 ;;
+esac
+
 export CUDA_VISIBLE_DEVICES="${CUDA_ID}"
-export ENABLE_FAST_PREPROCESS="${ENABLE_FAST_PREPROCESS:-true}"
+export ENABLE_FAST_PREPROCESS="${ENABLE_FAST_PREPROCESS:-false}"
 
 CMD=(
     "${PYTHON_BIN}" -m wall_x._vendor.harrix.serving.launch_serving
@@ -237,7 +262,9 @@ CMD=(
     --image-passing-mode "${IMAGE_PASSING_MODE}"
 )
 
-if [[ "${SERIALIZE_ACTIONS}" == "1" ]]; then
+if [[ "${SERIALIZE_ACTIONS}" == "auto" ]]; then
+    CMD+=(--auto-serialize-actions)
+elif [[ "${SERIALIZE_ACTIONS}" == "1" ]]; then
     CMD+=(--serialize-actions)
 else
     CMD+=(--no-serialize-actions)

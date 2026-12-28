@@ -1,0 +1,31 @@
+# 2612-2B synchronous Task B. Use the original release and trusted recordings.
+checkpoint_path: /path/to/2612-2b
+output_dir: /path/to/runs/2612-2b_01
+dataset:
+  root: /path/to/lerobot
+  embodiment: desktop
+  fps: 20
+  cameras:
+    front: observation.images.front
+    left_wrist: observation.images.left_wrist
+    right_wrist: observation.images.right_wrist
+  # Left then right, each XYZ in metres, first two rotation rows, grip in radians.
+  state: {key: observation.state, rotation: row6d}
+  action: {key: action, rotation: row6d}
+  alignment:
+    action_offset: 0  # action[i] is the command at observation i + offset.
+  # Controller metadata is optional and is not embedded.
+  gripper_calibration: {enabled: false}
+  cache:
+    auto_prepare: true  # Defaults to .wallx-cache beside the run directory.
+seed: 20261208
+train_fraction: 0.95
+num_training_steps: 10000
+warmup_steps: 200
+learning_rate: 1.0e-5
+weight_decay: 1.0e-8
+max_grad_norm: 1.0
+gradient_accumulation_steps: 4
+save_interval: 5000
+eval_interval: 1000
+eval_samples_per_rank: 4

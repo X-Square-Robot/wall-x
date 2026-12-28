@@ -1,6 +1,6 @@
 # Wall-X
 
-Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理代码，当前公开范围包含 LeRobot 数据链路、Qwen2.5 模型、Wall-OSS-0.5 训练配置、最小 fake inference、LIBERO 仿真评测、open-loop WebSocket 评测，以及安装时编译的导出 CUDA 算子源码。
+Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理代码，当前公开范围包含 LeRobot 数据链路、Qwen2.5 和 Qwen3.5 双头模型、Wall-OSS-0.5 训练配置、最小 fake inference、LIBERO 仿真评测、open-loop WebSocket 评测，以及安装时编译的导出 CUDA 算子源码。
 
 ## 最新动态
 
@@ -11,51 +11,28 @@ Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理�
 
 ## 模型
 
-- WALL-OSS-0.5: https://huggingface.co/x-square-robot/wall-oss-0.5
-- WALL-OSS-FLOW-0.1: https://huggingface.co/x-square-robot/wall-oss-flow-0.1
-- WALL-OSS-FLOW: https://huggingface.co/x-square-robot/wall-oss-flow
-- WALL-OSS-FAST: https://huggingface.co/x-square-robot/wall-oss-fast
+- [Wall-OSS-0.5 权重](https://huggingface.co/x-square-robot/wall-oss-0.5) 对应下方训练和评测示例。
+- 2612-2B 当前支持桌面双臂同步推理。请单独获取 step 100000 权重包及对应的 Golden 样例，按[数值自检与本机回放指南](docs/MOT2612.md)操作。
+
+两版模型共用 `bash scripts/run_serving.sh --checkpoint-path DIR`，通过权重配置自动识别。Wall-OSS-0.5 默认返回原始动作，2612-2B 返回序列化的 R 头双臂指令，EX001 还包含 S 头的身体预测。
+
+默认监听 `127.0.0.1:32195`，可访问 `/healthz` 检查服务。跨机连接请用 `--host` 指定内网地址。服务不提供客户端认证，请使用可信网络或带认证的隧道。单条请求上限为 32 MiB。出现文本错误后，用请求编号查询服务端日志，并重新连接。默认使用参考图像预处理流程。
 
 ## 环境安装
 
-创建 Python 环境：
+请按[安装指南](README.md#environment-setup)为两个模型分别创建 Python 3.10 环境。安装前准备好 CUDA 12.8 工具链，在仓库根目录运行对应命令。脚本会安装训练和推理依赖，并检查 CUDA 扩展。
 
-```bash
-conda create --name wallx python=3.10
-conda activate wallx
-```
+~~~bash
+conda create -y -n wallx-oss05 python=3.10 pip=24.3.1
+conda activate wallx-oss05
+bash scripts/install_gpu.sh oss05
 
-安装依赖：
+conda create -y -n wallx-mot2612 python=3.10 pip=24.3.1
+conda activate wallx-mot2612
+bash scripts/install_gpu.sh mot2612
+~~~
 
-```bash
-pip install -r requirements.txt
-export FLASH_ATTN_CUDA_ARCHS=$(python -c 'import torch; print(f"{torch.cuda.get_device_capability()[0]}{torch.cuda.get_device_capability()[1]}")')
-MAX_JOBS=4 pip install flash-attn==2.8.3 --no-build-isolation
-```
-
-安装默认训练配置使用的 DMuon：
-
-```bash
-pip install "dmuon @ git+https://github.com/X-Square-Robot/dmuon.git"
-```
-
-安装 LeRobot：
-
-```bash
-git clone https://github.com/huggingface/lerobot.git
-cd lerobot
-pip install -e .
-```
-
-安装 Wall-X：
-
-```bash
-MAX_JOBS=8 pip install --no-build-isolation -e .
-```
-
-公开辅助脚本位于 `scripts/` 下，文档中的命令保持仓库根目录形式，例如 `python scripts/fake_inference.py` 或 `bash scripts/run_libero.sh`。
-
-导出的 CUDA 算子源码位于 `wall_x/model/core/ops/csrc/`。安装 Wall-X 时，`setup.py` 会通过 PyTorch `CUDAExtension` 编译这些算子。`requirements.txt` 已包含 `ninja` 用于并行编译，`MAX_JOBS` 控制编译并发。这里需要 `--no-build-isolation`，这样构建过程会复用当前环境里已经安装好的 torch。
+使用 Wall-OSS-0.5 前切回 wallx-oss05 环境。双头模型请参考 [2612-2B 指南](docs/MOT2612.md)。
 
 ## 使用 LeRobot 训练
 
@@ -68,7 +45,7 @@ workspace/example/lerobot/qwen2_5_lerobot_template.yml
 复制该模板，替换数据集、归一化统计、模型和 checkpoint 输出路径后运行：
 
 ```bash
-python -m wall_x.trainer.fsdp_trainer.train_fsdp --config <path/to/config.yml>
+torchrun --nproc_per_node=2 -m wall_x.trainer.fsdp_trainer.train_fsdp --config /path/to/config.yml
 ```
 
 完整 Wall-OSS-0.5 微调、归一化统计、LIBERO 评测和 open-loop WebSocket 评测说明见 `workspace/README.md`。
@@ -78,15 +55,15 @@ python -m wall_x.trainer.fsdp_trainer.train_fsdp --config <path/to/config.yml>
 `scripts/fake_inference.py` 提供最小推理链路检查，用于确认 checkpoint、训练配置、processor、normalizer 和模型调用可以连通：
 
 ```bash
-python scripts/fake_inference.py --checkpoint-path <path/to/checkpoint>
+python scripts/fake_inference.py --checkpoint-path /path/to/checkpoint
 ```
 
 如果 checkpoint 旁边没有 `config.yml` 或 `config.yaml`，可以显式指定训练配置：
 
 ```bash
 python scripts/fake_inference.py \
-  --checkpoint-path <path/to/checkpoint> \
-  --train-config-path <path/to/config.yml>
+  --checkpoint-path /path/to/checkpoint \
+  --train-config-path /path/to/config.yml
 ```
 
 ## LIBERO 评测
@@ -94,14 +71,14 @@ python scripts/fake_inference.py \
 使用封装脚本运行 LIBERO 评测：
 
 ```bash
-bash scripts/run_libero.sh <path/to/checkpoint>
+bash scripts/run_libero.sh /path/to/checkpoint
 ```
 
 常用环境变量：
 
 ```bash
-CHECKPOINT_PATH=<path/to/checkpoint>
-TRAIN_CONFIG_PATH=<path/to/config.yml>
+CHECKPOINT_PATH=/path/to/checkpoint
+TRAIN_CONFIG_PATH=/path/to/config.yml
 TASK_SUITE_NAME=libero_spatial
 TASK_INDICES=0,1,2
 NUM_TRIALS_PER_TASK=50
@@ -116,7 +93,7 @@ MAX_INFER_TIMES=52
 
 ```bash
 python scripts/infer_libero.py \
-  --checkpoint-path <path/to/checkpoint> \
+  --checkpoint-path /path/to/checkpoint \
   --task-suite-name libero_spatial \
   --num-trials-per-task 50 \
   --driver-mode in_process
@@ -126,9 +103,9 @@ python scripts/infer_libero.py \
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:32195 \
-  --dataset-root <path/to/lerobot_dataset> \
-  --train-config <path/to/config.yml> \
+  --uri ws://127.0.0.1:43821 \
+  --dataset-root /path/to/lerobot_dataset \
+  --train-config /path/to/config.yml \
   --episode-indices 0,1,2
 ```
 

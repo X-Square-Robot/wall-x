@@ -12,13 +12,16 @@ import enum
 import inspect
 import logging
 import os
-import socket
 import sys
-import yaml
-import traceback
+
 import tyro
 
-from wall_x._vendor.harrix.serving.websocket_policy_server import WebsocketPolicyServer
+from wall_x._vendor.harrix.serving.websocket_policy_server import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    WebsocketPolicyServer,
+)
+from wall_x.inference.routing import is_mot2612_checkpoint
 
 
 def _server_model_config_to_infer_kwargs(model_config) -> dict:
@@ -32,26 +35,59 @@ def _server_model_config_to_infer_kwargs(model_config) -> dict:
     }
 
 
-def get_wallx_policy(model_config, image_passing_mode, serialize_actions=True):
-    from wall_x.inference.qwen35.infer_config import is_qwen35_checkpoint
+def get_wallx_policy(
+    model_config, image_passing_mode, serialize_actions=True, *, dual=None
+):
+    if dual is None:
+        dual = is_mot2612_checkpoint(model_config.checkpoint_path)
+    if dual:
+        if not serialize_actions:
+            raise ValueError("2612-2B requires serialized commands")
+        if model_config.model_device not in ("cuda", "cuda:0"):
+            raise ValueError("Use --cuda-id to select the GPU for 2612-2B")
+        defaults = ServerModelConfig()
+        if model_config.robot_type not in ("desktop", "ex001"):
+            raise ValueError("2612-2B expects desktop or ex001")
+        allowed = {
+            "checkpoint_path",
+            "model_device",
+            "selfcheck",
+            "robot_id",
+            "robot_type",
+        }
+        unsupported = [
+            key
+            for key, value in vars(model_config).items()
+            if key not in allowed and value != getattr(defaults, key)
+        ]
+        if unsupported:
+            raise ValueError(f"2612-2B does not support these overrides: {unsupported}")
 
-    if is_qwen35_checkpoint(model_config.checkpoint_path):
-        from wall_x.inference.qwen35.infer_config import InferConfig as Qwen35Config
-        from wall_x.inference.qwen35.policy import Policy as Qwen35Policy
+        from wall_x.inference.mot2612.engine import MoT2612Engine
 
-        if model_config.cfg_scale is not None:
-            raise ValueError("CFG is not supported by the Qwen3.5 inference policy")
-        config = Qwen35Config(**{
-            key: value for key, value in vars(model_config).items() if value is not None
-        })
-        return Qwen35Policy(config, image_passing_mode, serialize_actions)
-    from wall_x._vendor.harrix.serving.policy.wall_x_policy import WallXPolicy
+        engine = MoT2612Engine(
+            model_config.checkpoint_path,
+            "cuda:0",
+            model_config.robot_id,
+            model_config.robot_type,
+        )
+        if model_config.selfcheck:
+            from wall_x.inference.mot2612.engine import run_selfcheck
+
+            run_selfcheck(engine, model_config.selfcheck)
+        return engine
+
+    if model_config.selfcheck or model_config.robot_id:
+        raise ValueError("--selfcheck and --robot-id require a 2612-2B checkpoint")
     from wall_x._vendor.harrix.serving._wallx_infer.infer_config import InferConfig
+    from wall_x._vendor.harrix.serving.policy.wall_x_policy import WallXPolicy
 
     config = InferConfig(**_server_model_config_to_infer_kwargs(model_config))
-    return WallXPolicy(config=config, image_passing_mode=image_passing_mode, serialize_actions=serialize_actions)
-
-
+    return WallXPolicy(
+        config=config,
+        image_passing_mode=image_passing_mode,
+        serialize_actions=serialize_actions,
+    )
 
 
 logger = logging.getLogger(__name__)
@@ -70,14 +106,12 @@ class ServerModelConfig:
 
     checkpoint_path: str | None = None
     train_config_path: str | None = None
-    # robot_host: str = '0.0.0.0'
-    # robot_port: int = 33723
-    robot_type: str = "desktop"  # ["desktop", "turtle"]
+    robot_type: str = "desktop"  # ["desktop", "turtle", "ex001"]
     robot_action_start_ratio: float = (
         0.0  # proportion of action execution to start from
     )
     robot_action_end_ratio: float = 1.0  # proportion of action execution to end at
-    robot_action_interpolate_multiplier: int = 10  # action interpolation multiplier
+    robot_action_interpolate_multiplier: int = 1  # action interpolation multiplier
     robot_use_joint_angle_control: bool = (
         False  # use joint angle control (model must predict joints)
     )
@@ -108,6 +142,9 @@ class ServerModelConfig:
     prompt_template: str | None = None
     qwen25_prompt_template: str | None = None
     prompt_priority_order: str | None = None
+    selfcheck: str | None = None
+    robot_id: str | None = None
+
 
 @dataclasses.dataclass
 class Args:
@@ -116,17 +153,17 @@ class Args:
     # Environment mode (used for default configurations)
     env: EnvMode = EnvMode.X2ROBOT
 
-    # Model configuration. If not provided, uses default config for the environment
+    # The checkpoint directory selects the model family.
     model_config: ServerModelConfig | None = None
 
     # Default text prompt to use if not provided in observation
     default_prompt: str | None = None
 
     # Port to serve the policy on
-    port: int = 43007
+    port: int = DEFAULT_PORT
 
     # Host to bind the server to
-    host: str = "0.0.0.0"
+    host: str = DEFAULT_HOST
 
     # Enable debug logging
     debug: bool = False
@@ -135,10 +172,13 @@ class Args:
     image_passing_mode: str = "base64"  # ["numpy", "base64"]
 
     # Model type
-    model_type: str = "wallx"  # Checkpoint metadata selects Qwen2.5 or Wall-OSS (Qwen3.5)
+    model_type: str = (
+        "wallx"  # Checkpoint metadata selects Qwen2.5 or Wall-OSS (Qwen3.5)
+    )
 
     # Serialize actions via robot_preprocessor (True for robot control, False for raw output)
     serialize_actions: bool = True
+    auto_serialize_actions: bool = False
 
     # -- Dynamic batching -----------------------------------------
     # Set max_batch_size to enable dynamic batching. None = single mode.
@@ -152,68 +192,42 @@ class Args:
     enable_cuda_graph: bool = False
 
 
-# Default model configurations for each environment
-DEFAULT_CONFIGS: dict[EnvMode, ServerModelConfig] = {
-    EnvMode.X2ROBOT: ServerModelConfig(
-        checkpoint_path=None,
-        train_config_path=None,
-        robot_action_start_ratio=0.0,
-        robot_action_end_ratio=1.0,
-        robot_action_interpolate_multiplier=10,
-        robot_use_joint_angle_control=False,
-        turtle_as_desktop=False,
-        action_horizon=32,
-        action_dim=None,
-        model_device="cuda",
-        num_inference_timesteps=10,
-    ),
-    EnvMode.LIBERO: ServerModelConfig(
-        checkpoint_path=None,
-        train_config_path=None,
-        robot_type="desktop",
-        robot_action_start_ratio=0.0,
-        robot_action_end_ratio=1.0,
-        robot_action_interpolate_multiplier=1,
-        action_horizon=10,
-        action_dim=None,
-        model_device="cuda",
-        num_inference_timesteps=10,
-        cam_names=None,
-    ),
-}
-
-
 def get_model_config(args: Args) -> ServerModelConfig:
-    """Get model configuration from args or defaults."""
-    if args.model_config is not None:
-        return args.model_config
-
-    if config := DEFAULT_CONFIGS.get(args.env):
-        logger.info(f"Using default configuration for {args.env.value}")
-        return config
-
-    raise ValueError(
-        f"No default configuration for {args.env.value}. "
-        f"Please provide --model-config with model_path and action_tokenizer_path."
-    )
+    config = args.model_config
+    if config is None or not config.checkpoint_path:
+        raise ValueError("Provide --checkpoint-path via scripts/run_serving.sh")
+    return config
 
 
 def create_policy(args: Args):
     """Create a policy from the given arguments."""
     model_config = get_model_config(args)
+    if not args.host.strip() or not 1 <= args.port <= 65535:
+        raise ValueError("Specify a host and a port between 1 and 65535")
+    if args.image_passing_mode not in ("base64", "numpy"):
+        raise ValueError("Expected base64 or numpy image mode")
+    if args.max_batch_size is not None and args.max_batch_size <= 0:
+        raise ValueError("Batch size must be positive")
     if args.model_type != "wallx":
         raise ValueError(
             f"Unsupported model type: {args.model_type!r}. "
             "The public package only supports model_type='wallx'."
         )
-    from wall_x.inference.qwen35.infer_config import is_qwen35_checkpoint
-
-    if is_qwen35_checkpoint(model_config.checkpoint_path) and (
-        args.enable_cuda_graph or args.enable_experimental_engine
+    dual = is_mot2612_checkpoint(model_config.checkpoint_path)
+    if dual and (
+        args.env != EnvMode.X2ROBOT
+        or args.enable_cuda_graph
+        or args.enable_experimental_engine
+        or args.max_batch_size is not None
+        or args.default_prompt is not None
     ):
-        raise ValueError("CUDA graphs and the experimental engine are not supported by the Qwen3.5 policy")
+        raise ValueError(
+            "2612-2B supports synchronous X2ROBOT serving without batching, graphs or prompt overrides"
+        )
+    if args.auto_serialize_actions:
+        args.serialize_actions = dual
     policy = get_wallx_policy(
-        model_config, args.image_passing_mode, args.serialize_actions
+        model_config, args.image_passing_mode, args.serialize_actions, dual=dual
     )
     return policy
 
@@ -240,31 +254,18 @@ def main(args: Args) -> None:
     logger.info(f"Environment: {args.env.value}")
     logger.info(f"Port: {args.port}")
     logger.info(f"Host: {args.host}")
-    logger.info(f"Serialize actions: {args.serialize_actions}")
 
     # Create policy
     try:
         policy = create_policy(args)
-    except Exception as e:
-        logger.error(f"Failed to create policy: {e}")
-        logger.error(traceback.format_exc())
+    except Exception:
+        logger.exception("Failed to create policy")
         sys.exit(1)
 
     # Get policy metadata
+    logger.info(f"Serialize actions: {args.serialize_actions}")
     policy_metadata = policy.metadata
     policy_metadata["env"] = args.env.value
-
-    # Get network info
-    hostname = socket.gethostname()
-    try:
-        local_ip = socket.gethostbyname(hostname)
-    except Exception:
-        local_ip = "unknown"
-
-    logger.info(f"Server hostname: {hostname}")
-    logger.info(f"Server IP: {local_ip}")
-    logger.info(f"Server will be available at: ws://{args.host}:{args.port}")
-    logger.info(f"Health check endpoint: http://{args.host}:{args.port}/healthz")
 
     batching_str = (
         f"batch_size={args.max_batch_size}, wait={args.max_wait_time_ms}ms"
@@ -290,8 +291,8 @@ def main(args: Args) -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         logger.info("Server stopped by user")
-    except Exception as e:
-        logger.error(f"Server error: {e}")
+    except Exception:
+        logger.exception("Server failed")
         sys.exit(1)
 
 

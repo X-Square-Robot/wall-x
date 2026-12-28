@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 from typing import Optional
 
@@ -15,6 +16,15 @@ from transformers.modeling_outputs import (
 from transformers.processing_utils import Unpack
 from transformers.utils import TransformersKwargs
 
+from wall_x.model.physical_dynamics.config import (
+    physical_dynamics_enabled,
+    resolve_physical_dynamics_config,
+)
+from wall_x.model.physical_dynamics.rows import (
+    PD_TABLE_NAMES,
+    attach_physical_dynamics,
+    find_physical_dynamics_processor,
+)
 from wall_x.model.qact.qwen3_5.configuration_qwen3_5 import (
     Qwen3_5Config,
     Qwen3_5TextConfig,
@@ -47,11 +57,15 @@ from wall_x.model.qact.qwen3_5.runtime.action.layout import (
     prepare_two_expert_layout,
     prepare_two_expert_layout_packed,
 )
+from wall_x.model.qact.qwen3_5.runtime.action.per_token_tau import (
+    require_per_token_sample_time,
+)
 from wall_x.model.qact.qwen3_5.runtime.action.processor import ActionProcessor
 from wall_x.model.qact.qwen3_5.runtime.attention.selector import (
     ATTENTION_TYPES_WITH_2D_MASK,
     ATTENTION_TYPES_WITH_FLASH_MASK,
 )
+from wall_x.model.qact.qwen3_5.runtime.ops import interleave
 from wall_x.model.qact.qwen3_5.runtime.ops.packed_position_ids import (
     packed_position_ids,
 )
@@ -62,17 +76,20 @@ from wall_x.model.qact.qwen3_5.runtime.vla_mixin import (
 
 from . import initialization as init
 
-_QWEN35_DMUON_BLOCKED_NAME_PARTS = (
-    "embed_tokens",
-    "pos_embed",
-    "lm_head",
-    "norm",
+_QWEN35_DMUON_BLOCKED_NAME_PARTS = ("embed_tokens", "pos_embed", "lm_head", "norm")
+_QWEN35_DMUON_SHARDED_ADAMW_NAME_PARTS = ("embed_tokens", "lm_head")
+_QWEN35_DMUON_ADAMW_TABLE_NAME_PARTS = tuple(
+    (f"action_processor.{name}." for name in PD_TABLE_NAMES)
 )
 
-_QWEN35_DMUON_SHARDED_ADAMW_NAME_PARTS = (
-    "embed_tokens",
-    "lm_head",
-)
+
+def _pd_fill_empty_rows(mask: torch.Tensor) -> torch.Tensor:
+    """Ensure padding/empty query rows in a ``[B, S, S]`` bool mask attend to themselves."""
+    empty = ~mask.any(dim=-1)
+    if not bool(empty.any()):
+        return mask
+    eye = torch.eye(mask.shape[-1], dtype=torch.bool, device=mask.device).unsqueeze(0)
+    return mask | eye & empty.unsqueeze(-1)
 
 
 def _resolve_pad_token_id(config: Qwen3_5Config) -> int:
@@ -84,16 +101,23 @@ def _resolve_pad_token_id(config: Qwen3_5Config) -> int:
 
 
 def _is_qwen35_dmuon_target_param(name: str, param: nn.Parameter) -> bool:
-    """Select trainable Qwen3.5 VLA matrices for DMuon."""
-    if not param.requires_grad or param.ndim != 2 or not name.endswith(".weight"):
+    """Select trainable Qwen3.5 VLA matrices for DMuon.
+
+    ``WALLX_DMUON_ALL_ADAMW=1`` sends every trainable parameter to DMuon's AdamW route instead.
+    """
+    if os.environ.get("WALLX_DMUON_ALL_ADAMW") == "1":
         return False
-    return not any(part in name for part in _QWEN35_DMUON_BLOCKED_NAME_PARTS)
+    if not param.requires_grad or param.ndim != 2 or (not name.endswith(".weight")):
+        return False
+    if any((part in name for part in _QWEN35_DMUON_ADAMW_TABLE_NAME_PARTS)):
+        return False
+    return not any((part in name for part in _QWEN35_DMUON_BLOCKED_NAME_PARTS))
 
 
 def _is_qwen35_dmuon_sharded_adamw_param(name: str, param: nn.Parameter) -> bool:
-    if not param.requires_grad or param.ndim != 2 or not name.endswith(".weight"):
+    if not param.requires_grad or param.ndim != 2 or (not name.endswith(".weight")):
         return False
-    return any(part in name for part in _QWEN35_DMUON_SHARDED_ADAMW_NAME_PARTS)
+    return any((part in name for part in _QWEN35_DMUON_SHARDED_ADAMW_NAME_PARTS))
 
 
 def _is_qwen35_dmuon_trainable_param(name: str, param: nn.Parameter) -> bool:
@@ -113,7 +137,7 @@ def _qwen35_pure_dmuon_route_hint(name: str, param: nn.Parameter) -> Optional[st
 
 def _format_qwen35_route_examples(examples: dict[str, list[str]]) -> str:
     return ", ".join(
-        f"{route}={names}" for route, names in sorted(examples.items()) if names
+        (f"{route}={names}" for (route, names) in sorted(examples.items()) if names)
     )
 
 
@@ -127,7 +151,6 @@ def _validate_qwen35_pure_dmuon_route_plan(
         "sharded_adamw": [],
     }
     bad_routes: list[tuple[str, str]] = []
-
     for name, param in named_parameters:
         if not param.requires_grad:
             continue
@@ -137,23 +160,21 @@ def _validate_qwen35_pure_dmuon_route_plan(
         route_examples.setdefault(route_key, [])
         if len(route_examples[route_key]) < 8:
             route_examples[route_key].append(name)
-
-        if route == "sharded_adamw" and not _is_qwen35_dmuon_sharded_adamw_param(
-            name, param
+        if route == "sharded_adamw" and (
+            not _is_qwen35_dmuon_sharded_adamw_param(name, param)
         ):
             bad_routes.append((name, "unexpected sharded_adamw"))
-        if route == "muon" and not _is_qwen35_dmuon_target_param(name, param):
+        if route == "muon" and (not _is_qwen35_dmuon_target_param(name, param)):
             bad_routes.append((name, "unexpected muon"))
         if route == "adamw" and (
             _is_qwen35_dmuon_target_param(name, param)
             or _is_qwen35_dmuon_sharded_adamw_param(name, param)
         ):
             bad_routes.append((name, "unexpected adamw"))
-
     if bad_routes:
         preview = bad_routes[:16]
         raise RuntimeError(f"Invalid Qwen3.5 Pure DMuon route plan: {preview}")
-    return route_counts, route_examples
+    return (route_counts, route_examples)
 
 
 @dataclass
@@ -163,7 +184,6 @@ class Qwen3_5VLAModelOutputWithPast(ModelOutput):
     hidden_states: tuple[torch.FloatTensor] | None = None
     attentions: tuple[torch.FloatTensor] | None = None
     rope_deltas: torch.LongTensor | None = None
-    # loss related
     loss: Optional[torch.FloatTensor] = None
     flow_loss: Optional[torch.FloatTensor] = None
     logits: Optional[torch.FloatTensor] = None
@@ -171,7 +191,6 @@ class Qwen3_5VLAModelOutputWithPast(ModelOutput):
     channel_loss_dict: Optional[dict[torch.FloatTensor]] = None
     channel_loss_count_dict: Optional[dict[torch.FloatTensor]] = None
     flow: Optional[torch.FloatTensor] = None
-    # for vla
     action_embeds: torch.FloatTensor | None = None
     ar_action_loss_weight: Optional[torch.FloatTensor] = None
 
@@ -192,8 +211,6 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
             self.linear_attn = Qwen3_5_VLA_GatedDeltaNet(config, layer_idx)
         elif self.layer_type == "full_attention":
             self.self_attn = Qwen3_5_VLA_Attention(config, layer_idx)
-
-        # mlp moe
         if self.config.vla_config.mlp_moe:
             self.mlp = Qwen3_5MLP_VLA(
                 config.vla_config.dim_inputs[0],
@@ -213,8 +230,6 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
                 config.intermediate_size,
                 use_selective_recompute=use_selective_recompute,
             )
-
-        # norm moe
         if self.config.vla_config.norm_moe:
             self.input_layernorm = Qwen3_5RMSNorm(
                 config.vla_config.dim_inputs[0], eps=config.rms_norm_eps
@@ -249,7 +264,7 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
             hidden_states = self.mlp(hidden_states)
             if action_embeds is not None:
                 action_embeds = self.mlp(action_embeds)
-        return hidden_states, action_embeds
+        return (hidden_states, action_embeds)
 
     def _apply_input_layernorm(
         self, hidden_states, action_embeds=None, adarms_conds=None
@@ -261,11 +276,11 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
         else:
             normed_hidden_states = self.input_layernorm(hidden_states)
         if self.config.vla_config.norm_moe and action_embeds is not None:
-            normed_action_embeds, gate = self._apply_action_adaptive_norm(
+            (normed_action_embeds, gate) = self._apply_action_adaptive_norm(
                 self.input_layernorm_action, action_embeds, adarms_conds
             )
-            return normed_hidden_states, normed_action_embeds, gate
-        return normed_hidden_states, None, None
+            return (normed_hidden_states, normed_action_embeds, gate)
+        return (normed_hidden_states, None, None)
 
     def _apply_action_adaptive_norm(self, norm_module, action_embeds, adarms_conds):
         if self.use_selective_recompute:
@@ -284,11 +299,11 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
         else:
             normed_hidden_states = self.post_attention_layernorm(hidden_states)
         if self.config.vla_config.norm_moe and action_embeds is not None:
-            normed_action_embeds, gate = self._apply_action_adaptive_norm(
+            (normed_action_embeds, gate) = self._apply_action_adaptive_norm(
                 self.post_attention_layernorm_action, action_embeds, adarms_conds
             )
-            return normed_hidden_states, normed_action_embeds, gate
-        return normed_hidden_states, None, None
+            return (normed_hidden_states, normed_action_embeds, gate)
+        return (normed_hidden_states, None, None)
 
     def _apply_gated_residual(self, action_residual, action_embeds, gate):
         if action_embeds is None:
@@ -311,44 +326,61 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
     ):
         residual = hidden_states
         action_residual = action_embeds
-
-        hidden_states, action_embeds, gate = self._apply_input_layernorm(
-            hidden_states, action_embeds, adarms_conds
+        vlm_keep_idx = kwargs.pop("vlm_keep_idx", None)
+        vlm_gdn_idx = kwargs.pop("vlm_gdn_idx", None)
+        _compact_vlm = (
+            vlm_keep_idx is not None
+            and vlm_gdn_idx is not None
+            and self.config.vla_config.mlp_moe
+            and self.config.vla_config.norm_moe
         )
-
-        # Token Mixer
+        if _compact_vlm:
+            (b_s, s_s, d_s) = hidden_states.shape
+            flat_h = hidden_states.reshape(b_s * s_s, d_s)
+            h_k = flat_h.index_select(0, vlm_keep_idx).unsqueeze(0)
+            (h_k_norm, action_embeds, gate) = self._apply_input_layernorm(
+                h_k, action_embeds, adarms_conds
+            )
+            hidden_states = (
+                h_k_norm.new_zeros((b_s * s_s, d_s))
+                .index_copy(0, vlm_keep_idx, h_k_norm.squeeze(0))
+                .view(b_s, s_s, d_s)
+            )
+        else:
+            (hidden_states, action_embeds, gate) = self._apply_input_layernorm(
+                hidden_states, action_embeds, adarms_conds
+            )
         if self.layer_type == "linear_attention":
-            hidden_states, action_embeds = self.linear_attn(
+            (hidden_states, action_embeds) = self.linear_attn(
                 hidden_states=hidden_states,
                 cache_params=past_key_values,
                 cache_position=cache_position,
                 attention_mask=attention_mask,
-                # for vla
                 action_embeds=action_embeds,
                 action_mask=action_mask,
                 two_expert_layout=two_expert_layout,
                 pack_cu_seqlens=kwargs.get("pack_cu_seqlens"),
-                # **kwargs,
+                interleave_scan_indices=kwargs.get("interleave_scan_indices"),
+                interleave_scan_cu=kwargs.get("interleave_scan_cu"),
+                vlm_gdn_idx=vlm_gdn_idx if _compact_vlm else None,
             )
         elif self.layer_type == "full_attention":
-            # Self Attention
-            hidden_states, action_embeds, _ = self.self_attn(
+            (hidden_states, action_embeds, _) = self.self_attn(
                 hidden_states=hidden_states,
                 attention_mask=attention_mask,
                 position_ids=position_ids,
                 past_key_values=past_key_values,
                 cache_position=cache_position,
                 position_embeddings=position_embeddings,
-                # for vla
                 action_embeds=action_embeds,
                 action_mask=action_mask,
                 two_expert_layout=two_expert_layout,
+                vlm_keep_idx=vlm_keep_idx if _compact_vlm else None,
                 **kwargs,
             )
-
         hidden_states = residual + hidden_states
         action_embeds = self._apply_gated_residual(action_residual, action_embeds, gate)
-        return hidden_states, action_embeds
+        return (hidden_states, action_embeds)
 
     def forward(
         self,
@@ -358,28 +390,20 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
         position_ids: torch.LongTensor | None = None,
         past_key_values: Cache | None = None,
         cache_position: torch.LongTensor | None = None,
-        # for vla
         action_embeds: torch.FloatTensor | None = None,
         action_mask: torch.Tensor | None = None,
         adarms_conds: torch.FloatTensor | None = None,
         two_expert_layout: TwoExpertLayout | None = None,
         **kwargs: Unpack[TransformersKwargs],
     ) -> torch.FloatTensor:
-        # Attention section (input LN -> token mixer -> residual + gated
-        # residual) optionally recomputes on its own while the MLP keeps its
-        # activations: the ckpt cost/benefit table (MEM_CKPT_TUNING.md) shows
-        # the GDN attention half is a poor memory-for-time trade (~3 ms/GB)
-        # while its MLP half is good (~5.5) -- this mode buys the good half
-        # without paying for the bad one. Selected per layer by the
-        # distributed.recompute config (mode "attn_only", applied in
-        # gradient_checkpointing_enable); requires the layer-level flag OFF
-        # (set by the same code path).
+        vlm_keep_idx = kwargs.get("vlm_keep_idx")
+        vlm_gdn_idx = kwargs.get("vlm_gdn_idx")
         if (
             getattr(self, "_ckpt_attn_only", False)
             and self.training
             and torch.is_grad_enabled()
         ):
-            hidden_states, action_embeds = cp.checkpoint(
+            (hidden_states, action_embeds) = cp.checkpoint(
                 self._attn_section,
                 hidden_states,
                 action_embeds,
@@ -395,7 +419,7 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
                 **kwargs,
             )
         else:
-            hidden_states, action_embeds = self._attn_section(
+            (hidden_states, action_embeds) = self._attn_section(
                 hidden_states,
                 action_embeds,
                 adarms_conds,
@@ -408,18 +432,39 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
                 two_expert_layout,
                 **kwargs,
             )
-
-        # Fully Connected
         residual = hidden_states
         action_residual = action_embeds
-        hidden_states, action_embeds, gate = self._apply_post_attention_layernorm(
-            hidden_states, action_embeds, adarms_conds
-        )
-        hidden_states, action_embeds = self._apply_mlp(hidden_states, action_embeds)
-        hidden_states = residual + hidden_states
-        action_embeds = self._apply_gated_residual(action_residual, action_embeds, gate)
-
-        return hidden_states, action_embeds
+        if (
+            vlm_keep_idx is not None
+            and vlm_gdn_idx is not None
+            and self.config.vla_config.mlp_moe
+            and self.config.vla_config.norm_moe
+        ):
+            (b_h, s_h, d_h) = hidden_states.shape
+            flat_res = residual.reshape(b_h * s_h, d_h)
+            vlm_in = flat_res.index_select(0, vlm_keep_idx).unsqueeze(0)
+            (vlm_normed, action_embeds, gate) = self._apply_post_attention_layernorm(
+                vlm_in, action_embeds, adarms_conds
+            )
+            (vlm_mlp_out, action_embeds) = self._apply_mlp(vlm_normed, action_embeds)
+            hidden_states = flat_res.index_add(
+                0, vlm_keep_idx, vlm_mlp_out.squeeze(0)
+            ).view(b_h, s_h, d_h)
+            action_embeds = self._apply_gated_residual(
+                action_residual, action_embeds, gate
+            )
+        else:
+            (hidden_states, action_embeds, gate) = self._apply_post_attention_layernorm(
+                hidden_states, action_embeds, adarms_conds
+            )
+            (hidden_states, action_embeds) = self._apply_mlp(
+                hidden_states, action_embeds
+            )
+            hidden_states = residual + hidden_states
+            action_embeds = self._apply_gated_residual(
+                action_residual, action_embeds, gate
+            )
+        return (hidden_states, action_embeds)
 
 
 class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
@@ -435,14 +480,11 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
         self.layers = nn.ModuleList(
             [
                 Qwen3_5VLADecoderLayer(
-                    config,
-                    layer_idx,
-                    use_selective_recompute=use_selective_recompute,
+                    config, layer_idx, use_selective_recompute=use_selective_recompute
                 )
                 for layer_idx in range(config.num_hidden_layers)
             ]
         )
-
         self.norm = Qwen3_5RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         if config.vla_config.norm_moe:
             self.norm_action = Qwen3_5AdaptiveRMSNorm(
@@ -450,7 +492,6 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                 eps=config.rms_norm_eps,
                 cond_dim=config.vla_config.adarms_cond_dim,
             )
-
         self.rotary_emb = Qwen3_5TextRotaryEmbedding(config=config)
         self.gradient_checkpointing = False
 
@@ -463,20 +504,16 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
             normed_hidden_states = self.norm(hidden_states)
         if self.config.vla_config.norm_moe and action_embeds is not None:
             if self.use_selective_recompute:
-                normed_action_embeds, _ = cp.checkpoint(
-                    self.norm_action,
-                    action_embeds,
-                    adarms_conds,
-                    use_reentrant=False,
+                (normed_action_embeds, _) = cp.checkpoint(
+                    self.norm_action, action_embeds, adarms_conds, use_reentrant=False
                 )
             else:
-                normed_action_embeds, _ = self.norm_action(action_embeds, adarms_conds)
-            return normed_hidden_states, normed_action_embeds
-        return normed_hidden_states, None
+                (normed_action_embeds, _) = self.norm_action(
+                    action_embeds, adarms_conds
+                )
+            return (normed_hidden_states, normed_action_embeds)
+        return (normed_hidden_states, None)
 
-    # @merge_with_config_defaults
-    # @capture_outputs
-    # @auto_docstring
     def forward(
         self,
         input_ids: torch.LongTensor | None = None,
@@ -486,26 +523,23 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
         inputs_embeds: torch.FloatTensor | None = None,
         use_cache: bool | None = None,
         cache_position: torch.LongTensor | None = None,
-        # for vla
         action_embeds: torch.FloatTensor | None = None,
         action_mask: torch.Tensor | None = None,
         adarms_conds: torch.FloatTensor | None = None,
         two_expert_layout: TwoExpertLayout | None = None,
         **kwargs: Unpack[TransformersKwargs],
     ) -> BaseModelOutputWithPast:
-
         if (input_ids is None) ^ (inputs_embeds is not None):
             raise ValueError(
                 "You must specify exactly one of input_ids or inputs_embeds"
             )
-
         position_ids_were_none = position_ids is None
+        cache_position_were_none = cache_position is None
+        vlm_lm_pred_mask = kwargs.pop("_vlm_lm_pred_mask", None)
         if inputs_embeds is None:
             inputs_embeds = self.embed_tokens(input_ids)
-
         if use_cache and past_key_values is None:
             past_key_values = Qwen3_5DynamicCache(config=self.config)
-
         if cache_position is None:
             past_seen_tokens = (
                 past_key_values.get_seq_length() if past_key_values is not None else 0
@@ -518,22 +552,22 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
             cache_position_start = past_seen_tokens
         else:
             cache_position_start = int(cache_position[0].item())
-
-        # mrope: the hard coded `4` is for text, temporal, height and width.
         if position_ids is None:
             position_ids = cache_position.view(1, 1, -1).expand(
                 4, inputs_embeds.shape[0], -1
             )
         elif position_ids.ndim == 2:
             position_ids = position_ids[None, ...].expand(4, position_ids.shape[0], -1)
-
         if position_ids.ndim == 3 and position_ids.shape[0] == 4:
             text_position_ids = position_ids[0]
             position_ids = position_ids[1:]
         else:
             text_position_ids = None
-
         positional_masks = kwargs.get("positional_masks")
+        pd_layout = kwargs.pop("pd_layout", kwargs.pop("cb_layout", None))
+        action_compaction = kwargs.pop(
+            "_pd_action_compaction", kwargs.pop("_cb_action_compaction", None)
+        )
         pack_seq_lens = (
             positional_masks.get("pack_seq_lens")
             if isinstance(positional_masks, dict)
@@ -555,13 +589,56 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
             if (
                 "full_attention" in self.config.layer_types
                 and self.config._attn_implementation not in ATTENTION_TYPES_WITH_2D_MASK
-                and self.config._attn_implementation
-                not in ATTENTION_TYPES_WITH_FLASH_MASK
+                and (
+                    self.config._attn_implementation
+                    not in ATTENTION_TYPES_WITH_FLASH_MASK
+                )
+                and (
+                    not (
+                        pd_layout is not None
+                        and self.config._attn_implementation == "eager"
+                    )
+                )
             ):
                 raise RuntimeError(
                     "Packed Qwen3.5 requires a packing-safe 2-D or FlashMask backend"
                 )
-        if self.config._attn_implementation in ATTENTION_TYPES_WITH_2D_MASK:
+        if pd_layout is not None:
+            from wall_x.model.physical_dynamics.forward import (
+                apply_mask as _pd_apply_mask,
+            )
+            from wall_x.model.physical_dynamics.layout import (
+                dense_from_startend as _pd_dense,
+            )
+
+            _se = self._update_joint_attention_flash_mask(
+                attention_mask=attention_mask,
+                moe_token_types=action_mask,
+                positional_masks=positional_masks,
+                batch_size=inputs_embeds.shape[0],
+                seq_len=inputs_embeds.shape[1],
+                device=inputs_embeds.device,
+                pack_seq_lens=pack_seq_lens,
+            )
+            _se = _pd_apply_mask(
+                _se, action_mask, pd_layout, pack_seq_lens=pack_seq_lens
+            )
+            if action_compaction is not None:
+                action_compaction.check_flash_mask(_se)
+            if self.config._attn_implementation in ATTENTION_TYPES_WITH_FLASH_MASK:
+                causal_mask = _se
+            elif self.config._attn_implementation in ATTENTION_TYPES_WITH_2D_MASK:
+                causal_mask = _pd_fill_empty_rows(_pd_dense(_se))
+            elif self.config._attn_implementation == "eager":
+                vis = _pd_fill_empty_rows(_pd_dense(_se)).unsqueeze(1)
+                causal_mask = torch.zeros(
+                    vis.shape, dtype=inputs_embeds.dtype, device=inputs_embeds.device
+                ).masked_fill(~vis, torch.finfo(inputs_embeds.dtype).min)
+            else:
+                raise RuntimeError(
+                    "Physical Dynamics requires a FlashMask, SDPA, or eager attention backend"
+                )
+        elif self.config._attn_implementation in ATTENTION_TYPES_WITH_2D_MASK:
             if (
                 attention_mask is not None
                 and inputs_embeds.shape[1] > 1
@@ -604,7 +681,6 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
         linear_attn_mask = self._update_linear_attn_mask(
             attention_mask, cache_position_start=cache_position_start
         )
-
         pack_cu_seqlens = None
         if pack_seq_lens is not None:
             if torch.is_tensor(pack_seq_lens):
@@ -623,9 +699,11 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
             pack_cu_seqlens = torch.tensor(
                 cumulative, dtype=torch.int32, device=inputs_embeds.device
             )
-
+        if interleave.enabled(positional_masks):
+            (keep, scan_cu) = interleave.scan_layout(positional_masks)
+            kwargs["interleave_scan_indices"] = keep
+            kwargs["interleave_scan_cu"] = scan_cu
         hidden_states = inputs_embeds
-
         if (
             self.config._attn_implementation != "flash_attention_2"
             and action_mask is not None
@@ -633,20 +711,26 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
             position_ids = self._update_position_ids(
                 position_ids, action_mask, positional_masks, pack_seq_lens
             )
+        if pd_layout is not None:
+            from wall_x.model.physical_dynamics.forward import (
+                apply_positions as _pd_apply_positions,
+            )
 
+            position_ids = _pd_apply_positions(
+                position_ids, action_mask, pd_layout, pack_seq_lens=pack_seq_lens
+            )
         position_embeddings = self.rotary_emb(hidden_states, position_ids)
-
         if (
             two_expert_layout is None
             and action_embeds is not None
-            and action_mask is not None
+            and (action_mask is not None)
             and (
                 self.config.vla_config.use_mot
                 or self.config.vla_config.mlp_moe
                 or self.config.vla_config.norm_moe
             )
         ):
-            if pack_seq_lens is not None:
+            if pack_seq_lens is not None or interleave.enabled(positional_masks):
                 two_expert_layout = prepare_two_expert_layout_packed(
                     action_mask.to(dtype=torch.int64), device=inputs_embeds.device
                 )
@@ -657,23 +741,59 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                     seq_length=inputs_embeds.shape[1],
                     device=inputs_embeds.device,
                 )
-
-        # flash_mask_ki: hoist the stop-gradient prefix boundary out of the
-        # layer loop — every attention layer used to recompute the same
-        # find_first_last_ones over action_mask. Computed once here and passed
-        # down via layer kwargs; Qwen3_5_VLA_Attention.forward still recomputes
-        # it when absent, so other call paths are unaffected.
         if (
             self.config._attn_implementation == "flash_mask_ki"
             and action_mask is not None
-            and kwargs.get("prefix_lens") is None
+            and (kwargs.get("prefix_lens") is None)
         ):
             kwargs["prefix_lens"] = _flash_mask_ki_prefix_lens(
                 action_mask,
                 batch_size=inputs_embeds.shape[0],
                 seq_len=inputs_embeds.shape[1],
             )
-
+        _vc_vlm = self.config.vla_config
+        if (
+            getattr(_vc_vlm, "vlm_token_compaction", True)
+            and _vc_vlm.mlp_moe
+            and _vc_vlm.norm_moe
+            and (not _vc_vlm.action_linear_attention)
+            and self.training
+            and torch.is_grad_enabled()
+            and (past_key_values is None)
+            and (not use_cache)
+            and cache_position_were_none
+            and (pack_seq_lens is None)
+            and (not interleave.enabled(positional_masks))
+            and torch.is_tensor(attention_mask)
+            and (attention_mask.ndim == 2)
+        ):
+            att_b = attention_mask.bool()
+            act_b = (
+                action_mask.bool()
+                if torch.is_tensor(action_mask) and action_mask.shape == att_b.shape
+                else torch.zeros_like(att_b)
+            )
+            gdn_m = att_b & ~act_b
+            keep_m = gdn_m.clone()
+            if (
+                torch.is_tensor(vlm_lm_pred_mask)
+                and vlm_lm_pred_mask.shape == keep_m.shape
+            ):
+                keep_m = keep_m | att_b & vlm_lm_pred_mask
+            keep_m[:, 0] = True
+            keep_idx = keep_m.flatten().nonzero(as_tuple=True)[0]
+            gdn_idx = gdn_m.flatten().nonzero(as_tuple=True)[0]
+            tot_tok = int(att_b.numel())
+            if 0 < keep_idx.numel() < tot_tok and 0 < gdn_idx.numel() < tot_tok:
+                kwargs["vlm_keep_idx"] = keep_idx
+                kwargs["vlm_gdn_idx"] = gdn_idx
+                if not getattr(self, "_logged_vlm_compaction", False):
+                    self._logged_vlm_compaction = True
+                    if os.environ.get("RANK", "0") == "0":
+                        print(
+                            f"[VLMCompaction] Active: kept {keep_idx.numel()}/{tot_tok} ({100.0 * keep_idx.numel() / tot_tok:.1f}%) VLM tokens (skipping pad + continuous action slots)",
+                            flush=True,
+                        )
         for layer_idx, decoder_layer in enumerate(
             self.layers[: self.config.num_hidden_layers]
         ):
@@ -683,8 +803,7 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                 if decoder_layer.layer_type == "linear_attention"
                 else causal_mask
             )
-
-            hidden_states, action_embeds = decoder_layer(
+            (hidden_states, action_embeds) = decoder_layer(
                 hidden_states,
                 position_embeddings=position_embeddings,
                 attention_mask=layer_mask,
@@ -692,18 +811,15 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                 past_key_values=past_key_values,
                 use_cache=use_cache,
                 cache_position=cache_position,
-                # for vla
                 action_embeds=action_embeds,
                 action_mask=action_mask,
                 adarms_conds=adarms_conds,
                 two_expert_layout=two_expert_layout,
                 **kwargs,
             )
-
-        hidden_states, action_embeds = self._apply_norm(
+        (hidden_states, action_embeds) = self._apply_norm(
             hidden_states, action_embeds, adarms_conds
         )
-
         return Qwen3_5VLAModelOutputWithPast(
             last_hidden_state=hidden_states,
             action_embeds=action_embeds,
@@ -715,47 +831,33 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
     def __init__(self, config, use_selective_recompute: bool = False):
         super(Qwen3_5Model, self).__init__(config)
         if config.vision_config.model_type == "qwen3_5_dino_vision":
-            raise ValueError(
-                "DINO vision checkpoints are not supported by this Qwen3.5 release"
-            )
+            raise ValueError("2612-2B requires standard Qwen3.5 vision")
         elif isinstance(config.vision_config, Qwen3_5VLAVisionConfig):
             self.visual = Qwen3_5VLAVisionModel._from_config(
-                config.vision_config,
-                use_selective_recompute=use_selective_recompute,
+                config.vision_config, use_selective_recompute=use_selective_recompute
             )
         else:
             self.visual = Qwen3_5VisionModel._from_config(
-                config.vision_config,
-                use_selective_recompute=use_selective_recompute,
+                config.vision_config, use_selective_recompute=use_selective_recompute
             )
         self.language_model = Qwen3_5_VLATextModel._from_config(
-            config.text_config,
-            use_selective_recompute=use_selective_recompute,
+            config.text_config, use_selective_recompute=use_selective_recompute
         )
         self.action_processor = ActionProcessor(config.vla_config)
-        self.rope_deltas = None  # cache rope_deltas here
+        self.rope_deltas = None
 
     @property
     def action_preprocessor(self):
-        # ActionModelMixMin references ``action_preprocessor``; the inner
-        # model stores it as ``action_processor``. Expose both names.
         return self.action_processor
 
     @torch.no_grad()
     def _init_weights(self, module):
         super()._init_weights(module)
-        # Only handle VLA-specific types not covered by the parent class
         if isinstance(module, Qwen3_5_VLA_GatedDeltaNet):
             init.ones_(module.dt_bias)
             init.copy_(
-                module.A_log,
-                # uniform_ can return exactly 0 (1/256 odds in bf16); log(0) = -inf.
-                torch.empty_like(module.A_log, dtype=torch.float32)
-                .uniform_(0, 16)
-                .clamp_(min=1e-4)
-                .log_(),
+                module.A_log, torch.empty_like(module.A_log).uniform_(0, 16).log_()
             )
-        # We initialize with 0s to be 1 centered as the RMSNorm here does (1 + weight)
         elif isinstance(module, Qwen3_5AdaptiveRMSNorm):
             init.zeros_(module.weight)
 
@@ -772,18 +874,16 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
         pixel_values = pixel_values.type(self.visual.dtype)
         if pixel_values_history is not None:
             pixel_values_history = pixel_values_history.type(self.visual.dtype)
-
         token_counts = image_grid_thw.prod(-1)
         split_sizes = (token_counts // self.visual.spatial_merge_size**2).tolist()
         total_output_tokens = int(token_counts.sum().item())
         if image_grid_thw_history is not None:
             total_output_tokens += int(image_grid_thw_history.prod(-1).sum().item())
-
         if isinstance(self.visual, Qwen3_5VLAVisionModel):
             if (
                 num_history_per_image is None
                 and pixel_values_history is None
-                and image_grid_thw_history is None
+                and (image_grid_thw_history is None)
             ):
                 num_history_per_image = [0] * int(image_grid_thw.shape[0])
             vision_output: BaseModelOutputWithPooling = self.visual(
@@ -803,14 +903,11 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                 total_output_tokens=total_output_tokens,
                 **kwargs,
             )
-
         image_embeds = vision_output.pooler_output
         image_embeds = torch.split(image_embeds, split_sizes)
         vision_output.pooler_output = image_embeds
         return vision_output
 
-    # @auto_docstring
-    # @can_return_tuple
     def forward(
         self,
         input_ids: torch.LongTensor = None,
@@ -824,26 +921,22 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
         video_grid_thw: torch.LongTensor | None = None,
         mm_token_type_ids: torch.IntTensor | None = None,
         cache_position: torch.LongTensor | None = None,
-        # for vla
         action_chunk: torch.FloatTensor | None = None,
         dof_mask: Optional[torch.FloatTensor] = None,
         proprioception: Optional[torch.FloatTensor] = None,
         agent_pos_mask: Optional[torch.FloatTensor] = None,
         dataset_names: Optional[str] = None,
         sample_time: Optional[torch.Tensor] = None,
-        # for history observation
         pixel_values_history: torch.Tensor | None = None,
         image_grid_thw_history: torch.LongTensor | None = None,
         history_image_mask: torch.Tensor | None = None,
         num_history_per_image: list[int] | None = None,
         **kwargs: Unpack[TransformersKwargs],
     ) -> tuple | Qwen3_5VLAModelOutputWithPast:
-
         if (input_ids is None) ^ (inputs_embeds is not None):
             raise ValueError(
                 "You must specify exactly one of input_ids or inputs_embeds"
             )
-
         positional_masks = kwargs.get("positional_masks")
         pack_seq_lens = (
             positional_masks.get("pack_seq_lens")
@@ -851,12 +944,88 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             else None
         )
         packing_active = pack_seq_lens is not None
-        if packing_active and not self.training:
+        interleave_active = interleave.enabled(positional_masks)
+        if getattr(self.config.vla_config, "action_interleave_enabled", False) and (
+            not interleave_active
+        ):
+            has_real_action_tokens = (
+                input_ids is not None
+                and hasattr(self, "action_token_id_set")
+                and bool(
+                    (input_ids == self.action_token_id_set["action_token_id"]).any()
+                )
+            )
+            if (
+                packing_active
+                and (not has_real_action_tokens)
+                and (action_chunk is None)
+                and (sample_time is None)
+            ):
+                pad_pos = (
+                    positional_masks["padding_positions"].bool()
+                    if isinstance(positional_masks, dict)
+                    and "padding_positions" in positional_masks
+                    else (
+                        attention_mask == 0
+                        if attention_mask is not None
+                        else torch.zeros_like(input_ids, dtype=torch.bool)
+                    )
+                )
+                positional_masks = dict(positional_masks)
+                positional_masks[interleave.ROLE] = torch.where(
+                    pad_pos, torch.full_like(input_ids, -1), torch.zeros_like(input_ids)
+                )
+                positional_masks[interleave.INDEX] = torch.full_like(input_ids, -1)
+                positional_masks[interleave.SAMPLE] = torch.full_like(input_ids, -1)
+                kwargs["positional_masks"] = positional_masks
+                interleave_active = True
+            else:
+                raise ValueError(
+                    "interleave requires layout metadata; use its packed training loader"
+                )
+        has_interleave_actions = False
+        if interleave_active:
+            has_interleave_actions = bool((positional_masks[interleave.ROLE] > 0).any())
+            if has_interleave_actions or (action_chunk is None) != (
+                sample_time is None
+            ):
+                if action_chunk is None or sample_time is None:
+                    raise ValueError("interleave requires action_chunk and sample_time")
+            if (
+                isinstance(positional_masks, dict)
+                and "ar_action_mask" in positional_masks
+                and bool((positional_masks["ar_action_mask"] != 0).any())
+            ):
+                raise ValueError(
+                    "interleave does not support discrete AR action tokens"
+                )
+            vc = self.config.vla_config
+            if not getattr(vc, "action_interleave_enabled", False):
+                raise ValueError(
+                    "interleave metadata requires action_interleave_enabled"
+                )
+            if vc.action_linear_attention or not (vc.use_mot and vc.norm_moe):
+                raise ValueError(
+                    "interleave requires MoT, norm_moe and action_linear_attention=false"
+                )
+            if self.config._attn_implementation not in {"sdpa", "flash_mask"}:
+                raise ValueError("interleave requires sdpa or flash_mask")
+            if not vc.use_flow_action_expert:
+                raise ValueError("interleave requires use_flow_action_expert=True")
+            if (
+                past_key_values is not None
+                or cache_position is not None
+                or kwargs.get("use_cache", False)
+            ):
+                raise ValueError("interleave does not support caches")
+            kwargs["use_cache"] = False
+            if attention_mask is None:
+                attention_mask = torch.ones_like(input_ids)
+        if packing_active and (not self.training):
             raise RuntimeError("Qwen3.5 sequence packing is training-only")
         if packing_active and inputs_embeds is not None:
             raise NotImplementedError(
-                "Qwen3.5 packing requires input_ids; precomputed inputs_embeds "
-                "cannot be extended safely for packed DP synchronization"
+                "Qwen3.5 packing requires input_ids; precomputed inputs_embeds cannot be extended safely for packed DP synchronization"
             )
         if packing_active and (
             past_key_values is not None or cache_position is not None
@@ -864,36 +1033,38 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             raise RuntimeError("Qwen3.5 sequence packing does not support cache")
         if packing_active and input_ids.shape[0] != 1:
             raise NotImplementedError("Qwen3.5 packing requires batch size 1")
-        if packing_active and position_ids is not None and position_ids.ndim != 3:
+        if packing_active and position_ids is not None and (position_ids.ndim != 3):
             raise ValueError(
-                "Packed Qwen3.5 rejects dataset-side 1-D position_ids; "
-                "Wall-X must build packing-aware 3-D mRoPE ids"
+                "Packed Qwen3.5 rejects dataset-side 1-D position_ids; Wall-X must build packing-aware 3-D mRoPE ids"
             )
-
+        pd_action_embeds = kwargs.pop(
+            "pd_action_embeds", kwargs.pop("cb_action_embeds", None)
+        )
+        pd_adarms_cond = kwargs.pop(
+            "pd_adarms_cond", kwargs.pop("cb_adarms_cond", None)
+        )
+        if interleave_active and (
+            pd_action_embeds is not None or physical_dynamics_enabled(self.config)
+        ):
+            raise NotImplementedError(
+                "Physical Dynamics and action_interleave cannot be enabled simultaneously"
+            )
         packing_dp_dummy = bool(
             packing_active
+            and pd_action_embeds is None
+            and (not physical_dynamics_enabled(self.config))
             and torch.distributed.is_available()
             and torch.distributed.is_initialized()
-            and torch.distributed.get_world_size() > 1
+            and (torch.distributed.get_world_size() > 1)
         )
         if packing_dp_dummy and self.config.vla_config.action_linear_attention:
             raise NotImplementedError(
                 "Packed mixed Action/VQA DP requires action_linear_attention=false"
             )
-
-        # Every DP rank appends the same padding-only action span. This keeps
-        # action expert module calls and gradient presence symmetric even when
-        # a local packed bin contains only VQA samples. The span is removed
-        # from model outputs below, and all of its masks/targets are zero, so it
-        # has no numeric contribution. This branch is packing-only.
         original_seq_len = input_ids.shape[1]
         dummy_action_horizon = 0
         dummy_span_len = 0
         if packing_dp_dummy:
-            # Adaptive packing expands every real action row to K*T.  Match the
-            # local compact action width so concatenating the synchronization
-            # row remains valid.  A VQA-only rank has no local K and only needs
-            # one base block to execute the same action modules/collectives.
             dummy_action_horizon = (
                 int(action_chunk.shape[1])
                 if torch.is_tensor(action_chunk) and action_chunk.ndim >= 2
@@ -951,7 +1122,12 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     continue
                 if key == "padding_positions":
                     fill = True
-                elif key == "flow_block_id":
+                elif key in {
+                    "flow_block_id",
+                    interleave.ROLE,
+                    interleave.INDEX,
+                    interleave.SAMPLE,
+                }:
                     fill = -1
                 else:
                     fill = False
@@ -962,21 +1138,23 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     device=value.device,
                 )
                 extended_masks[key] = torch.cat((value, tail), dim=1)
+            if interleave_active:
+                extended_masks[interleave.ROLE][:, -dummy_action_horizon:] = 1
+                extended_masks[interleave.INDEX][:, -dummy_action_horizon:] = (
+                    0 if action_chunk is None else action_chunk.shape[0]
+                )
             positional_masks = extended_masks
             kwargs["positional_masks"] = positional_masks
-
         if inputs_embeds is None:
             inputs_embeds = self.get_input_embeddings()(input_ids)
-
-        # Build the action-encoder embeds BEFORE the vision tower so ViT gets a
-        # HIGHER autograd sequence number and runs its backward FIRST, overlapping
-        # the large LLM reduce (action_processor.* otherwise wedges between LLM and
-        # ViT in backward and forces ViT to wait on the ~25ms LLM reduce).
+        interleave_noisy_rows = None
         noisy_action_embeds = None
         action_mask = None
         adarms_cond = None
         flow = None
-
+        require_per_token_sample_time(
+            self.config.vla_config, sample_time, self.training
+        )
         processor_action_chunk = action_chunk
         processor_sample_time = sample_time
         processor_dof_mask = dof_mask
@@ -1013,12 +1191,11 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     processor_dof_mask = torch.cat(
                         (processor_dof_mask, dummy_dof.to(processor_dof_mask)), dim=0
                     )
-
         if (
             processor_action_chunk is not None
             and self.config.vla_config.use_flow_action_expert
         ):
-            noisy_action_embeds, flow, adarms_cond = self.action_processor(
+            (noisy_action_embeds, flow, adarms_cond) = self.action_processor(
                 processor_action_chunk,
                 dataset_names,
                 processor_sample_time,
@@ -1030,12 +1207,28 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             action_mask = input_ids == self.action_token_id_set["action_token_id"]
             if packing_dp_dummy:
                 action_mask[:, -dummy_action_horizon:] = True
-
-        # Build the MoT two-expert layout BEFORE the vision tower: its
-        # construction reads token counts back to the host (cudaStreamSync).
-        # Placed after the ViT it stalls the CPU until the whole tower
-        # finishes; here it only waits on the tiny embedding/action-encoder
-        # ops, and the ViT + decoder launches proceed unblocked.
+        if pd_action_embeds is not None:
+            noisy_action_embeds = pd_action_embeds[
+                :, :, : self.config.vla_config.dim_inputs[1]
+            ].to(inputs_embeds.dtype)
+            adarms_cond = pd_adarms_cond
+            action_mask = input_ids == self.action_token_id_set["action_token_id"]
+        if interleave_active:
+            if noisy_action_embeds is None:
+                if has_interleave_actions or packing_dp_dummy:
+                    raise ValueError("interleave requires action_chunk and sample_time")
+            else:
+                (noisy_action_embeds, adarms_cond, interleave_noisy_rows) = (
+                    interleave.merge_action_embeddings(
+                        self.action_processor,
+                        processor_action_chunk,
+                        processor_dof_mask,
+                        noisy_action_embeds,
+                        adarms_cond,
+                        positional_masks,
+                        action_mask,
+                    )
+                )
         two_expert_layout = None
         _vla_cfg = getattr(self.config, "vla_config", None) or getattr(
             getattr(self.config, "text_config", None), "vla_config", None
@@ -1043,10 +1236,10 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
         if (
             noisy_action_embeds is not None
             and action_mask is not None
-            and _vla_cfg is not None
+            and (_vla_cfg is not None)
             and (_vla_cfg.use_mot or _vla_cfg.mlp_moe or _vla_cfg.norm_moe)
         ):
-            if packing_active:
+            if packing_active or interleave_active:
                 two_expert_layout = prepare_two_expert_layout_packed(
                     action_mask.to(dtype=torch.int64), device=inputs_embeds.device
                 )
@@ -1057,21 +1250,22 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     seq_length=inputs_embeds.shape[1],
                     device=inputs_embeds.device,
                 )
+        _pd_compaction = kwargs.get(
+            "_pd_action_compaction", kwargs.get("_cb_action_compaction")
+        )
+        if _pd_compaction is not None:
+            from wall_x.model.physical_dynamics.compaction import (
+                attach as _pd_attach_compaction,
+            )
 
-        # Always run the vision tower — real images or FSDP-sync dummy — so
-        # every DP rank executes the same collective sequence.
+            two_expert_layout = _pd_attach_compaction(two_expert_layout, _pd_compaction)
         _has_real_images = pixel_values is not None
-        # Precompute flat image-placeholder positions BEFORE the ViT so the single
-        # nonzero D2H (count readback) overlaps the tower forward; index_copy at the
-        # merge below then avoids masked_scatter backward sync (masked_select ->
-        # dynamic-size D2H, a 40-70ms exposed bubble). index_copy backward is
-        # index_select(grad, idx) with static size -> no sync.
         _image_flat_idx = None
         if _has_real_images:
             _image_flat_idx = (
                 input_ids.reshape(-1) == self.config.image_token_id
             ).nonzero(as_tuple=True)[0]
-            _vis_pixels, _vis_grid = pixel_values, image_grid_thw
+            (_vis_pixels, _vis_grid) = (pixel_values, image_grid_thw)
         else:
             vc = self.config.vision_config
             m = vc.spatial_merge_size
@@ -1104,19 +1298,7 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                 .view_as(inputs_embeds)
             )
         else:
-            # No image tokens to scatter into; keep the tower's output in the graph
-            # at zero weight so its backward reduce-scatter fires here too (same
-            # position as the real masked_scatter above).
             inputs_embeds = inputs_embeds + 0.0 * image_embeds.sum()
-
-        # NOTE: video shares this same FSDP-wrapped tower (get_video_features ->
-        # self.visual), so a joint video + text-only batch has the same
-        # collective-order desync risk as images above: a rank with no videos
-        # calls self.visual one fewer time than a rank with videos -> NCCL
-        # _ALLGATHER_BASE hang. NOT guarded here because no current training mixes
-        # real video frames (pixel_values_videos is always None). When video +
-        # text-only training is introduced, mirror the always-run + zero-weight
-        # pattern used for images above (and smoke-test it).
         if pixel_values_videos is not None:
             video_outputs: BaseModelOutputWithPooling = self.get_video_features(
                 pixel_values_videos, video_grid_thw, return_dict=True
@@ -1125,14 +1307,12 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             video_embeds = torch.cat(video_embeds, dim=0).to(
                 inputs_embeds.device, inputs_embeds.dtype
             )
-            _, video_mask = self.get_placeholder_mask(
+            (_, video_mask) = self.get_placeholder_mask(
                 input_ids, inputs_embeds=inputs_embeds, video_features=video_embeds
             )
             inputs_embeds = inputs_embeds.masked_scatter(video_mask, video_embeds)
-
-        if (
-            packing_dp_dummy
-            and not self.config.vla_config.use_state_string_representation
+        if packing_dp_dummy and (
+            not self.config.vla_config.use_state_string_representation
         ):
             proprio_dim = int(self.action_processor.propri_dim)
             dummy_proprio = inputs_embeds.new_zeros(
@@ -1152,11 +1332,42 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     agent_pos_mask = torch.cat(
                         (agent_pos_mask, dummy_proprio.to(agent_pos_mask)), dim=0
                     )
-
+        if (
+            pd_action_embeds is not None
+            and self.training
+            and (proprioception is None)
+            and (not self.config.vla_config.use_state_string_representation)
+        ):
+            proprio_dim = int(self.action_processor.propri_dim)
+            dummy_proprio = inputs_embeds.new_zeros(
+                (0, 1, proprio_dim), dtype=torch.float32
+            )
+            dummy_proprio_mask = (
+                dummy_proprio if self.config.vla_config.proj_with_mask else None
+            )
+            dummy_proprio_emb = self.action_processor.proprioception_proj(
+                dummy_proprio, dataset_names, dummy_proprio_mask, use_history=False
+            )
+            inputs_embeds = inputs_embeds + 0.0 * dummy_proprio_emb.sum()
         inputs_embeds = self.scatter_proprioception_embeddings(
             input_ids, inputs_embeds, proprioception, dataset_names, agent_pos_mask
         )
-
+        if interleave_active:
+            if position_ids is not None:
+                raise ValueError(
+                    "interleave builds shared logical position_ids internally"
+                )
+            position_ids = interleave.position_ids(
+                input_ids,
+                attention_mask,
+                positional_masks,
+                image_token_id=self.config.image_token_id,
+                video_token_id=self.config.video_token_id,
+                spatial_merge_size=self.config.vision_config.spatial_merge_size,
+                mm_token_type_ids=mm_token_type_ids,
+                image_grid_thw=image_grid_thw,
+                video_grid_thw=video_grid_thw,
+            )
         if position_ids is None:
             if packing_active:
                 position_ids = packed_position_ids(
@@ -1181,7 +1392,6 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     mm_token_type_ids=mm_token_type_ids,
                 )
         position_ids = self.apply_rvq_training_positions(input_ids, position_ids)
-
         outputs = self.language_model(
             input_ids=None,
             position_ids=position_ids,
@@ -1189,21 +1399,21 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             past_key_values=past_key_values,
             inputs_embeds=inputs_embeds,
             cache_position=cache_position,
-            # for vla
             action_embeds=noisy_action_embeds,
             action_mask=action_mask,
             adarms_conds=adarms_cond,
             two_expert_layout=two_expert_layout,
             **kwargs,
         )
-
+        if interleave_noisy_rows is not None:
+            states = outputs.action_embeds.reshape(
+                -1, processor_action_chunk.shape[1], outputs.action_embeds.shape[-1]
+            )
+            outputs.action_embeds = states[interleave_noisy_rows]
         if packing_dp_dummy:
             outputs.last_hidden_state = outputs.last_hidden_state[:, :original_seq_len]
-
         return Qwen3_5VLAModelOutputWithPast(
-            **outputs,
-            rope_deltas=self.rope_deltas,
-            flow=flow,
+            **outputs, rope_deltas=self.rope_deltas, flow=flow
         )
 
 
@@ -1212,14 +1422,33 @@ class Qwen3_5_VLAForConditionalGeneration(
 ):
     _checkpoint_conversion_mapping = {}
     _tied_weights_keys = {"lm_head.weight": "model.language_model.embed_tokens.weight"}
-    _keys_to_ignore_on_load_unexpected = [r"^mtp.*"]
-    # Reference: fix gemma3 grad acc #37208
+    _keys_to_ignore_on_load_unexpected = ["^mtp.*"]
     accepts_loss_kwargs = False
     config: Qwen3_5Config
 
     def __init__(
         self, config, processor, tokenizer_mixin, use_selective_recompute=False
     ):
+        pd_cfg = resolve_physical_dynamics_config(config)
+        if not pd_cfg.enabled:
+            raise ValueError(
+                "This Qwen3.5 VLA requires the 2612-2B dual-head configuration"
+            )
+        if getattr(config.vla_config, "action_linear_attention", False):
+            raise ValueError(
+                "Physical Dynamics requires action_linear_attention=False (flow rows must bypass the GatedDeltaNet scan)"
+            )
+        if not (
+            getattr(config.vla_config, "use_x_pred", False)
+            and getattr(config.vla_config, "use_x_loss", False)
+        ):
+            raise ValueError(
+                "Physical Dynamics requires use_x_pred=True and use_x_loss=True"
+            )
+        if getattr(config.vla_config, "action_interleave_enabled", False):
+            raise NotImplementedError(
+                "Physical Dynamics and action_interleave cannot be enabled simultaneously"
+            )
         super(Qwen3_5ForConditionalGeneration, self).__init__(config)
         self.model = Qwen3_5_VLAModel(
             config, use_selective_recompute=use_selective_recompute
@@ -1227,7 +1456,6 @@ class Qwen3_5_VLAForConditionalGeneration(
         self.lm_head = nn.Linear(
             config.text_config.hidden_size, config.text_config.vocab_size, bias=False
         )
-
         self.processor = processor
         self.tokenizer_mixin = tokenizer_mixin
         if self.tokenizer_mixin is not None:
@@ -1251,16 +1479,10 @@ class Qwen3_5_VLAForConditionalGeneration(
             self.action_tokenizer_type = None
             self.action_tokenizer = None
             self.action_mapper = None
-
         self.define_action_token_id()
         self.model.action_token_id_set = self.action_token_id_set
-
         self.post_init()
-        refiner_cfg = getattr(config.vla_config, "refiner", None)
-        if isinstance(refiner_cfg, dict) and refiner_cfg.get("enabled", False):
-            raise ValueError(
-                "Residual refiner checkpoints are not supported by this Qwen3.5 release"
-            )
+        attach_physical_dynamics(self.model.action_processor, pd_cfg)
 
     def set_normalizer(self, normalizer_action, normalizer_propri):
         self.action_preprocessor.set_normalizer(normalizer_action, normalizer_propri)
@@ -1271,11 +1493,8 @@ class Qwen3_5_VLAForConditionalGeneration(
 
     @property
     def loss_fct(self):
-        return CrossEntropyLoss(
-            reduction="none"
-        )  # do not do reduction to compute channel loss
+        return CrossEntropyLoss(reduction="none")
 
-    # @can_return_tuple
     def forward(
         self,
         input_ids: torch.LongTensor = None,
@@ -1308,17 +1527,151 @@ class Qwen3_5_VLAForConditionalGeneration(
         **kwargs: Unpack[TransformersKwargs],
     ) -> tuple | Qwen3_5VLAModelOutputWithPast:
 
+        from wall_x.model.physical_dynamics.forward import extract_pd_batch
+
         positional_masks = kwargs.get("positional_masks")
         packing_active = bool(
             isinstance(positional_masks, dict)
             and positional_masks.get("pack_seq_lens") is not None
         )
+        pd = extract_pd_batch(kwargs, pop=True)
+        _src_tags = kwargs.pop("_v23_6_src_tags", None)
+        _plain_arm_w = kwargs.pop("v22_plain_arm_w", pd.get("pd_v22_plain_arm_w"))
+        _pre_pd_state = kwargs.pop("_pre_pd_state", None)
+        _pd_denoms = kwargs.pop("_pd_denoms", None)
+        pd_enabled = find_physical_dynamics_processor(self) is not None
+        if pd_enabled or pd:
+            if interleave.enabled(positional_masks) or getattr(
+                self.config.vla_config, "action_interleave_enabled", False
+            ):
+                raise NotImplementedError(
+                    "Physical Dynamics and action_interleave cannot be enabled simultaneously"
+                )
+        _dev = input_ids.device if input_ids is not None else inputs_embeds.device
+        if pd_enabled:
+            bad_single_head = int(not pd and action_chunk is not None)
+            if (
+                self.training
+                and torch.distributed.is_available()
+                and torch.distributed.is_initialized()
+                and torch.distributed.get_world_size() > 1
+            ):
+                bad_t = torch.tensor(bad_single_head, device=_dev, dtype=torch.int64)
+                torch.distributed.all_reduce(bad_t, op=torch.distributed.ReduceOp.MAX)
+                bad_single_head = int(bad_t.item())
+            if bad_single_head:
+                raise ValueError(
+                    "Physical Dynamics model received single-head action_chunk "
+                    "without pd_*/cb_* tensors"
+                )
+            if not pd and self.training:
+                from wall_x.model.physical_dynamics.forward import empty_pd
+
+                pd = empty_pd(_dev, field_dim=self.action_preprocessor.pd_field_dim)
+
         packing_dp_dummy = bool(
             packing_active
+            and not pd
+            and not pd_enabled
             and torch.distributed.is_available()
             and torch.distributed.is_initialized()
             and torch.distributed.get_world_size() > 1
         )
+        pd_state = None
+        pd_h = None
+        pd_packed_spans = None
+        action_compaction = None
+        self._last_masked_token_compaction = None
+        if pd:
+            from wall_x.model.physical_dynamics.compaction import (
+                enabled_for as _pd_compaction_enabled,
+            )
+            from wall_x.model.physical_dynamics.compaction import (
+                make_plan as _pd_make_compaction,
+            )
+            from wall_x.model.physical_dynamics.forward import (
+                layout_args as _pd_layout_args,
+            )
+            from wall_x.model.physical_dynamics.forward import (
+                pack_action_stream as _pd_pack_action_stream,
+            )
+            from wall_x.model.physical_dynamics.forward import (
+                prepare as _pd_prepare,
+            )
+            from wall_x.model.physical_dynamics.layout import packed_action_spans
+
+            _pd_gen = getattr(self, "_pd_noise_generator", None)
+            pd_h, pd_cond, pd_state = _pd_prepare(
+                self.action_preprocessor,
+                pd,
+                _dev,
+                generator=_pd_gen,
+                pre_state=_pre_pd_state,
+            )
+            pd_layout = _pd_layout_args(pd)
+            if packing_active:
+                action_mask_outer = (
+                    input_ids == self.model.action_token_id_set["action_token_id"]
+                )
+                pd_packed_spans = packed_action_spans(
+                    action_mask_outer,
+                    positional_masks["pack_seq_lens"],
+                    n_rows=pd_h.shape[0],
+                    r_tokens=pd_h.shape[1],
+                    row_valid=pd_layout["row_valid"],
+                )
+                pd_layout["packed_spans"] = pd_packed_spans
+                kwargs["pd_action_embeds"] = _pd_pack_action_stream(
+                    pd_h, pd_packed_spans[2]
+                )
+                kwargs["pd_adarms_cond"] = _pd_pack_action_stream(
+                    pd_cond, pd_packed_spans[2]
+                )
+            else:
+                kwargs["pd_action_embeds"] = pd_h
+                kwargs["pd_adarms_cond"] = pd_cond
+                if _pd_compaction_enabled(
+                    self.config,
+                    training=self.training and kwargs.get("mode", "train") == "train",
+                    labels=labels,
+                    input_ids=input_ids,
+                    packing=packing_active,
+                    interleave_active=interleave.enabled(positional_masks),
+                    history=pixel_values_history is not None,
+                    past_key_values=past_key_values,
+                    cache_position=cache_position,
+                    use_cache=kwargs.get("use_cache", False),
+                    output_hidden_states=kwargs.get("output_hidden_states", False),
+                    output_attentions=kwargs.get("output_attentions", False),
+                ):
+                    action_compaction = _pd_make_compaction(
+                        pd_layout,
+                        input_ids == self.model.action_token_id_set["action_token_id"],
+                        labels,
+                        pd,
+                    )
+                    if action_compaction is not None:
+                        kwargs["pd_action_embeds"] = action_compaction.pack(pd_h)
+                        kwargs["pd_adarms_cond"] = action_compaction.pack(pd_cond)
+                        kwargs["_pd_action_compaction"] = action_compaction
+                        self._last_masked_token_compaction = action_compaction.counts()
+            kwargs["pd_layout"] = pd_layout
+            action_chunk = dof_mask = sample_time = flow_loss_mask = None
+
+        if (
+            getattr(self.config.vla_config, "vlm_token_compaction", True)
+            and self.training
+            and torch.is_grad_enabled()
+            and torch.is_tensor(labels)
+            and labels.ndim == 2
+            and not packing_active
+            and not interleave.enabled(positional_masks)
+        ):
+            _lm_pred = torch.zeros_like(labels, dtype=torch.bool)
+            _lm_pred[:, :-1] = labels[:, 1:] != -100
+            _lm_pred[:, 0] = True
+            kwargs["_vlm_lm_pred_mask"] = _lm_pred
+
         outputs = self.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
@@ -1345,6 +1698,27 @@ class Qwen3_5_VLAForConditionalGeneration(
             num_history_per_image=num_history_per_image,
             **kwargs,
         )
+
+        if action_compaction is not None:
+            outputs.action_embeds = action_compaction.scatter(outputs.action_embeds)
+        if pd_packed_spans is not None:
+            from wall_x.model.physical_dynamics.forward import (
+                unpack_action_stream as _pd_unpack_action_stream,
+            )
+
+            outputs.action_embeds = _pd_unpack_action_stream(
+                outputs.action_embeds,
+                pd_packed_spans[2],
+                n_rows=pd_h.shape[0],
+                r_tokens=pd_h.shape[1],
+            )
+        if pd_state is not None and self.training and input_ids is not None:
+            if resolve_physical_dynamics_config(self.config).masked_token_compaction:
+                from wall_x.model.physical_dynamics.compaction import (
+                    execution_counts as _pd_execution_counts,
+                )
+
+                _pd_execution_counts(self, action_compaction, pd_h, input_ids)
 
         hidden_states = outputs.last_hidden_state
         flow = outputs.flow
@@ -1421,6 +1795,14 @@ class Qwen3_5_VLAForConditionalGeneration(
             )
             logits = self.lm_head(hidden_states[:, slice_indices, :])
 
+        # Evaluate the dummy lm_head graph anchor BEFORE compute_loss / _pd_loss
+        # so lm_head's autograd sequence number precedes action_proj_back / pd_out_R
+        # on BOTH VQA ranks (where logits is computed above) and pure-action ranks
+        # (where logits is None), keeping FSDP2 / DMuon reduce-scatter order aligned.
+        _lm_graph_anchor = None
+        if self.training and logits is None:
+            _lm_graph_anchor = self.lm_head(hidden_states[:, :1, :])
+
         (
             loss,
             cross_entropy_loss,
@@ -1442,7 +1824,73 @@ class Qwen3_5_VLAForConditionalGeneration(
             ar_action_loss_weight=ar_action_loss_weight,
             packing_active=packing_active,
             packing_dummy_active=packing_dp_dummy,
+            pack_sample_dataset_names=kwargs.get("_pack_sample_dataset_names"),
+            cu_seqlens=kwargs.get("cu_seqlens"),
+            pack_seq_lens=(
+                positional_masks.get("pack_seq_lens")
+                if isinstance(positional_masks, dict)
+                else None
+            ),
+            src_tags=_src_tags,
+            v22_plain_arm_w=_plain_arm_w,
         )
+
+        if pd_state is not None:
+            from wall_x.model.physical_dynamics.forward import loss as _pd_loss
+
+            _vc = self.config.vla_config
+            _pd_ds_names = (
+                kwargs.get("_pack_sample_dataset_names")
+                if packing_active
+                else dataset_names
+            )
+            pd_flow, _pd_logs, pd_sum, pd_cnt = _pd_loss(
+                self.action_preprocessor,
+                outputs.action_embeds,
+                pd_state,
+                pd,
+                dataset_names=_pd_ds_names,
+                vla_config=_vc,
+                src_tags=None if packing_active else _src_tags,
+                denoms_override=_pd_denoms,
+            )
+            loss = loss + float(getattr(_vc, "flow_loss_weight", 1.0)) * pd_flow
+            flow_loss = _pd_logs["pd_flow_loss_x"]
+            if isinstance(channel_loss_dict, dict) and isinstance(
+                channel_loss_count_dict, dict
+            ):
+                for k, v in pd_sum.items():
+                    channel_loss_dict[k] = (
+                        channel_loss_dict[k] + v if k in channel_loss_dict else v
+                    )
+                for k, v in pd_cnt.items():
+                    channel_loss_count_dict[k] = (
+                        channel_loss_count_dict[k] + v
+                        if k in channel_loss_count_dict
+                        else v
+                    )
+
+        if (
+            _pd_denoms is not None
+            and cross_entropy_loss is not None
+            and labels is not None
+            and self.should_compute_ar_loss(labels)
+        ):
+            n_ce_full_t = _pd_denoms.get("n_ce_full_t")
+            if n_ce_full_t is not None:
+                n_ce_sub_t = (labels[..., 1:] != -100).sum().to(dtype=torch.float32)
+                ar_w = float(self.config.ar_loss_weight)
+                scale = torch.where(
+                    n_ce_full_t > 0.0,
+                    n_ce_sub_t / n_ce_full_t.clamp(min=1.0),
+                    torch.zeros_like(n_ce_sub_t),
+                )
+                loss = (
+                    loss
+                    + ar_w
+                    * (scale.to(cross_entropy_loss.dtype) - 1.0)
+                    * cross_entropy_loss
+                )
 
         # When there is no cross_entropy_loss (e.g. pure action batches without text labels),
         # hidden_states would not participate in the loss computation, causing parameters in
@@ -1450,8 +1898,8 @@ class Qwen3_5_VLAForConditionalGeneration(
         # Add a dummy loss (0-weighted) to keep those parameters in the computation graph.
         if cross_entropy_loss is None:
             loss = loss + 0.0 * hidden_states.sum()
-        if self.training and logits is None:
-            loss = loss + 0.0 * self.lm_head(hidden_states[:, :1, :]).sum()
+        if _lm_graph_anchor is not None:
+            loss = loss + 0.0 * _lm_graph_anchor.sum()
 
         return Qwen3_5VLAModelOutputWithPast(
             loss=loss,
@@ -1473,19 +1921,12 @@ class Qwen3_5_VLAForConditionalGeneration(
             channel_loss_count_dict=channel_loss_count_dict,
         )
 
-    def rename_vlm_weights_for_vla(self, weights):
-        return weights
-
-    @staticmethod
-    def is_fused(state_dict):
-        return True
-
     def gradient_checkpointing_enable(self, recompute=None):
         """Enable gradient checkpointing (a.k.a. activation recomputation)
         for all decoder layers and vision blocks. Trades ~30-40% extra
         compute for significant memory savings. Method name follows the
         HuggingFace convention so ``DistributionStrategy`` can dispatch
-        uniformly across model families.
+        uniformly across pi0 / qwen / VGA.
 
         ``recompute`` (Qwen35RecomputeConfig | None) refines the plan per
         decoder layer: mode "full" recomputes the whole layer (default),
@@ -1503,17 +1944,6 @@ class Qwen3_5_VLAForConditionalGeneration(
         # only the vision tower, which already used the official API below,
         # was ever recomputed). Route through the official HF API, which
         # walks submodules and arms every GradientCheckpointingLayer.
-        self.model.language_model.gradient_checkpointing_enable()
-        # Vision encoder — covers all Qwen3_5VisionBlock instances
-        if hasattr(self.model.visual, "gradient_checkpointing_enable"):
-            self.model.visual.gradient_checkpointing_enable()
-        else:
-            self.model.visual.gradient_checkpointing = True
-        print(
-            "[GRAD CKPT] Gradient checkpointing enabled for language_model and visual encoder."
-        )
-        if recompute is None:
-            return
         if isinstance(recompute, dict):
             # dataclasses.asdict flattened the plan on its way through
             # build_strategy; rebuild the typed config (revalidates too).
@@ -1522,7 +1952,23 @@ class Qwen3_5_VLAForConditionalGeneration(
             recompute = Qwen35RecomputeConfig.build(
                 recompute, where="distributed.recompute"
             )
-        if not recompute.enable:
+        self.model.language_model.gradient_checkpointing_enable()
+        enable_vision = not (
+            recompute is not None
+            and recompute.enable
+            and not getattr(recompute, "vision", True)
+        )
+        # Vision encoder — covers all Qwen3_5VisionBlock instances
+        if enable_vision:
+            if hasattr(self.model.visual, "gradient_checkpointing_enable"):
+                self.model.visual.gradient_checkpointing_enable()
+            else:
+                self.model.visual.gradient_checkpointing = True
+        print(
+            "[GRAD CKPT] Gradient checkpointing enabled for language_model"
+            + (" and visual encoder." if enable_vision else " (visual skipped).")
+        )
+        if recompute is None or not recompute.enable:
             return
         decoder = getattr(recompute, "decoder", None)
         if decoder is None:
@@ -1542,13 +1988,26 @@ class Qwen3_5_VLAForConditionalGeneration(
             for i in idxs:
                 if not 0 <= i < num_layers:
                     raise ValueError(
-                        f"recompute override layer {i} out of range [0, {num_layers})"
+                        f"recompute override layer {i} out of range "
+                        f"[0, {num_layers})"
                     )
                 if i in assigned:
                     raise ValueError(
-                        f"decoder layer {i} matched by more than one recompute override"
+                        f"decoder layer {i} matched by more than one "
+                        "recompute override"
                     )
                 assigned[i] = override.mode
+
+        recompute_mode = getattr(recompute, "mode", None)
+        if recompute_mode == "block_selective":
+            step = int(getattr(recompute, "every_n_blocks", None) or 2)
+            for i in range(num_layers):
+                if i not in assigned and (i % step != 0):
+                    assigned[i] = "none"
+        elif recompute_mode == "none":
+            for i in range(num_layers):
+                if i not in assigned:
+                    assigned[i] = "none"
 
         def _apply(index, mode):
             # "full" is the armed state set above; the other modes disarm the
@@ -1574,20 +2033,28 @@ class Qwen3_5_VLAForConditionalGeneration(
             f"overrides={by_mode or 'none'}"
         )
 
+    def rename_vlm_weights_for_vla(self, weights):
+        return weights
+
+    @staticmethod
+    def is_fused(state_dict):
+        return True
+
     def convert_to_mix_precision(self):
-        # Mix Precision
         params_to_keep_float32 = []
         for name, _ in self.named_parameters():
             if any(
-                k in name
-                for k in [
-                    "input_layernorm",
-                    "post_attention_layernorm",
-                    "model.norm",
-                    "pos_embed",
-                    "action_preprocessor",
-                    "action_processor",
-                ]
+                (
+                    k in name
+                    for k in [
+                        "input_layernorm",
+                        "post_attention_layernorm",
+                        "model.norm",
+                        "pos_embed",
+                        "action_preprocessor",
+                        "action_processor",
+                    ]
+                )
             ):
                 params_to_keep_float32.append(name)
         for name, param in self.named_parameters():
@@ -1595,129 +2062,3 @@ class Qwen3_5_VLAForConditionalGeneration(
                 param.data = param.data.to(torch.bfloat16)
             if name in params_to_keep_float32:
                 param.data = param.data.to(torch.float32)
-
-    def convert_to_pure_dmuon_mix_precision(self):
-        """Prepare live parameter dtypes before pure DMuon wrapping.
-
-        Pure DMuon keeps fp32 master/storage for trainable dedicated params after
-        ``convert_to_dmuon`` runs. This pre-wrap pass only defines live forward
-        dtypes for ordinary module parameters that are not covered by FSDP2
-        MixedPrecision hooks.
-        """
-
-        params_to_keep_float32 = []
-        for name, _ in self.named_parameters():
-            if any(k in name for k in ["action_preprocessor", "action_processor"]):
-                params_to_keep_float32.append(name)
-        for name, param in self.named_parameters():
-            if name in params_to_keep_float32:
-                param.data = param.data.to(torch.float32)
-            else:
-                param.data = param.data.to(torch.bfloat16)
-
-    def convert_to_fsdp(
-        self,
-        *,
-        mesh,
-        mp_policy,
-        offload_policy=None,
-        reshard_after_forward: bool = True,
-        use_dmuon: bool = False,
-        dmuon_owner_kwargs=None,
-    ):
-        """Wrap with FSDP2: per-decoder-layer + single vision-tower fully_shard
-        with bf16 ``mp_policy``; layernorms and ``action_processor`` leaves get
-        nested fully_shard with fp32 mp_policy to preserve fp32 forward
-        (matching the prior FSDP1 NO_SHARD + fp32_policy layout).
-
-        Inner fp32 wraps must precede outer wraps so the nested policy
-        survives. ``mesh`` and ``mp_policy`` are required (produced by
-        ``FSDPStrategy._build_fsdp2_layout``). Pre-migration FSDP1 hardcoded
-        ``SHARD_GRAD_OP``; the new path honors
-        ``distributed.fsdp.sharding_strategy``, so active runs wanting that
-        throughput should set it to ``shard_grad_op`` explicitly.
-        """
-        from torch.distributed.fsdp import MixedPrecisionPolicy, fully_shard
-
-        if use_dmuon:
-            raise ValueError("Qwen3.5 training currently supports AdamW only")
-
-        fp32_mp = MixedPrecisionPolicy(
-            param_dtype=torch.float32,
-            reduce_dtype=torch.float32,
-            cast_forward_inputs=False,
-        )
-        shard_kwargs = dict(
-            mesh=mesh,
-            mp_policy=mp_policy,
-            reshard_after_forward=reshard_after_forward,
-        )
-        if offload_policy is not None:
-            shard_kwargs["offload_policy"] = offload_policy
-        fp32_shard_kwargs = dict(shard_kwargs, mp_policy=fp32_mp)
-
-        # Layernorm leaves inside decoder layers / vision blocks /
-        # text model.norm — wrap with fp32 BEFORE wrapping their parents.
-        # AdaRMSNorm stays in its decoder layer's bf16 group: its cond is cast to
-        # the activation dtype, matching the pure-DMuon compute layout.
-        for module_name, module in list(self.named_modules()):
-            for child_name, child in list(module.named_children()):
-                if isinstance(child, Qwen3_5AdaptiveRMSNorm):
-                    continue
-                if any(
-                    k in child_name.lower()
-                    for k in ("input_layernorm", "post_attention_layernorm")
-                ) or ("norm" in child_name.lower() and module_name.endswith("model")):
-                    print(
-                        f"[FSDP2] fully_shard fp32 layernorm: {module_name}.{child_name}"
-                    )
-                    fully_shard(child, **fp32_shard_kwargs)
-
-        # action_processor leaves: same fp32 treatment as layernorms.
-        for name, module in list(self.named_modules()):
-            if not any(
-                k in name.lower() for k in ("action_preprocessor", "action_processor")
-            ):
-                continue
-            if any(True for _ in module.children()):
-                continue  # only leaves
-            print(f"[FSDP2] fully_shard fp32 action_processor leaf: {name}")
-            fully_shard(module, **fp32_shard_kwargs)
-
-        # Each text decoder layer: bf16 mp_policy from strategy.
-        if hasattr(self, "model") and hasattr(self.model, "language_model"):
-            for idx, layer in enumerate(self.model.language_model.layers):
-                fully_shard(layer, **shard_kwargs)
-                if idx == 0:
-                    print(
-                        f"[FSDP2] fully_shard model.language_model.layers.* "
-                        f"(bf16, reshard_after_forward={reshard_after_forward})"
-                    )
-
-        # The vision tower is sharded as one unit to avoid per-block all-gather
-        # launch overhead and rank drift observed in the old per-block layout.
-        if hasattr(self, "model") and hasattr(self.model, "visual"):
-            fully_shard(self.model.visual, **shard_kwargs)
-            print("[FSDP2] fully_shard model.visual (bf16)")
-
-        tie_word_embeddings = getattr(self.config, "tie_word_embeddings", False)
-        if not tie_word_embeddings:
-            embed_tokens = getattr(self.model.language_model, "embed_tokens", None)
-            if embed_tokens is not None:
-                fully_shard(embed_tokens, **shard_kwargs)
-                print("[FSDP2] fully_shard model.language_model.embed_tokens (bf16)")
-            if getattr(self, "lm_head", None) is not None:
-                fully_shard(self.lm_head, **shard_kwargs)
-                print("[FSDP2] fully_shard lm_head (bf16)")
-
-        # Root: covers any params not in a nested fully_shard.
-        print("[FSDP2] fully_shard root (bf16)")
-        fully_shard(self, **shard_kwargs)
-        return self
-
-    def convert_to_dmuon(
-        self, *, mesh, reshard_after_forward: bool = False, dmuon_owner_kwargs=None
-    ):
-        raise NotImplementedError(
-            "The Qwen3.5 training bridge supports AdamW with FSDP2; DMuon is not ported."
-        )

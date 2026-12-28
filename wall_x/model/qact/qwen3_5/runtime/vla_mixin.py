@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 import math
+import os
 
 import torch
-import torch.nn as nn
 import torch.utils.checkpoint as cp
-from peft import LoraConfig, get_peft_model
-from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-from torch.distributed.fsdp import MixedPrecision as MP
 from transformers import GenerationMixin
 from transformers.utils import logging
 
@@ -15,10 +12,7 @@ from wall_x.model.qact.qwen3_5.runtime.action.layout import (
     TwoExpertLayout,
     prepare_two_expert_layout,
 )
-from wall_x.model.qact.qwen3_5.runtime.action.moe import (
-    SparseMoeBlock,
-    TokenTypeRouter,
-)
+from wall_x.model.qact.qwen3_5.runtime.action.moe import SparseMoeBlock, TokenTypeRouter
 from wall_x.model.qact.qwen3_5.runtime.action.processor import ActionProcessor
 from wall_x.model.qact.qwen3_5.runtime.ops.attention_mask import (
     pack_block_bounds,
@@ -31,17 +25,12 @@ from wall_x.model.qact.qwen3_5.runtime.ops.attention_mask import (
 )
 from wall_x.utils.constant import is_action_dataset_name
 
+A2L_VQA_DATASET_NAME = "x2_multimodal_from_action_caption"
+
 logger = logging.get_logger(__name__)
 
 
-def _adarms_horizon(config, cond):
-    if isinstance(cond, torch.Tensor) and cond.dim() == 3:
-        return cond.shape[1]
-    return config.action_horizon_flow
-
-
 class ActionModelMixMin:
-    # config: Qwen2_5_VLConfig
     action_preprocessor: ActionProcessor
     router: "TokenTypeRouter"
     moe: "SparseMoeBlock"
@@ -59,7 +48,6 @@ class ActionModelMixMin:
                 normalizer_action, normalizer_propri
             )
         else:
-            # WARNING: normalizer cannot be set when action_preprocessor is missing
             logger.warning(
                 "ActionModelMixMin.set_normalizer is called but action_preprocessor is not set"
             )
@@ -91,8 +79,8 @@ class ActionModelMixMin:
         hidden_states,
         token_types,
         adarms_conds,
-        norms,  # list of norm layers (expert-wise)
-        norm,  # shared norm if not norm_moe
+        norms,
+        norm,
         action_starts=None,
         action_ends=None,
         expert_segments=None,
@@ -105,20 +93,12 @@ class ActionModelMixMin:
         Only activation math is recomputed. No GEMM is recomputed.
         Safe for FSDP (use_reentrant=False).
         """
-
         gate = None
         gate_mask = None
-
-        # -------------------------
-        # Case 1: norm_moe=True (expert-wise norm)
-        # -------------------------
         if self.config.norm_moe:
-            # ---------------------------------------------------------
-            # Case 1A: mot_opt=True (segments assigned by fixed LLM/action layout)
-            # ---------------------------------------------------------
             if self.config.mot_opt:
                 new_hidden_states = torch.zeros_like(hidden_states)
-                batch_size, seq_length = token_types.shape
+                (batch_size, seq_length) = token_types.shape
                 if two_expert_layout is None:
                     two_expert_layout = prepare_two_expert_layout(
                         token_types,
@@ -129,40 +109,31 @@ class ActionModelMixMin:
                         device=hidden_states.device,
                     )
                 expert_segments = two_expert_layout.expert_segments
-
                 for expert_idx, expert_norm in enumerate(norms):
-                    start, end = expert_segments[expert_idx]
+                    (start, end) = expert_segments[expert_idx]
                     if start == end:
                         continue
-
                     dim_input = self.config.dim_inputs[expert_idx]
-                    selected = hidden_states[start:end]  # [K, D]
-
-                    # ====== reshape if adarms on flow expert ======
+                    selected = hidden_states[start:end]
                     if self.config.use_adarms and expert_idx == 1:
                         action_horizon = _adarms_horizon(
                             self.config, adarms_conds[expert_idx]
                         )
-                        selected = selected.view(
-                            -1,
-                            action_horizon,
-                            selected.shape[-1],
-                        )
+                        selected = selected.view(-1, action_horizon, selected.shape[-1])
                         input_slice = selected[:, :, :dim_input]
                         cond = adarms_conds[expert_idx]
                     else:
                         input_slice = selected[:, :dim_input]
                         cond = adarms_conds[expert_idx]
-
                     if use_selective_recompute:
 
                         def norm_chunk(t_x, t_cond, expert_norm=expert_norm):
                             if t_cond is None or (
                                 isinstance(t_cond, torch.Tensor) and t_cond.numel() == 0
                             ):
-                                out, _ = expert_norm(t_x)
+                                (out, _) = expert_norm(t_x)
                             else:
-                                out, _ = expert_norm(t_x, t_cond)
+                                (out, _) = expert_norm(t_x, t_cond)
                             return out
 
                         cond_for_cp = (
@@ -171,64 +142,45 @@ class ActionModelMixMin:
                             else torch.empty(0, device=input_slice.device)
                         )
                         processed = cp.checkpoint(
-                            norm_chunk,
-                            input_slice,
-                            cond_for_cp,
-                            use_reentrant=False,
+                            norm_chunk, input_slice, cond_for_cp, use_reentrant=False
                         )
                     else:
-                        processed, gate = expert_norm(input_slice, cond)
-
-                    # reshape back if needed
+                        (processed, gate) = expert_norm(input_slice, cond)
                     if self.config.use_adarms and expert_idx == 1:
                         processed = processed.view(-1, dim_input)
-
                     new_hidden_states[start:end, :dim_input] = processed.to(
                         hidden_states.dtype
                     )
-
                 hidden_states = new_hidden_states
-
-            # ---------------------------------------------------------
-            # Case 1B: mot_opt=False (token-level mask)
-            # ---------------------------------------------------------
             else:
                 new_hidden_states = torch.zeros_like(hidden_states)
-                B, S, D = hidden_states.shape
-
+                (B, S, D) = hidden_states.shape
                 for expert_idx, expert_norm in enumerate(norms):
                     mask = token_types == expert_idx
                     if mask.sum() == 0:
                         continue
-
                     dim_input = self.config.dim_inputs[expert_idx]
-                    selected = hidden_states[mask]  # [K, D]
-
+                    selected = hidden_states[mask]
                     if self.config.use_adarms and expert_idx == 1:
                         action_horizon = _adarms_horizon(
                             self.config, adarms_conds[expert_idx]
                         )
                         gate_mask = mask
-                        selected = selected.view(
-                            -1,
-                            action_horizon,
-                            selected.shape[-1],
-                        )
+                        selected = selected.view(-1, action_horizon, selected.shape[-1])
                         input_slice = selected[:, :, :dim_input]
                         cond = adarms_conds[expert_idx]
                     else:
                         input_slice = selected[:, :dim_input]
                         cond = adarms_conds[expert_idx]
-
                     if use_selective_recompute:
 
                         def norm_chunk(t_x, t_cond, expert_norm=expert_norm):
                             if t_cond is None or (
                                 isinstance(t_cond, torch.Tensor) and t_cond.numel() == 0
                             ):
-                                out, _ = expert_norm(t_x)
+                                (out, _) = expert_norm(t_x)
                             else:
-                                out, _ = expert_norm(t_x, t_cond)
+                                (out, _) = expert_norm(t_x, t_cond)
                             return out
 
                         cond_for_cp = (
@@ -236,48 +188,32 @@ class ActionModelMixMin:
                             if cond is not None
                             else torch.empty(0, device=input_slice.device)
                         )
-
                         processed = cp.checkpoint(
-                            norm_chunk,
-                            input_slice,
-                            cond_for_cp,
-                            use_reentrant=False,
+                            norm_chunk, input_slice, cond_for_cp, use_reentrant=False
                         )
                     else:
-                        processed, gate = expert_norm(input_slice, cond)
-
+                        (processed, gate) = expert_norm(input_slice, cond)
                     if self.config.use_adarms and expert_idx == 1:
                         processed = processed.view(-1, dim_input)
-
-                    # scatter back
-                    b_id, s_id = torch.where(mask)
+                    (b_id, s_id) = torch.where(mask)
                     new_hidden_states[b_id, s_id, :dim_input] = processed.to(
                         hidden_states.dtype
                     )
-
                 hidden_states = new_hidden_states
-
-        # -------------------------
-        # Case 2: norm_moe=False (single LN)
-        # -------------------------
         else:
 
             def norm_chunk_shared(t_x, dummy, norm_module=norm):
-                out, _ = norm_module(t_x)
+                (out, _) = norm_module(t_x)
                 return out
 
             if use_selective_recompute:
                 dummy = torch.empty(0, device=hidden_states.device)
                 hidden_states = cp.checkpoint(
-                    norm_chunk_shared,
-                    hidden_states,
-                    dummy,
-                    use_reentrant=False,
+                    norm_chunk_shared, hidden_states, dummy, use_reentrant=False
                 )
             else:
-                hidden_states, gate = norm(hidden_states)
-
-        return hidden_states, gate, gate_mask
+                (hidden_states, gate) = norm(hidden_states)
+        return (hidden_states, gate, gate_mask)
 
     def _gated_residual(
         self,
@@ -307,16 +243,14 @@ class ActionModelMixMin:
             return x if x is not None else y
         if gate is None:
             return x + y
-
         new_y = y.clone()
         if self.config.mot_opt:
             if two_expert_layout is None:
                 if token_types is None:
                     raise ValueError(
-                        "token_types or two_expert_layout must be provided for "
-                        "mot_opt gated residual"
+                        "token_types or two_expert_layout must be provided for mot_opt gated residual"
                     )
-                batch_size, seq_length = token_types.shape
+                (batch_size, seq_length) = token_types.shape
                 two_expert_layout = prepare_two_expert_layout(
                     token_types,
                     batch_size=batch_size,
@@ -325,20 +259,19 @@ class ActionModelMixMin:
                     action_ends=action_ends,
                     device=y.device,
                 )
-            _, action_segment = two_expert_layout.expert_segments
-            start, end = action_segment
+            (_, action_segment) = two_expert_layout.expert_segments
+            (start, end) = action_segment
             selected_y = y[start:end]
         else:
             if token_types is None:
                 raise ValueError("token_types must be provided for gated residual")
             action_mask = token_types == 1
             selected_y = y[action_mask]
-
-        # ours (align_cw): dynamic action horizon — use gate's horizon dim when the
-        # gate is 3-D with horizon>1, else fall back to the static action_horizon_flow.
         action_horizon = (
             gate.shape[1]
-            if isinstance(gate, torch.Tensor) and gate.dim() == 3 and gate.shape[1] > 1
+            if isinstance(gate, torch.Tensor)
+            and gate.dim() == 3
+            and (gate.shape[1] > 1)
             else self.config.action_horizon_flow
         )
         selected_y = selected_y.view(-1, action_horizon, selected_y.shape[-1])[
@@ -350,7 +283,6 @@ class ActionModelMixMin:
             new_y[start:end, : self.config.dim_inputs[1]] = selected_y
         else:
             new_y[action_mask, : self.config.dim_inputs[1]] = selected_y
-
         return x + new_y
 
     def scatter_proprioception_embeddings(
@@ -359,7 +291,7 @@ class ActionModelMixMin:
         use_state_string_representation = getattr(
             self.config, "use_state_string_representation", False
         )
-        if proprioception is not None and not use_state_string_representation:
+        if proprioception is not None and (not use_state_string_representation):
             proprioception = proprioception.to(inputs_embeds.device).to(
                 inputs_embeds.dtype
             )
@@ -376,14 +308,12 @@ class ActionModelMixMin:
             mask_unsqueezed = mask.unsqueeze(-1)
             mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
             proprioception_mask = mask_expanded.to(inputs_embeds.device)
-
             proprioception = proprioception.to(
                 inputs_embeds.device, inputs_embeds.dtype
             )
             inputs_embeds = inputs_embeds.masked_scatter(
                 proprioception_mask, proprioception
             )
-
         return inputs_embeds
 
     def scatter_flow_action_embeddings(
@@ -396,25 +326,23 @@ class ActionModelMixMin:
         dof_mask,
     ):
         if not self.config.use_flow_action_expert:
-            return inputs_embeds, None, None
-        adarms_cond, flow = None, None
+            return (inputs_embeds, None, None)
+        (adarms_cond, flow) = (None, None)
         if action_chunk is not None:
             action_chunk = action_chunk.to(inputs_embeds.device)
             dof_mask = dof_mask.to(inputs_embeds.device)
-            noisy_action_emb, flow, adarms_cond = self.action_preprocessor(
+            (noisy_action_emb, flow, adarms_cond) = self.action_preprocessor(
                 action_chunk, dataset_names, sample_time, dof_mask
             )
             mask = input_ids == self.action_token_id_set["action_token_id"]
             mask_unsqueezed = mask.unsqueeze(-1)
             mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
             action_mask = mask_expanded.to(inputs_embeds.device)
-
             noisy_action_emb = noisy_action_emb.to(
                 inputs_embeds.device, inputs_embeds.dtype
             )
             inputs_embeds = inputs_embeds.masked_scatter(action_mask, noisy_action_emb)
-
-        return inputs_embeds, flow, adarms_cond
+        return (inputs_embeds, flow, adarms_cond)
 
     @staticmethod
     def _update_position_ids(
@@ -433,7 +361,7 @@ class ActionModelMixMin:
             reference = (
                 moe_token_types if moe_token_types is not None else attention_mask
             )
-            starts, ends = pack_block_bounds(
+            (starts, ends) = pack_block_bounds(
                 pack_seq_lens, reference.shape[1], reference.device
             )
             return update_joint_attention_mask_2d_packed(
@@ -463,7 +391,7 @@ class ActionModelMixMin:
         pack_seq_lens=None,
     ):
         if pack_seq_lens is not None:
-            starts, ends = pack_block_bounds(pack_seq_lens, seq_len, device)
+            (starts, ends) = pack_block_bounds(pack_seq_lens, seq_len, device)
             return update_joint_attention_flash_mask_packed(
                 attention_mask,
                 moe_token_types,
@@ -491,168 +419,33 @@ class ActionModelMixMin:
 class ActionGenerationMixin(GenerationMixin):
     action_preprocessor: ActionProcessor
 
-    def should_compute_ar_loss(self, labels) -> bool:
-        """Return whether this batch should materialize AR logits and CE loss."""
-        return (
-            labels is not None
-            and float(getattr(self.config, "ar_loss_weight", 1.0)) != 0.0
-        )
-
     def to_bfloat16_for_selected_params(self, fsdp_plugin=None, accelerator=None):
-        """
-        Keep selected model parameters in float32 and cast the rest to bfloat16.
-        - If fsdp_plugin exists, use FSDP v1 mixed_precision wrapping.
-        - Otherwise, modify parameter dtypes directly.
-        """
-
-        def _assign_child(root_module, dotted_name: str, new_child):
-            parts = dotted_name.split(".")
-            parent = root_module
-            for p in parts[:-1]:
-                parent = getattr(parent, p)
-            setattr(parent, parts[-1], new_child)
-
-        if fsdp_plugin:
-            fsdp_version = getattr(fsdp_plugin, "fsdp_version", None)
-            if fsdp_version != 1:
-                raise RuntimeError("Only FSDP v1 (fsdp_version=1) is supported.")
-
-            device = getattr(
-                accelerator, "device", torch.device("cuda", torch.cuda.current_device())
-            )
-            if isinstance(device, torch.device) and device.type == "cuda":
-                if device.index is not None:
-                    torch.cuda.set_device(device.index)
-            device_id = device.index
-
-            # Move the model to the target device first
-            self = self.to(device)
-
-            # Define the mixed precision policy
-            bf16_policy = MP(
-                param_dtype=torch.bfloat16,
-                reduce_dtype=torch.float32,
-                buffer_dtype=torch.bfloat16,
-                cast_forward_inputs=False,
-                cast_root_forward_inputs=False,
-            )
-
-            fp32_policy = MP(
-                param_dtype=torch.float32,
-                reduce_dtype=torch.float32,
-                buffer_dtype=torch.float32,
-                cast_forward_inputs=False,
-                cast_root_forward_inputs=False,
-            )
-
-            from wall_x.model.qact.qwen2_5.modeling_qwen2_5_vl import (
-                Qwen2_5_VLVisionBlock,
-            )
-            from wall_x.model.qact.qwen2_5.modeling_qwen2_5_vl_act import (
-                Qwen2_5_VLDecoderLayer_with_MoE,
-            )
-
-            target_classes = (
-                Qwen2_5_VLDecoderLayer_with_MoE,
-                Qwen2_5_VLVisionBlock,
-            )
-
-            # Step 1️⃣: Find top-level ActionProcessor modules and wrap them separately with FSDP (FP32)
-            for name, module in list(self.named_modules()):
-                if isinstance(module, nn.Module) and any(
-                    k in name.lower()
-                    for k in [
-                        "input_layernorm",
-                        "post_attention_layernorm",
-                        "model.norm",
-                        "pos_embed",
-                        "action_preprocessor",
-                    ]
-                ):
-                    if any(
-                        True for _ in module.children()
-                    ):  # Wrap only leaves to avoid parent-child duplication
-                        continue
-                    if getattr(module, "_fsdp_wrapped", False):
-                        continue
-
-                    logger.info("[FSDP v1] wrapping module in FP32: %s", name)
-                    wrapped = FSDP(
-                        module,
-                        mixed_precision=fp32_policy,
-                        sharding_strategy=torch.distributed.fsdp.ShardingStrategy.SHARD_GRAD_OP,
-                        backward_prefetch="BACKWARD_PRE",
-                        device_id=device_id,
-                        use_orig_params=True,
-                    )
-                    _assign_child(self, name, wrapped)
-                    setattr(wrapped, "_fsdp_wrapped", True)
-
-            for name, module in list(self.named_modules()):
-                if isinstance(module, target_classes):
-                    if getattr(module, "_fsdp_wrapped", False):
-                        continue
-
-                    logger.info("[FSDP v1] wrapping module in BF16: %s", name)
-                    wrapped = FSDP(
-                        module,
-                        mixed_precision=bf16_policy,
-                        sharding_strategy=torch.distributed.fsdp.ShardingStrategy.SHARD_GRAD_OP,
-                        backward_prefetch="BACKWARD_PRE",
-                        device_id=device_id,
-                        use_orig_params=True,
-                    )
-                    _assign_child(self, name, wrapped)
-                    setattr(wrapped, "_fsdp_wrapped", True)
-
-            # Step 2️⃣: Wrap the outer module with FSDP using the BF16 policy
-            logger.info("[FSDP v1] wrapping root model with bf16 mixed precision...")
-            self = FSDP(
-                self,
-                mixed_precision=bf16_policy,
-                sharding_strategy=torch.distributed.fsdp.ShardingStrategy.SHARD_GRAD_OP,
-                backward_prefetch="BACKWARD_PRE",
-                device_id=device_id,
-                use_orig_params=True,
-            )
-
-            return self
-
-        # ----------------- Non-FSDP path -----------------
-        else:
-            logger.info("Running manual dtype conversion (no FSDP).")
-            params_to_keep_float32 = []
-            for name, _ in self.named_parameters():
-                if any(
+        for name, param in self.named_parameters():
+            if any(
+                (
                     k in name
-                    for k in [
+                    for k in (
                         "input_layernorm",
                         "post_attention_layernorm",
                         "model.norm",
                         "pos_embed",
                         "action_preprocessor",
                         "action_processor",
-                    ]
-                ):
-                    params_to_keep_float32.append(name)
-
-            for name, param in self.named_parameters():
-                if name not in params_to_keep_float32:
-                    param.data = param.data.to(torch.bfloat16)
-                if name in params_to_keep_float32:
-                    param.data = param.data.to(torch.float32)
-
-            return self
+                    )
+                )
+            ):
+                param.data = param.data.to(torch.float32)
+            else:
+                param.data = param.data.to(torch.bfloat16)
+        return self
 
     def define_action_token_id(self):
-        # Get the action token list through tokenizer_mixin; compatible with pure flow mode
         if self.processor is not None:
             action_token_list = []
             if self.tokenizer_mixin is not None:
                 action_token_list = self.tokenizer_mixin.get_action_token_list(
                     self.processor
                 )
-
             action_token_id = self.processor.tokenizer.convert_tokens_to_ids(
                 "<|action|>"
             )
@@ -665,21 +458,82 @@ class ActionGenerationMixin(GenerationMixin):
                 "action_token_id": action_token_id,
             }
 
-    def add_lora(
-        self, r=8, lora_alpha=32, target_modules=["q_proj", "v_proj"], lora_dropout=0.1
-    ):
-        """Add LoRA adapters"""
-        config = LoraConfig(
-            r=r,
-            lora_alpha=lora_alpha,
-            target_modules=target_modules,
-            lora_dropout=lora_dropout,
-            bias="none",
-            task_type="CAUSAL_LM",
+    def should_compute_ar_loss(self, labels) -> bool:
+        """Return whether this batch should materialize AR logits and CE loss."""
+        return (
+            labels is not None
+            and float(getattr(self.config, "ar_loss_weight", 1.0)) != 0.0
         )
-        self.model = get_peft_model(self.model, config)
-        # Log trainable parameter information
-        self.model.print_trainable_parameters()
+
+    @staticmethod
+    def _weighted_ar_ce_loss(
+        valid_ce: torch.Tensor,
+        token_is_action: torch.Tensor,
+        ar_action_loss_weight: float,
+        ar_reduction_mode: str = "separate_mean",
+    ) -> torch.Tensor:
+        """Compute weighted CE across multimodal and AR-action tokens.
+
+        ``separate_mean`` (default): averages multimodal/VQA and AR-action tokens
+        within their own subsets (``mm_ce + ar_action_loss_weight * act_ce``).
+        ``same_pool`` (TR-062 165k aligned): averages ``valid_ce * w`` over one
+        joint token pool of all valid AR tokens.
+        """
+        token_is_action = token_is_action.to(device=valid_ce.device, dtype=torch.bool)
+        if ar_reduction_mode == "same_pool":
+            if valid_ce.numel() == 0:
+                return valid_ce.sum() * 0.0
+            w = torch.where(
+                token_is_action,
+                valid_ce.new_full((), float(ar_action_loss_weight)),
+                valid_ce.new_ones(()),
+            )
+            return (valid_ce * w).mean()
+        if ar_reduction_mode != "separate_mean":
+            raise ValueError(
+                f"Unsupported ar_reduction_mode={ar_reduction_mode!r}; "
+                "expected separate_mean or same_pool"
+            )
+        mm_mask = ~token_is_action
+        has_mm = bool(mm_mask.any())
+        has_act = bool(token_is_action.any())
+        zero_anchor = valid_ce.sum() * 0.0
+        if not has_mm and not has_act:
+            return zero_anchor
+        mm_ce = valid_ce[mm_mask].mean() if has_mm else zero_anchor
+        if not has_act or ar_action_loss_weight == 0.0:
+            return mm_ce + zero_anchor
+        act_ce = valid_ce[token_is_action].mean()
+        return mm_ce + ar_action_loss_weight * act_ce
+
+    @staticmethod
+    def _resolve_packed_cu_seqlens(cu_seqlens, pack_seq_lens, device) -> torch.Tensor:
+        if cu_seqlens is not None:
+            cu = (
+                cu_seqlens.to(device=device, dtype=torch.long).reshape(-1)
+                if torch.is_tensor(cu_seqlens)
+                else torch.tensor(list(cu_seqlens), device=device, dtype=torch.long)
+            )
+            if cu.numel() < 2:
+                raise ValueError(
+                    f"Packed cu_seqlens must contain at least 2 bounds, got {cu.tolist()}"
+                )
+            return cu
+        if pack_seq_lens is None:
+            raise ValueError(
+                "Packed ar_action_loss_weight requires cu_seqlens or pack_seq_lens"
+            )
+        if torch.is_tensor(pack_seq_lens):
+            raw = pack_seq_lens.detach().cpu().tolist()
+        else:
+            raw = list(pack_seq_lens)
+        if len(raw) == 1 and isinstance(raw[0], (list, tuple)):
+            raw = list(raw[0])
+        lengths = [int(v) for v in raw if int(v) > 0]
+        if not lengths:
+            raise ValueError("Packed pack_seq_lens has no positive segment lengths")
+        len_tensor = torch.tensor(lengths, device=device, dtype=torch.long)
+        return torch.cat((len_tensor.new_zeros(1), len_tensor.cumsum(0)), dim=0)
 
     def compute_loss(
         self,
@@ -697,33 +551,131 @@ class ActionGenerationMixin(GenerationMixin):
         ar_action_loss_weight=None,
         packing_active=False,
         packing_dummy_active=False,
+        pack_sample_dataset_names=None,
+        cu_seqlens=None,
+        pack_seq_lens=None,
+        src_tags=None,
+        v22_plain_arm_w=None,
         **kwargs,
     ):
         if input_ids is not None:
             batch_size, seq_length = input_ids.shape
 
+        if src_tags is None:
+            src_tags = kwargs.pop("_v23_6_src_tags", None)
+        if (
+            isinstance(src_tags, list)
+            and isinstance(dataset_names, list)
+            and len(src_tags) == len(dataset_names)
+            and any(src_tags)
+        ):
+            dataset_names = [
+                (
+                    st
+                    if (
+                        st
+                        and dn
+                        in (
+                            "ex_normal",
+                            "robotwin30_arx5",
+                            "rd_normal",
+                            "desktop_flexiv",
+                        )
+                    )
+                    else dn
+                )
+                for dn, st in zip(dataset_names, src_tags)
+            ]
+
+        vla_cfg = getattr(self.config, "vla_config", self.config)
+        if isinstance(vla_cfg, dict):
+            a2l_ce_weight = float(vla_cfg.get("a2l_vqa_ce_weight", 1.0))
+            ar_reduction_mode = str(
+                vla_cfg.get(
+                    "ar_reduction_mode",
+                    getattr(self.config, "ar_reduction_mode", "separate_mean"),
+                )
+                or "separate_mean"
+            )
+        else:
+            a2l_ce_weight = float(getattr(vla_cfg, "a2l_vqa_ce_weight", 1.0))
+            ar_reduction_mode = str(
+                getattr(
+                    vla_cfg,
+                    "ar_reduction_mode",
+                    getattr(self.config, "ar_reduction_mode", "separate_mean"),
+                )
+                or "separate_mean"
+            )
+        if ar_reduction_mode not in ("separate_mean", "same_pool"):
+            raise ValueError(
+                f"Unsupported ar_reduction_mode={ar_reduction_mode!r}; "
+                "expected separate_mean or same_pool"
+            )
+        if a2l_ce_weight == 1.0:
+            env_a2l = os.environ.get("V22_A2L_VQA_CE_WEIGHT", "").strip()
+            if env_a2l:
+                a2l_ce_weight = float(env_a2l)
+
         loss = 0
         cross_entropy_loss, flow_loss = None, None
 
-        if packing_active and ar_action_loss_weight is not None:
-            raise ValueError(
-                "Packed training does not support ar_action_loss_weight yet"
+        packed_ar_names = None
+        packed_cu = None
+        if packing_active and (
+            ar_action_loss_weight is not None or a2l_ce_weight != 1.0
+        ):
+            packed_ar_names = (
+                pack_sample_dataset_names
+                if pack_sample_dataset_names is not None
+                else dataset_names
             )
+            if pack_seq_lens is None and isinstance(
+                kwargs.get("positional_masks"), dict
+            ):
+                pack_seq_lens = kwargs["positional_masks"].get("pack_seq_lens")
+            if packed_ar_names is not None and (
+                cu_seqlens is not None or pack_seq_lens is not None
+            ):
+                packed_cu = self._resolve_packed_cu_seqlens(
+                    cu_seqlens, pack_seq_lens, hidden_states.device
+                )
         if ar_action_loss_weight is not None:
             ar_action_loss_weight = float(ar_action_loss_weight)
             if not math.isfinite(ar_action_loss_weight) or ar_action_loss_weight < 0.0:
                 raise ValueError(
                     "ar_action_loss_weight must be a finite non-negative number"
                 )
-            if dataset_names is None:
-                raise ValueError(
-                    "dataset_names is required when ar_action_loss_weight is configured"
-                )
-            if len(dataset_names) != batch_size:
-                raise ValueError(
-                    "dataset_names length must match the batch size when AR action "
-                    "loss weight is configured"
-                )
+            if packing_active:
+                if batch_size != 1:
+                    raise ValueError(
+                        "Packed ar_action_loss_weight requires batch_size == 1"
+                    )
+                if packed_ar_names is None:
+                    raise ValueError(
+                        "_pack_sample_dataset_names (or dataset_names) is required "
+                        "when ar_action_loss_weight is configured with packing"
+                    )
+                if packed_cu is None:
+                    packed_cu = self._resolve_packed_cu_seqlens(
+                        cu_seqlens, pack_seq_lens, hidden_states.device
+                    )
+                if len(packed_ar_names) != int(packed_cu.numel()) - 1:
+                    raise ValueError(
+                        "Packed sample dataset_names length must match packed segment "
+                        f"count: len(names)={len(packed_ar_names)} vs "
+                        f"segments={int(packed_cu.numel()) - 1}"
+                    )
+            else:
+                if dataset_names is None:
+                    raise ValueError(
+                        "dataset_names is required when ar_action_loss_weight is configured"
+                    )
+                if len(dataset_names) != batch_size:
+                    raise ValueError(
+                        "dataset_names length must match the batch size when AR action "
+                        "loss weight is configured"
+                    )
 
         if dataset_names is not None and not packing_active:
             unique_datasets_name = list(set(dataset_names))
@@ -766,24 +718,86 @@ class ActionGenerationMixin(GenerationMixin):
                         .expand_as(_lm_loss_mask)
                     )
                     loss_batch_idx = batch_idx[_lm_loss_mask]  # [N_loss]
-                    if ar_action_loss_weight is None or ar_action_loss_weight == 1.0:
+                    packed_seg_idx = None
+                    if (
+                        packing_active
+                        and packed_cu is not None
+                        and packed_ar_names is not None
+                        and len(packed_ar_names) == int(packed_cu.numel()) - 1
+                    ):
+                        target_pos = (
+                            torch.arange(
+                                1,
+                                seq_length,
+                                device=_lm_loss_mask.device,
+                                dtype=torch.long,
+                            )
+                            .unsqueeze(0)
+                            .expand_as(_lm_loss_mask)[_lm_loss_mask]
+                        )
+                        packed_seg_idx = torch.bucketize(
+                            target_pos,
+                            packed_cu[1:-1].to(device=target_pos.device),
+                            right=True,
+                        )
+                    if a2l_ce_weight != 1.0:
+                        if (
+                            packed_seg_idx is not None
+                            and A2L_VQA_DATASET_NAME in packed_ar_names
+                        ):
+                            is_a2l_tok = torch.tensor(
+                                [n == A2L_VQA_DATASET_NAME for n in packed_ar_names],
+                                device=_cross_entropy_loss.device,
+                                dtype=torch.bool,
+                            )[packed_seg_idx.to(_cross_entropy_loss.device)]
+                            _cross_entropy_loss = torch.where(
+                                is_a2l_tok,
+                                _cross_entropy_loss * a2l_ce_weight,
+                                _cross_entropy_loss,
+                            )
+                        elif (
+                            isinstance(dataset_names, list)
+                            and len(dataset_names) == batch_size
+                            and A2L_VQA_DATASET_NAME in dataset_names
+                        ):
+                            is_a2l_tok = torch.tensor(
+                                [n == A2L_VQA_DATASET_NAME for n in dataset_names],
+                                device=_cross_entropy_loss.device,
+                                dtype=torch.bool,
+                            )[loss_batch_idx.to(_cross_entropy_loss.device)]
+                            _cross_entropy_loss = torch.where(
+                                is_a2l_tok,
+                                _cross_entropy_loss * a2l_ce_weight,
+                                _cross_entropy_loss,
+                            )
+                    if ar_action_loss_weight is None:
                         cross_entropy_loss = _cross_entropy_loss.mean()
+                    elif packing_active:
+                        action_sample_mask = torch.tensor(
+                            [is_action_dataset_name(name) for name in packed_ar_names],
+                            device=_lm_loss_mask.device,
+                            dtype=torch.bool,
+                        )
+                        token_is_action = action_sample_mask[packed_seg_idx]
+                        cross_entropy_loss = self._weighted_ar_ce_loss(
+                            _cross_entropy_loss,
+                            token_is_action,
+                            ar_action_loss_weight,
+                            ar_reduction_mode=ar_reduction_mode,
+                        )
                     else:
                         action_sample_mask = torch.tensor(
                             [is_action_dataset_name(name) for name in dataset_names],
                             device=_lm_loss_mask.device,
                             dtype=torch.bool,
                         )
-                        token_weights = torch.where(
-                            action_sample_mask[loss_batch_idx],
+                        token_is_action = action_sample_mask[loss_batch_idx]
+                        cross_entropy_loss = self._weighted_ar_ce_loss(
+                            _cross_entropy_loss,
+                            token_is_action,
                             ar_action_loss_weight,
-                            1.0,
-                        ).to(
-                            device=shift_logits.device, dtype=_cross_entropy_loss.dtype
+                            ar_reduction_mode=ar_reduction_mode,
                         )
-                        cross_entropy_loss = (
-                            _cross_entropy_loss * token_weights
-                        ).mean()
 
                     # compute channel loss
                     if unique_datasets_name is not None:
@@ -812,10 +826,75 @@ class ActionGenerationMixin(GenerationMixin):
                 shift_labels = shift_labels.to(shift_logits.device)
                 non_ignored_mask = shift_labels != -100
                 _cross_entropy_loss = self.loss_fct(shift_logits, shift_labels)
+                packed_seg_idx_fb = None
+                if (
+                    non_ignored_mask.any()
+                    and packing_active
+                    and packed_cu is not None
+                    and packed_ar_names is not None
+                    and len(packed_ar_names) == int(packed_cu.numel()) - 1
+                ):
+                    target_pos_fb = torch.arange(
+                        1, seq_length, device=shift_logits.device, dtype=torch.long
+                    )[non_ignored_mask]
+                    packed_seg_idx_fb = torch.bucketize(
+                        target_pos_fb,
+                        packed_cu[1:-1].to(device=target_pos_fb.device),
+                        right=True,
+                    )
+                if (
+                    a2l_ce_weight != 1.0
+                    and not packing_active
+                    and isinstance(dataset_names, list)
+                    and len(dataset_names) == batch_size
+                    and A2L_VQA_DATASET_NAME in dataset_names
+                ):
+                    is_a2l_flat = (
+                        torch.tensor(
+                            [n == A2L_VQA_DATASET_NAME for n in dataset_names],
+                            device=_cross_entropy_loss.device,
+                            dtype=torch.bool,
+                        )
+                        .unsqueeze(1)
+                        .expand(batch_size, seq_length - 1)
+                        .reshape(-1)
+                    )
+                    _cross_entropy_loss = torch.where(
+                        is_a2l_flat,
+                        _cross_entropy_loss * a2l_ce_weight,
+                        _cross_entropy_loss,
+                    )
                 if non_ignored_mask.any():
                     valid_ce = _cross_entropy_loss[non_ignored_mask]
-                    if ar_action_loss_weight is None or ar_action_loss_weight == 1.0:
+                    if (
+                        a2l_ce_weight != 1.0
+                        and packing_active
+                        and packed_seg_idx_fb is not None
+                        and A2L_VQA_DATASET_NAME in packed_ar_names
+                    ):
+                        is_a2l_fb = torch.tensor(
+                            [n == A2L_VQA_DATASET_NAME for n in packed_ar_names],
+                            device=valid_ce.device,
+                            dtype=torch.bool,
+                        )[packed_seg_idx_fb.to(valid_ce.device)]
+                        valid_ce = torch.where(
+                            is_a2l_fb, valid_ce * a2l_ce_weight, valid_ce
+                        )
+                    if ar_action_loss_weight is None:
                         cross_entropy_loss = valid_ce.mean()
+                    elif packing_active:
+                        action_sample_mask = torch.tensor(
+                            [is_action_dataset_name(name) for name in packed_ar_names],
+                            device=shift_logits.device,
+                            dtype=torch.bool,
+                        )
+                        token_is_action = action_sample_mask[packed_seg_idx_fb]
+                        cross_entropy_loss = self._weighted_ar_ce_loss(
+                            valid_ce,
+                            token_is_action,
+                            ar_action_loss_weight,
+                            ar_reduction_mode=ar_reduction_mode,
+                        )
                     else:
                         action_sample_mask = torch.tensor(
                             [is_action_dataset_name(name) for name in dataset_names],
@@ -827,12 +906,12 @@ class ActionGenerationMixin(GenerationMixin):
                             .expand(batch_size, seq_length - 1)
                             .reshape(-1)[non_ignored_mask]
                         )
-                        token_weights = torch.where(
+                        cross_entropy_loss = self._weighted_ar_ce_loss(
+                            valid_ce,
                             token_is_action,
                             ar_action_loss_weight,
-                            1.0,
-                        ).to(dtype=valid_ce.dtype)
-                        cross_entropy_loss = (valid_ce * token_weights).mean()
+                            ar_reduction_mode=ar_reduction_mode,
+                        )
                 else:
                     cross_entropy_loss = torch.tensor(0.0, device=shift_logits.device)
 
@@ -861,7 +940,7 @@ class ActionGenerationMixin(GenerationMixin):
                 with torch.no_grad():
                     cross_entropy_loss.detach()
 
-            # compute action token accuracy (computed uniformly through tokenizer_mixin)
+            # compute action token accuracy（computed uniformly through tokenizer_mixin）
             # if self.tokenizer_mixin is not None and self.action_mapper is not None:
             #     accuracy_dict = self.tokenizer_mixin.compute_accuracy(
             #         logits, labels, self.action_mapper, self.action_token_id_set
@@ -871,7 +950,7 @@ class ActionGenerationMixin(GenerationMixin):
         if action_chunk is not None:
             action_mask = input_ids == self.action_token_id_set["action_token_id"]
             if action_mask.any() or packing_dummy_active:
-                if action_hidden_states is None:
+                if action_hidden_states is None:  # qwen35 compatibility
                     action_hidden_states = hidden_states[action_mask].to(torch.float32)
                 else:
                     action_hidden_states = action_hidden_states.reshape(
@@ -915,35 +994,92 @@ class ActionGenerationMixin(GenerationMixin):
                     # compute flow channel loss
                     if unique_datasets_name is not None:
                         B, T, D = _flow_loss.shape
-                        action_ds_names = [
-                            name
-                            for name in dataset_names
-                            if is_action_dataset_name(name)
-                        ]
+                        if len(dataset_names) == B:
+                            flow_row_ds_names = list(dataset_names)
+                        else:
+                            flow_row_ds_names = [
+                                name
+                                for name in dataset_names
+                                if is_action_dataset_name(name)
+                            ]
                         if valid_mask is not None:
                             valid_mask_3d = valid_mask.view(B, T, D)
                         else:
                             valid_mask_3d = torch.ones_like(
                                 _flow_loss, dtype=torch.bool, device=_flow_loss.device
                             )
-                        for dataset_name_i in unique_datasets_name:
-                            ds_mask = torch.tensor(
-                                [name == dataset_name_i for name in action_ds_names],
-                                device=_flow_loss.device,
-                                dtype=torch.bool,
+                        if len(flow_row_ds_names) == B:
+                            for dataset_name_i in unique_datasets_name:
+                                if not is_action_dataset_name(dataset_name_i):
+                                    continue
+                                ds_mask = torch.tensor(
+                                    [
+                                        name == dataset_name_i
+                                        for name in flow_row_ds_names
+                                    ],
+                                    device=_flow_loss.device,
+                                    dtype=torch.bool,
+                                )
+                                if not ds_mask.any():
+                                    continue
+                                flow_key = f"{dataset_name_i}_flow"
+                                ds_mask_3d = ds_mask.view(-1, 1, 1).expand(B, T, D)
+                                flow_loss_sum = (_flow_loss * ds_mask_3d).sum()
+                                flow_count = (valid_mask_3d * ds_mask_3d).sum()
+                                channel_loss_dict[flow_key] = (
+                                    channel_loss_dict[flow_key] + flow_loss_sum
+                                )
+                                channel_loss_count_dict[flow_key] = (
+                                    channel_loss_count_dict[flow_key] + flow_count
+                                )
+
+                    if v22_plain_arm_w is not None and dof_mask is not None:
+                        pw_t = (
+                            v22_plain_arm_w.float()
+                            if torch.is_tensor(v22_plain_arm_w)
+                            else torch.as_tensor(v22_plain_arm_w, dtype=torch.float32)
+                        )
+                        B_fl, T_act, D_act = _flow_loss.shape
+                        if pw_t.ndim == 2 and pw_t.shape[0] == T_act:
+                            pw_t = pw_t.unsqueeze(0)
+                        if (
+                            pw_t.ndim == 3
+                            and pw_t.shape[1] == T_act
+                            and pw_t.shape[2] in (2, 3)
+                            and pw_t.shape[0] > 0
+                            and B_fl % pw_t.shape[0] == 0
+                            and D_act >= 20
+                        ):
+                            if pw_t.shape[0] != B_fl:
+                                pw_t = pw_t.repeat(B_fl // pw_t.shape[0], 1, 1)
+                            w_3d = torch.ones_like(_flow_loss)
+                            pw_dev = pw_t.to(
+                                device=_flow_loss.device, dtype=_flow_loss.dtype
                             )
-                            if not ds_mask.any():
-                                continue
-                            flow_key = f"{dataset_name_i}_flow"
-                            ds_mask_3d = ds_mask.view(-1, 1, 1).expand(B, T, D)
-                            flow_loss_sum = (_flow_loss * ds_mask_3d).sum()
-                            flow_count = (valid_mask_3d * ds_mask_3d).sum()
-                            channel_loss_dict[flow_key] = (
-                                channel_loss_dict[flow_key] + flow_loss_sum
+                            w_3d[:, :, 0:9] = pw_dev[:, :, 0:1].expand(B_fl, T_act, 9)
+                            w_3d[:, :, 10:19] = pw_dev[:, :, 1:2].expand(B_fl, T_act, 9)
+                            if pw_dev.shape[-1] >= 3 and D_act >= 23:
+                                w_3d[:, :, 20:21] = pw_dev[:, :, 2:3].expand(
+                                    B_fl, T_act, 1
+                                )
+                                w_3d[:, :, 22:23] = pw_dev[:, :, 2:3].expand(
+                                    B_fl, T_act, 1
+                                )
+                            v_cnt = (
+                                valid_mask.sum()
+                                if valid_mask is not None
+                                else torch.tensor(
+                                    float(_flow_loss.numel()),
+                                    device=_flow_loss.device,
+                                )
                             )
-                            channel_loss_count_dict[flow_key] = (
-                                channel_loss_count_dict[flow_key] + flow_count
+                            w_sum = (_flow_loss * w_3d).sum()
+                            weighted_fl = torch.where(
+                                v_cnt > 0,
+                                w_sum / v_cnt.clamp(min=1.0),
+                                w_sum * 0.0,
                             )
+                            loss = loss - flow_loss + weighted_fl.to(loss.dtype)
 
         return (
             loss,
@@ -952,3 +1088,9 @@ class ActionGenerationMixin(GenerationMixin):
             channel_loss_dict,
             channel_loss_count_dict,
         )
+
+
+def _adarms_horizon(config, cond):
+    if isinstance(cond, torch.Tensor) and cond.dim() == 3:
+        return cond.shape[1]
+    return config.action_horizon_flow

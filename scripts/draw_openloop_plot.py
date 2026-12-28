@@ -5,12 +5,14 @@ Loads episodes from a local LeRobot v3 dataset, sends observations to a running
 Wall-X websocket server, collects predicted action chunks, and plots them against
 ground-truth trajectories.
 
+For 2612-2B desktop or EX001 predictions use --mot2612-cache (see docs/MOT2612.md).
+
 Reference: ``infer_openloop_websocket.py`` (websocket client + open-loop loop).
 
 For single-arm LIBERO checkpoints, start the server with raw model output::
 
     python -m wall_x._vendor.harrix.serving.launch_serving \\
-      --env X2ROBOT --port 32194 \\
+      --env X2ROBOT --port 32195 \\
       --no-serialize-actions \\
       model-config:server-model-config \\
       --model-config.checkpoint-path /path/to/ckpt \\
@@ -718,6 +720,7 @@ def plot_openloop(
     *,
     title: str = "",
     action_l1: float | None = None,
+    labels: list[str] | None = None,
 ) -> None:
     """Plot aligned GT vs predicted action trajectories."""
     import matplotlib
@@ -739,7 +742,7 @@ def plot_openloop(
     for i, ax in enumerate(axes):
         ax.plot(gt_rows[:, i], label="Ground Truth", color="blue", linewidth=1.5)
         ax.plot(pred_rows[:, i], label="Model Output", color="orange", linewidth=1.5)
-        ax.set_title(_dim_label(i, dim))
+        ax.set_title(_dim_label(i, dim) if labels is None else labels[i])
         ax.set_ylabel("Action Value")
         ax.grid(True, alpha=0.25)
         ax.legend(loc="best")
@@ -866,7 +869,6 @@ async def run_openloop_eval(
             dof_cfg = _dof_config(train_config)
             if dof_cfg:
                 gt_full = strip_padding_columns(gt_full, dof_cfg)
-            pred_full = np.full_like(gt_full, np.nan)
             aligned_gt: list[list[float]] = []
             aligned_pred: list[list[float]] = []
             obs_infer_points: list[tuple[int, int]] = []
@@ -920,7 +922,6 @@ async def run_openloop_eval(
                 row0 = len(aligned_gt)
                 obs_infer_points.append((row0, idx))
 
-                pred_full[local_idx : local_idx + record_n] = pred_chunk[:record_n]
                 aligned_gt.extend(gt_chunk[:record_n].tolist())
                 aligned_pred.extend(pred_chunk[:record_n].tolist())
 
@@ -941,11 +942,6 @@ async def run_openloop_eval(
                 logger.warning("Episode %d: no inference steps executed.", ep_idx)
                 continue
 
-            ep_tag = f"ep{ep_idx}"
-            valid_mask = ~np.isnan(pred_full).any(axis=1)
-            action_l1 = float(
-                np.mean(np.abs(pred_full[valid_mask] - gt_full[valid_mask]))
-            )
             summary = {
                 "episode_index": ep_idx,
                 "instruction": episode.instruction,
@@ -953,45 +949,246 @@ async def run_openloop_eval(
                 "obs_infer_points": obs_infer_points,
                 "action_horizon": action_horizon,
                 "stride": step_stride,
-                "mean_l1": action_l1,
                 "state_key": state_key,
                 "action_key": action_key,
             }
-            summary_path = save_root / f"{ep_tag}_summary.json"
-            summary_path.write_text(
-                json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
+            save_episode_report(
+                save_root,
+                summary,
+                np.asarray(aligned_pred, dtype=np.float32),
+                np.asarray(aligned_gt, dtype=np.float32),
+                plot_rotation_6d,
             )
-            logger.info("Episode %d mean L1 = %.6f", ep_idx, action_l1)
 
-            ml = min(len(aligned_gt), len(aligned_pred))
-            if ml < 3:
-                logger.warning(
-                    "Episode %d: too few aligned rows (%d) to plot.", ep_idx, ml
+
+def save_episode_report(save_root, summary, pred, gt, plot_rotation_6d):
+    ep_idx = summary["episode_index"]
+    ep_tag = f"ep{ep_idx}"
+    instruction = summary["instruction"]
+    if pred.shape != gt.shape:
+        raise ValueError(f"Unaligned rows: {pred.shape} vs {gt.shape}")
+    valid_mask = ~np.isnan(pred).any(axis=1)
+    action_l1 = float(np.mean(np.abs(pred[valid_mask] - gt[valid_mask])))
+    summary["mean_l1"] = action_l1
+    summary_path = save_root / f"{ep_tag}_summary.json"
+    summary_path.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    logger.info("Episode %d mean L1 = %.6f", ep_idx, action_l1)
+
+    ml = len(gt)
+    if ml < 3:
+        logger.warning("Episode %d: too few aligned rows (%d) to plot.", ep_idx, ml)
+        return
+
+    title = f"Episode {ep_idx}: {instruction[:80]}"
+    plot_openloop(
+        pred,
+        gt,
+        save_root / ep_tag,
+        title=title,
+        action_l1=action_l1,
+    )
+    if plot_rotation_6d:
+        gt_rot6d = follow_pos_14d_to_rotation_6d(gt)
+        pred_rot6d = follow_pos_14d_to_rotation_6d(pred)
+        rot6d_l1 = float(np.mean(np.abs(pred_rot6d - gt_rot6d)))
+        plot_openloop(
+            pred_rot6d,
+            gt_rot6d,
+            save_root / f"{ep_tag}_rot6d",
+            title=f"{title} (rotation 6D)",
+            action_l1=rot6d_l1,
+        )
+
+
+def arm_rows(values: np.ndarray) -> np.ndarray:
+    """Convert absolute cached [xyz, row6d, grip] per arm to desktop wire units."""
+    from wall_x._vendor.x2robot_utils.geometry import so3_to_euler_zyx_batch_nb
+    from wall_x.trainer.dual_head.data import validate_rotations
+
+    if values.ndim != 2 or values.shape[1] != 20 or not np.isfinite(values).all():
+        raise ValueError("Expected finite [T,20] dual-arm cache rows")
+    validate_rotations(values)
+    arms = values.astype(np.float64).reshape(-1, 10)
+    rpy = so3_to_euler_zyx_batch_nb(np.ascontiguousarray(arms[:, 3:9]))
+    return (
+        np.column_stack((arms[:, :3], rpy, arms[:, 9]))
+        .reshape(-1, 14)
+        .astype(np.float32)
+    )
+
+
+def replay_windows(length, start_ratio, stride, limit):
+    """Yield cache observation and ground-truth slices without overlap or padding."""
+    if (
+        not 0 <= start_ratio < 1
+        or not 1 <= stride <= 31
+        or (limit is not None and limit < 1)
+    ):
+        raise ValueError(
+            "Need 0 <= start-ratio < 1, stride 1..31 and a positive request limit"
+        )
+    start = int(length * start_ratio)
+    if start >= length - 1:
+        raise ValueError("No future master command after the requested start")
+    for i, anchor in enumerate(range(start, length - 1, stride)):
+        if limit is not None and i >= limit:
+            break
+        yield anchor, slice(anchor + 1, min(anchor + 1 + stride, length))
+
+
+def save_body_report(root, summary, body):
+    from wall_x.inference.mot2612.openloop import BODY_LABELS
+
+    active = body["body_valid"]
+    labels = [label for label, use in zip(BODY_LABELS, active, strict=True) if use]
+    pred = body["body_pred"][:, active]
+    gt = body["body_gt"][:, active]
+    error = np.abs(pred - gt)
+    summary.update(
+        body_target="S: future measured state",
+        body_columns=BODY_LABELS,
+        body_l1=dict(zip(labels, error.mean(axis=0).tolist(), strict=True)),
+        body_mean_l1=float(error.mean()),
+    )
+    if len(gt) >= 3:
+        index = summary["episode_index"]
+        plot_openloop(
+            pred,
+            gt,
+            root / f"ep{index}_body",
+            labels=labels,
+            title=f"Episode {index}: EX001 body state",
+            action_l1=summary["body_mean_l1"],
+        )
+
+
+async def run_mot2612_eval(args, episode_indices):
+    """Replay the same calibrated 20 Hz observations and labels used for fine-tuning."""
+    from wall_x.trainer.dual_head.data import PreparedEpisodes
+
+    data = PreparedEpisodes(args.mot2612_cache)
+    mobile = data.robot_type == "ex001"
+    from wall_x.inference.mot2612 import form2, openloop
+
+    max_stride = openloop.max_stride(data.fps)
+    indices = episode_indices if episode_indices is not None else data.val_ids[:1]
+    if not indices or any(i < 0 or i >= len(data.episodes) for i in indices):
+        raise ValueError("Select valid global episode indices from the cache manifest")
+    stride = max_stride if args.stride is None else args.stride
+    if not 1 <= stride <= max_stride:
+        raise ValueError(f"Expected stride in [1, {max_stride}] at {data.fps} Hz")
+    root = Path(args.save_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    msgpack = require_msgpack()
+    async with require_websockets().connect(
+        args.uri, ping_interval=None, ping_timeout=None, max_size=None
+    ) as ws:
+        meta = msgpack.unpackb(await ws.recv(), raw=False)
+        openloop.check_server(meta, args.mot2612_package, data.robot_type)
+        logger.info("Connected to %s, server metadata: %s", args.uri, meta)
+        for index in indices:
+            ep = data.episodes[index]
+            # PreparedEpisodes has already applied follower-only calibration.
+            recorded, commands = data.arrays(index)
+            follow = arm_rows(recorded[:, :20])
+            master = arm_rows(commands)
+            if mobile:
+                follow = np.column_stack((follow, recorded[:, 20:]))
+            if len(follow) != len(master) or len(master) != ep["length"]:
+                raise ValueError(f"Episode {index} length mismatch")
+            points, predictions, targets, native = [], [], [], []
+            for anchor, target in replay_windows(
+                len(master), args.start_ratio, stride, args.max_inferences
+            ):
+                payload = openloop.request(
+                    data, index, anchor, follow[anchor], args.seed, encode_image_rgb
                 )
-                continue
+                await ws.send(msgpack.packb(payload, use_bin_type=True))
+                raw = await ws.recv()
+                if isinstance(raw, str):
+                    raise RuntimeError(f"Episode {index} frame {anchor}: {raw}")
+                result = msgpack.unpackb(raw, raw=False)
+                native.append(openloop.commands(result, data.robot_type))
+                chunk = openloop.align(native[-1], data.fps, target.stop - target.start)
+                points.append((len(targets), anchor))
+                targets.extend(range(target.start, target.stop))
+                predictions.append(chunk[: target.stop - target.start])
+                logger.info(
+                    "episode=%d obs_idx=%d target=[%d,%d)",
+                    index,
+                    anchor,
+                    target.start,
+                    target.stop,
+                )
 
-            gt_ml = np.asarray(aligned_gt[:ml], dtype=np.float32)
-            pred_ml = np.asarray(aligned_pred[:ml], dtype=np.float32)
-            title = f"Episode {ep_idx}: {episode.instruction[:80]}"
-            plot_openloop(
-                pred_ml,
-                gt_ml,
-                save_root / ep_tag,
-                title=title,
-                action_l1=action_l1,
+            pred, gt = np.concatenate(predictions), master[targets]
+            states = follow[[anchor for _, anchor in points]]
+            extra = {}
+            native_rows = np.stack(native)
+            extra["native_commands"] = native_rows[:, :, :14]
+            if mobile:
+                from wall_x.trainer.dual_head.data import EX001_BODY_MASK
+
+                # Preserve all legacy arm arrays. Body targets come from future
+                # observations, independent of the master command offset.
+                extra.update(
+                    body_states=states[:, 14:],
+                    body_pred=pred[:, 14:],
+                    body_gt=follow[targets, 14:],
+                    native_body=native_rows[:, :, 14:],
+                    body_valid=np.asarray(EX001_BODY_MASK),
+                )
+                pred = pred[:, :14]
+            np.savez_compressed(
+                root / f"ep{index}_aligned.npz",
+                pred=pred,
+                gt=gt,
+                target_indices=targets,
+                obs_infer_points=points,
+                states=states[:, :14],
+                **extra,
             )
-            if plot_rotation_6d:
-                gt_rot6d = follow_pos_14d_to_rotation_6d(gt_ml)
-                pred_rot6d = follow_pos_14d_to_rotation_6d(pred_ml)
-                rot6d_l1 = float(np.mean(np.abs(pred_rot6d - gt_rot6d)))
-                plot_openloop(
-                    pred_rot6d,
-                    gt_rot6d,
-                    save_root / f"{ep_tag}_rot6d",
-                    title=f"{title} (rotation 6D)",
-                    action_l1=rot6d_l1,
+            summary = {
+                "episode_index": index,
+                "instruction": ep["instruction"],
+                "num_steps": len(master),
+                "obs_infer_points": points,
+                "action_horizon": meta["action_horizon"],
+                "stride": stride,
+                "state_key": "follow",
+                "action_key": "master",
+                "num_inference_timesteps": meta["num_inference_timesteps"],
+                "model": meta["model"],
+                "model_valid_rows": meta["valid_rows"],
+                "source": ep["source"],
+                "source_episode": ep["source_episode"],
+                "split": ep["split"],
+                "ctrl_id": ep["ctrl_id"],
+                "fps": data.fps,
+                "seed": args.seed,
+                "history_rows": 0,
+                "evaluated_rows": len(gt),
+                "cache_fingerprint": data.fingerprint,
+            }
+            if "finetune_step" in meta:
+                summary["finetune_step"] = meta["finetune_step"]
+            summary.update(
+                protocol=meta["protocol_version"],
+                checkpoint_step=meta["checkpoint_step"],
+                manifest_sha256=meta["manifest_sha256"],
+                row_dt_s=form2.ROW_DT,
+                alignment="linear xyz/grip and SO(3) SLERP onto data timestamps",
+            )
+            if mobile:
+                summary.update(
+                    robot_type=data.robot_type,
+                    body_alignment="linear at target timestamps",
                 )
+                save_body_report(root, summary, extra)
+            save_episode_report(root, summary, pred, gt, args.plot_rotation_6d)
 
 
 def parse_args() -> argparse.Namespace:
@@ -999,15 +1196,25 @@ def parse_args() -> argparse.Namespace:
         description="Open-loop websocket inference on LeRobot datasets.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--uri", default="ws://127.0.0.1:32194")
     parser.add_argument(
+        "--mot2612-package",
+        help="Pin the local exported model manifest for fine-tuned replay.",
+    )
+    parser.add_argument("--uri", default="ws://127.0.0.1:32195")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--mot2612-cache",
+        help="Prepared desktop or EX001 LeRobot cache for 2612-2B Form 2 replay.",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=20261221, help="Desktop flow noise seed."
+    )
+    source.add_argument(
         "--dataset-root",
-        required=True,
         help="Local LeRobot dataset root.",
     )
     parser.add_argument(
         "--train-config",
-        required=True,
         help="Training YAML for key mappings / dof layout.",
     )
     parser.add_argument(
@@ -1016,8 +1223,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--episode-indices",
-        default="0",
-        help="Comma-separated episode indices, e.g. 0,1,2",
+        help="Comma-separated indices (default 0, or first validation cache ID for cached replay).",
     )
     parser.add_argument(
         "--start-ratio",
@@ -1029,7 +1235,7 @@ def parse_args() -> argparse.Namespace:
         "--stride",
         type=int,
         default=None,
-        help="Frames to advance between inferences (default: action_horizon).",
+        help="Frames to advance between inferences (default: 20 for 2612-2B at 20 Hz, otherwise action_horizon).",
     )
     parser.add_argument(
         "--max-inferences",
@@ -1062,11 +1268,29 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--extra-view-keys",
-        default="left_wrist_view",
+        default=None,
         help="Websocket view keys to fill with black images when missing from data.",
     )
     parser.add_argument("--log-level", default="INFO")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.dataset_root and not args.train_config:
+        parser.error("--dataset-root requires --train-config")
+    if args.mot2612_package and not args.mot2612_cache:
+        parser.error("--mot2612-package requires --mot2612-cache")
+    cache = args.mot2612_cache
+    if cache and (
+        args.train_config
+        or args.state_key
+        or args.action_key
+        or args.preload_all_images
+        or args.extra_view_keys is not None
+    ):
+        parser.error(
+            "2612-2B replay uses the prepared mapping and lazy camera decoding"
+        )
+    if cache and args.seed < 0:
+        parser.error("--seed must be non-negative")
+    return args
 
 
 def main() -> int:
@@ -1078,10 +1302,16 @@ def main() -> int:
 
     _add_source_root_if_needed()
 
-    extra_view_keys = [k.strip() for k in args.extra_view_keys.split(",") if k.strip()]
+    extra = (
+        args.extra_view_keys if args.extra_view_keys is not None else "left_wrist_view"
+    )
+    extra_view_keys = [k.strip() for k in extra.split(",") if k.strip()]
     episode_indices = parse_int_list(args.episode_indices)
 
     try:
+        if args.mot2612_cache:
+            asyncio.run(run_mot2612_eval(args, episode_indices))
+            return 0
         asyncio.run(
             run_openloop_eval(
                 uri=args.uri,

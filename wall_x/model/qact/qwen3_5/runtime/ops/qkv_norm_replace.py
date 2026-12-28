@@ -1,16 +1,11 @@
-"""Fused Qwen3.5 VLA qkv norm-replace operator (kernel + PyTorch fallback).
+"""Build joint attention inputs from the text and action experts.
 
 One op splits a fused text/action qkv tensor into q/gate/k/v, applies the
 zero-centered q/k RMSNorm (raw norm weights; the `+1` is added here), and
 replaces the action-token rows of each batch with the action expert's values,
 emitting a FlashMask-friendly layout.
 
-``qkv_norm_replace`` dispatches by capability: the fused compiled CUDA extension kernel when it
-is available and the inputs are on CUDA, otherwise the self-contained PyTorch
-fallback in this module. The fallback is the code path the open-source export
-runs (it ships without compiled CUDA extension) and is what the bitexact test exercises.
-
-Input layout (matches the kernel, per compiled CUDA extension ``_check_inputs``):
+Input layout
 ``text_qkv`` / ``action_qkv`` are ``[B, S, C]`` with
 ``C = (num_heads*2 + num_key_value_heads*2) * head_dim`` laid out as
 ``[q|gate head-interleaved (H*2D)] [key (Hkv*D)] [value (Hkv*D)]``; within each
@@ -25,15 +20,7 @@ Returns ``(query, key, value, gate)`` with shapes
 
 import torch
 
-from wall_x.model.qact.qwen3_5.runtime.ops.base import load_kernels
 from wall_x.model.qact.qwen3_5.runtime.ops.norm import rmsnorm as _rmsnorm
-
-_kernel = getattr(load_kernels(), "qwen35_vla_qkv_norm_replace_kernel", None)
-
-
-def qkv_norm_replace_available(reference_tensor: torch.Tensor) -> bool:
-    """True iff the fused kernel can run for tensors like *reference_tensor*."""
-    return _kernel is not None and reference_tensor.is_cuda
 
 
 def _zero_centered_rmsnorm(
@@ -43,7 +30,7 @@ def _zero_centered_rmsnorm(
     return _rmsnorm._pytorch_fallback(x, weight.float(), eps, zero_centered=True)
 
 
-def qkv_norm_replace_pytorch(
+def qkv_norm_replace(
     text_qkv: torch.Tensor,
     action_qkv: torch.Tensor,
     action_starts: torch.Tensor,
@@ -104,16 +91,10 @@ def qkv_norm_replace_pytorch(
             key[b, s:e] = a_key[o0:o1]
             value[b, s:e] = a_value[o0:o1]
             gate[b, s:e] = a_gate[o0:o1]
+    if total_action == 0 and torch.is_grad_enabled():
+        # Keep 0-action projections in the autograd graph on VQA-only DP ranks
+        # so FSDP2 / DMuon reduce-scatters run in identical order with zero grads.
+        query = query + 0.0 * (
+            a_query.sum() + a_key.sum() + a_value.sum() + a_gate.sum()
+        )
     return query, key, value, gate
-
-
-def qkv_norm_replace(*args, **kwargs):
-    """Capability-dispatched fused qkv norm-replace.
-
-    Uses the compiled CUDA extension kernel when it is available and the fused qkv tensor is on
-    CUDA; otherwise runs :func:`qkv_norm_replace_pytorch`.
-    """
-    text_qkv = args[0] if args else kwargs["text_qkv"]
-    if _kernel is not None and text_qkv.is_cuda:
-        return _kernel(*args, **kwargs)
-    return qkv_norm_replace_pytorch(*args, **kwargs)

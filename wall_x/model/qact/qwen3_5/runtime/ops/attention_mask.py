@@ -1,28 +1,6 @@
-import logging
-
 import torch
 
-# ops is the sole boundary that touches the compiled kernels: look them up here
-# (capability-based — present in the build => used) and expose the operators
-# (kernel + PyTorch fallback) so higher layers import only from ops.
-from wall_x.model.qact.qwen3_5.runtime.ops.base import load_kernels
-
-logger = logging.getLogger(__name__)
-
-_kernels = load_kernels()
-_cuda_op_update_flash_mask = getattr(
-    _kernels, "qwen35_update_joint_attention_flash_mask", None
-)
-_cuda_op_update_position_ids = getattr(_kernels, "qwen35_update_position_ids", None)
-
-
-def _handle_cuda_op_attention_mask_error(exc):
-    # Never swallow silently: an intermittently failing kernel degrading to the
-    # slow path must be visible in logs.
-    logger.warning(
-        "compiled CUDA extension attention-mask kernel failed (%s); using PyTorch fallback",
-        exc,
-    )
+from . import interleave
 
 
 def find_first_last_ones(tensor):
@@ -52,29 +30,8 @@ def find_first_last_ones(tensor):
 
 def update_position_ids(position_ids, moe_token_types, positional_masks):
     """Extracted from ActionModelMixMin._update_position_ids (was @staticmethod)."""
-    if positional_masks is None:
+    if positional_masks is None or interleave.enabled(positional_masks):
         return position_ids
-
-    if (
-        _cuda_op_update_position_ids is not None
-        and torch.is_tensor(position_ids)
-        and position_ids.is_cuda
-        and torch.is_tensor(moe_token_types)
-        and moe_token_types.is_cuda
-    ):
-        try:
-            return _cuda_op_update_position_ids(
-                position_ids,
-                moe_token_types,
-                ar_predict_token_positions=positional_masks.get(
-                    "ar_predict_token_positions"
-                ),
-                flow_block_id=positional_masks.get("flow_block_id"),
-                rtc_pinned=positional_masks.get("rtc_pinned"),
-                rtc_rope_gap=positional_masks.get("rtc_rope_gap", 0),
-            )
-        except Exception as exc:
-            _handle_cuda_op_attention_mask_error(exc)
 
     new_position_ids = position_ids.clone()
     flow_mask = moe_token_types == 1
@@ -86,7 +43,13 @@ def update_position_ids(position_ids, moe_token_types, positional_masks):
         start_flow_pos, _ = find_first_last_ones(flow_mask)
 
         for bs_i in range(position_ids.shape[1]):
-            if start_ar_pos[bs_i] != -1 and end_ar_pos[bs_i] != -1:
+            # A sample without flow tokens (AR-only / multimodal) keeps its positions,
+            # Without the start_flow check, index -1 rewrote the LAST token's position.
+            if (
+                start_ar_pos[bs_i] != -1
+                and end_ar_pos[bs_i] != -1
+                and start_flow_pos[bs_i] != -1
+            ):
                 start_ar_ids = new_position_ids[:, bs_i, start_ar_pos[bs_i]]
                 start_flow_ids = new_position_ids[:, bs_i, start_flow_pos[bs_i]]
                 diff = start_flow_ids - start_ar_ids
@@ -94,13 +57,9 @@ def update_position_ids(position_ids, moe_token_types, positional_masks):
                     :, bs_i, start_flow_pos[bs_i] :
                 ] - diff.unsqueeze(-1)
 
-    # Parallel Flow blocks share baseline RoPE positions. Tiling input_ids
-    # without position_ids makes compute_3d assign increasing positions to
-    # each block. Use flow_block_id to reset every block to block 0 before
-    # applying rope_gap, which can depend on each block's rtc_pinned mask.
-    # This applies only to backends that call _update_position_ids. Plain
-    # flash_attention_2 does not isolate parallel Flow blocks. Multi-sample
-    # and RTC training are outside the public Qwen3.5 training recipe.
+    # Parallel flow samples share block zero positions. Tiling input IDs alone
+    # would give each sample a different RoPE baseline. Reset before applying
+    # per-block rope_gap offsets on backends with isolated flow blocks.
     flow_block_id = positional_masks.get("flow_block_id")
     if flow_block_id is not None:
         for bs_i in range(new_position_ids.shape[1]):
@@ -273,6 +232,9 @@ def update_joint_attention_mask_2d(
     """Extracted from ActionModelMixMin._update_joint_attention_mask_2d.
     The only self attribute used was self.config.causal_action_attention_mask, now passed as parameter.
     """
+    if interleave.enabled(positional_masks):
+        return interleave.dense_mask(positional_masks)
+
     if attention_mask.dim() == 3:  # bs, seq_len, seq_len
         return attention_mask
 
@@ -448,6 +410,9 @@ def update_joint_attention_flash_mask(
     """Extracted from ActionModelMixMin._update_joint_attention_flash_mask.
     The only self attribute used was self.config.causal_action_attention_mask, now passed as parameter.
     """
+    if interleave.enabled(positional_masks):
+        return interleave.flash_mask(positional_masks)
+
     if moe_token_types is None:
         if batch_size is None or seq_len is None:
             if attention_mask is None:
@@ -476,29 +441,6 @@ def update_joint_attention_flash_mask(
 
     B, S = batch_size, seq_len
     i32 = torch.int32
-
-    if (
-        _cuda_op_update_flash_mask is not None
-        and moe_token_types is not None
-        and torch.is_tensor(moe_token_types)
-        and moe_token_types.is_cuda
-        and pack_block_start is None
-    ):
-        masks = positional_masks or {}
-        try:
-            return _cuda_op_update_flash_mask(
-                moe_token_types,
-                padding_positions=masks.get("padding_positions"),
-                ar_predict_token_positions=masks.get("ar_predict_token_positions"),
-                valid_flow_action_positions=masks.get("valid_flow_action_positions"),
-                ar_action_mask=masks.get("ar_action_mask"),
-                flow_block_id=masks.get("flow_block_id"),
-                rtc_pinned=masks.get("rtc_pinned"),
-                causal_action_attention_mask=causal_action_attention_mask,
-                ar_visible=masks.get("ar_visible", True),
-            )
-        except Exception as exc:
-            _handle_cuda_op_attention_mask_error(exc)
 
     # ---- Return-vector initialization ----
     LTS = torch.ones((B, S), device=device, dtype=i32) * S
@@ -621,7 +563,7 @@ def update_joint_attention_flash_mask_packed(
     pack_block_end,
     **kwargs,
 ):
-    """Packing-safe FlashMask using the Python path, never legacy compiled CUDA extension."""
+    """Build a FlashMask without allowing attention across samples."""
     return update_joint_attention_flash_mask(
         attention_mask,
         moe_token_types,

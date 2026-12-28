@@ -1,0 +1,5 @@
+# Training additions to the validated 2612-2B environment.
+-r requirements-mot2612.txt
+pyarrow==22.0.0
+av==17.1.0
+matplotlib==3.10.9

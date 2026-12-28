@@ -1,6 +1,6 @@
 """Adaptive RMS normalization operator (fused variance+scale+shift+gate).
 
-Used by the Qwen3.5 action expert's adaptive RMSNorm, where modulation comes from
+Used by pi05's expert post_attention_layernorm where modulation comes from
 ``self.dense(cond)`` and gets chunk'd into (scale, shift, gate).
 """
 
@@ -28,14 +28,10 @@ class AdaRMSNormOp(OpsProxy):
             (so subsequent gated residual ops work directly).
     """
 
-    @property
-    def _cuda_op_name(self):
-        return "adarmsnorm"
-
     def _pytorch_fallback(self, x, modulation, eps=1e-6):
-        """Pure PyTorch reference for the adaptive RMSNorm math."""
+        """Pure PyTorch reference matching gemma adaptive RMSNorm math."""
         dtype = x.dtype
-        # Variance + rsqrt in fp32.
+        # Variance + rsqrt in fp32 (mirrors GemmaRMSNorm._norm).
         var = torch.mean(torch.square(x.float()), dim=-1, keepdim=True)
         normed = x * torch.rsqrt(var + eps)
         if x.dim() == 3 and modulation.dim() == 2:
