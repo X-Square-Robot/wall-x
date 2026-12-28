@@ -439,14 +439,24 @@ class JointQwen2VLAttention(nn.Module):
         self, query_states, key_states, cos, sin, unsqueeze_dim=1
     ):
         del unsqueeze_dim
-        query_states, key_states = m_rope(
+        # The stock embedding duplicates frequencies, while optimized
+        # producers may already supply the half-width CUDA layout.
+        sections = self.rope_scaling["mrope_section"]
+        width = sum(sections)
+        if (
+            cos.shape != sin.shape
+            or cos.size(-1) not in (width, 2 * width)
+            or query_states.size(-1) != 2 * width
+            or key_states.size(-1) != 2 * width
+        ):
+            raise ValueError("Incompatible Qwen2.5 MRoPE sections and head dimensions")
+        return m_rope(
             query_states.contiguous(),
             key_states.contiguous(),
-            cos[..., : (cos.size(3) // 2)].contiguous().float(),
-            sin[..., : (sin.size(3) // 2)].contiguous().float(),
-            self.rope_scaling["mrope_section"],
+            cos[..., :width].contiguous().float(),
+            sin[..., :width].contiguous().float(),
+            sections,
         )
-        return query_states, key_states
 
     def _generate_output(self, attn_output, masks):
         output = torch.zeros(

@@ -205,7 +205,20 @@ def preprocesser_call(
             text_inputs, target_length, pad_token_id=pad_token_id, padding_side=padding_side
         )
 
-    text_inputs["labels"] = None if inference_mode else None
+    if inference_mode:
+        # Truncation can remove the action suffix after image token expansion.
+        expected = [text.count("<|action|>") for text in postfix_text]
+        if any(expected):
+            action_id = processor.tokenizer.convert_tokens_to_ids("<|action|>")
+            counts = (text_inputs["input_ids"] == action_id).sum(-1).tolist()
+            if counts != expected:
+                raise ValueError(
+                    f"Expected action token counts {expected}, got {counts} "
+                    f"with max_length={max_length}. Increase data.max_length "
+                    "or check the checkpoint tokenizer."
+                )
+
+    text_inputs["labels"] = None
     return BatchFeature(data={**text_inputs, **image_inputs, **videos_inputs})
 
 

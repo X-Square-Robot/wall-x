@@ -37,6 +37,7 @@ from wall_x.data.backends.lerobot.utils import (
     process_grounding_points,
     replace_action_token,
 )
+from wall_x.model.qact.qwen25_processor import load_processor
 
 T_co = TypeVar("T_co", covariant=True)
 logger = logging.getLogger(__name__)
@@ -455,7 +456,7 @@ class DataCollator:
 
         # Use cached processors if available
         if processor_path not in self._processor_cache:
-            processor = AutoProcessor.from_pretrained(processor_path, use_fast=True)
+            processor = load_processor(processor_path)
             if self.config.get("padding_side", "left") == "left":
                 processor.tokenizer.padding_side = "left"
 

@@ -74,7 +74,12 @@ def reshape_compatible_state_dict(
             log_fn(f"Not used parameter: {name}")
             continue
         target = model_sd[name]
-        if param.shape == target.shape:
+        # Qwen2.5's vision MLP pads gate and up separately in its load hook.
+        # Padding the fused tensor here would shift the entire up projection.
+        vision_mlp = name.startswith("visual.blocks.") and name.endswith(
+            (".mlp.gate_up_proj.weight", ".mlp.gate_up_proj.bias", ".mlp.down_proj.weight")
+        )
+        if param.shape == target.shape or vision_mlp:
             out[name] = param
             continue
         aligned = _align_checkpoint_tensor(param, target, name, log_fn)

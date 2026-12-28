@@ -14,13 +14,7 @@ import logging
 import numpy as np
 import torch
 from PIL import Image
-
 from qwen_vl_utils.vision_process import smart_resize
-
-from wall_x._vendor.x2robot_utils.text_templates import (
-    get_prologue_with_embodied_information,
-    preprocesser_call,
-)
 
 from wall_x._vendor.harrix.adapters.base import BaseInferAdapter
 from wall_x._vendor.harrix.envs.libero_common import decode_chunk, encode_proprio
@@ -36,11 +30,15 @@ from wall_x._vendor.harrix.utils.train_config import (
     load_train_config_with_ckpt_overlay,
     normalize_train_config_for_inference,
     register_data_backend,
+    resolve_max_length,
     resolve_state_bins,
     resolve_use_state_string_representation,
 )
+from wall_x._vendor.x2robot_utils.text_templates import (
+    get_prologue_with_embodied_information,
+    preprocesser_call,
+)
 from wall_x.trainer.trainer_utils import load_wallx_processors
-
 
 _SUPPORTED_MODES = {"flow", "ar", "dllm", "vqa", "subtask"}
 _IMPLEMENTED_MODES = {"flow"}
@@ -388,7 +386,7 @@ class QwenVLActInferAdapter(BaseInferAdapter):
             padding=True,
             truncation=True,
             return_tensors="pt",
-            max_length=1000,
+            max_length=resolve_max_length(self._train_config),
             pad_to_128_multiple=False,
             pad_prefix_to_same_length=False,
             norm_state=(

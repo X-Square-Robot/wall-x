@@ -51,6 +51,8 @@ class LeRobotDataConfig(DataConfig):
     priority_order: Optional[Dict[str, float]] = None
     camera_name_mapping: Optional[Dict[str, str]] = None
     num_workers: int = 4
+    state_bins: int = 256
+    max_length: Optional[int] = None
     action_tokenizer_path: Optional[str] = None
     use_fast_tokenizer: bool = False
     padding_side: str = "left"

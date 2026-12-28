@@ -1,6 +1,6 @@
 # Wall-X Model Deployment Guide for RTX 5090
 
-This document covers deploying the Wall-X model service on an **NVIDIA RTX 5090 (Blackwell, sm_120)** inference machine. It is based on practical validation with Wall-X 1.1.0 + torch 2.10 (cu128) and is not tied to any specific machine's paths or accounts.
+Use this guide for Wall-OSS-0.5 on RTX 5090 (Blackwell, SM120). Verify the build on your target machine.
 
 Related files are in `workspace/rtx5090/`:
 
@@ -10,7 +10,6 @@ Related files are in `workspace/rtx5090/`:
 | [install.sh](./install.sh) | One-command installation script |
 | [run_server.sh](./run_server.sh) | One-command service startup |
 | [env.example](./env.example) | Path configuration template -> copy to `local/env.sh` |
-| [local/NOTES.md](./local/NOTES.md) | Validation notes from a specific machine (example) |
 
 ## 1. Requirements
 
@@ -19,7 +18,7 @@ Related files are in `workspace/rtx5090/`:
 | GPU | NVIDIA RTX 5090 (Compute Capability 12.0) |
 | Operating system | Ubuntu 22.04 / 24.04 (recommended) |
 | Python | 3.10 |
-| Driver | NVIDIA driver supporting CUDA 12.x (version >= 550 recommended) |
+| Driver | NVIDIA driver supporting CUDA 12.8 and the target GPU |
 | Repository | [X-Square-Robot/wall-x](https://github.com/X-Square-Robot/wall-x) |
 
 Prepare the following before deployment:
@@ -30,14 +29,13 @@ Prepare the following before deployment:
 
 ## 2. Path and Environment Variable Conventions
 
-Store machine-specific paths in `workspace/rtx5090/local/env.sh` (copied from `env.example`):
+Create `workspace/rtx5090/local/`. Store machine-specific paths in `workspace/rtx5090/local/env.sh` (copied from `env.example`):
 
 ```bash
 export CONDA_SH=/path/to/miniforge3/etc/profile.d/conda.sh
 export CONDA_ENV=wallx                              # Or /path/to/conda/envs/wallx
-export LEROBOT_DIR=/path/to/lerobot
 export CHECKPOINT_PATH=/path/to/checkpoint          # Contains model.safetensors
-export PORT=44660
+export PORT=32195
 export CUDA_ID=0
 ```
 
@@ -52,13 +50,13 @@ After environment activation, `$CONDA_PREFIX` automatically points to the curren
 ## 3. Create a Conda Environment
 
 ```bash
-conda create -n wallx python=3.10 -y
+conda create -n wallx python=3.10 pip=24.3.1 -y
 conda activate wallx
 ```
 
 > **Alternative**: If `conda create -n wallx` reports `Environment paths cannot be immediately nested...`,
 > the local conda directory structure is abnormal. Create the environment at a separate path instead:
-> `conda create --prefix /path/to/conda/envs/wallx python=3.10 -y`,
+> `conda create --prefix /path/to/conda/envs/wallx python=3.10 pip=24.3.1 -y`,
 > Then activate it with `conda activate /path/to/conda/envs/wallx`.
 
 **Always use pip/python from the conda environment** to prevent tools such as pyenv from taking precedence:
@@ -78,70 +76,19 @@ After configuring `local/env.sh`, run from the repository root:
 bash workspace/rtx5090/install.sh
 ```
 
-## 4. Install Dependencies (Manual Steps)
+## 4. Install Dependencies
 
-### 4.1 Base Python Dependencies
+Skip this step after the one-command installation. With an active Python
+3.10 environment and CUDA 12.8 toolkit, run from the repository root:
 
-```bash
-cd "${REPO_ROOT}"
-${PIP} install -r requirements.txt
-```
+~~~bash
+TORCH_CUDA_ARCH_LIST=12.0 FLASH_ATTN_CUDA_ARCHS=120 bash scripts/install_gpu.sh oss05
+~~~
 
-### 4.2 dmuon
+See the [shared prerequisites](../../README.md#environment-setup).
+The A800 release checks do not cover this GPU.
 
-```bash
-${PIP} install "dmuon @ git+https://github.com/X-Square-Robot/dmuon.git"
-```
-
-### 4.3 LeRobot (Pinned to v0.4.4)
-
-Wall-X 1.1.0 is paired with **lerobot 0.4.4**. The `c66cd401` commit in the README is incompatible with the current Python 3.10 environment; use the tag instead:
-
-```bash
-git clone https://github.com/huggingface/lerobot.git "${LEROBOT_DIR}"
-cd "${LEROBOT_DIR}"
-git checkout v0.4.4
-${PIP} install --no-deps -e .
-cd "${REPO_ROOT}"
-```
-
-### 4.4 CUDA Compilation Toolchain (Critical for RTX 5090)
-
-RTX 5090 machines commonly come with a **CUDA 13.x** toolchain, while torch 2.10 in `requirements.txt` uses **cu128**. Compiling wall-x / flash-attn directly will produce this error:
-
-```
-CUDA version (13.x) mismatches ... (12.8)
-```
-
-Install nvcc matching torch in the conda environment:
-
-```bash
-conda install -p "${CONDA_PREFIX}" -y -c conda-forge cuda-nvcc=12.8 cuda-cudart-dev=12.8
-
-export CUDA_HOME="${CONDA_PREFIX}"
-export PATH="${CUDA_HOME}/bin:${PATH}"
-export CPATH="${CUDA_HOME}/targets/x86_64-linux/include:${CPATH:-}"
-export FLASH_ATTN_CUDA_ARCHS=120   # RTX 5090 = sm_120
-```
-
-### 4.5 flash-attn (Required for Inference)
-
-The vision module uses `flash_attention_2` by default. The `qwen2_5` model cannot load without flash-attn installed.
-
-```bash
-MAX_JOBS=4 ${PIP} install flash-attn==2.8.3 --no-build-isolation
-```
-
-If compilation reports `cuda_runtime.h: No such file`, verify that `CPATH` is set (see section 4.4).
-
-### 4.6 Install wall-x (Compile CUDA Operators)
-
-```bash
-cd "${REPO_ROOT}"
-MAX_JOBS=8 ${PIP} install --no-build-isolation -e .
-```
-
-### 4.7 Verify the Installation
+### Verify the Installation
 
 ```bash
 ${PY} -c "
@@ -177,7 +124,7 @@ Set `CHECKPOINT_PATH` in `local/env.sh` to the checkpoint path.
 
 | Variable | Recommended value | Description |
 |------|--------|------|
-| `HOST` | `0.0.0.0` | Activating conda may overwrite `HOST` with a compiler triplet; set it explicitly |
+| `WALLX_HOST` | `127.0.0.1` | Set a private interface address only for trusted remote clients. |
 | `WALLX_VISION_ATTN_IMPLEMENTATION` | `flash_attention_2` | Requires flash-attn |
 | `ENABLE_FAST_PREPROCESS` | `false` | Recommended to keep disabled; enabling it may cause image token count mismatches |
 | `ENABLE_CUDA_GRAPH` | `true` (`--enable-cuda-graph`) | CUDA Graph acceleration, verified on the 5090; the first inference is slower, with substantially lower latency after warmup |
@@ -199,7 +146,7 @@ conda activate wallx
 export CUDA_HOME="${CONDA_PREFIX}"
 export PATH="${CUDA_HOME}/bin:${PATH}"
 export PYTHON_BIN="${CONDA_PREFIX}/bin/python"
-export HOST="0.0.0.0"
+export WALLX_HOST="127.0.0.1"
 export ENABLE_FAST_PREPROCESS=false
 export WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2
 export ENABLE_CUDA_GRAPH=1
@@ -227,14 +174,14 @@ Parameter descriptions:
 
 ### 6.3 Health Check
 
-Model cold startup takes approximately 1-2 minutes. Once the logs show `Server started on 0.0.0.0:<PORT>`:
+Model cold startup takes approximately 1-2 minutes. Once the logs show `Server started on 127.0.0.1:<PORT>`:
 
 ```bash
 curl http://127.0.0.1:${PORT}/healthz
 # Expected output: OK
 ```
 
-WebSocket address: `ws://<inference-machine-IP>:<PORT>`
+The default WebSocket endpoint is `ws://127.0.0.1:<PORT>`. Use an authenticated tunnel for remote access.
 
 ### 6.4 Run in the Background
 
@@ -274,17 +221,6 @@ After connection, the server first sends metadata (msgpack). The client then sen
 
 Common fields: `follow1_pos`, `follow2_pos`, `head_pos`, `lift`, `velocity_decomposed_odom`.
 
-### 7.3 Reference Performance (RTX 5090, 32GB)
-
-| Metric | Reference value |
-|------|--------|
-| Cold startup (including model loading) | ~1-2 min |
-| Single flow inference (first call, including warmup) | ~1.5 s |
-| Single flow inference (after warmup) | ~0.2-0.3 s |
-| GPU memory usage | ~8-12 GB (depending on checkpoint and configuration) |
-
-> These latency figures are measured reference values on an RTX 5090 with `ENABLE_CUDA_GRAPH` + `ENABLE_EXPERIMENTAL_INFERENCE_ENGINE` enabled; steady-state latency is approximately ~1.5 s with acceleration disabled.
-
 ## 8. Troubleshooting
 
 ### Q1: CUDA Version Mismatch
@@ -317,11 +253,11 @@ ValueError: Image features and image tokens do not match: tokens: 730, features 
 
 **Symptom**: Logs show `Host: x86_64-conda-linux-gnu`, and external clients cannot connect.
 
-**Resolution**: Run `export HOST=0.0.0.0` before startup.
+**Resolution**: Set `WALLX_HOST` in `local/env.sh` to the intended interface address before startup.
 
 ### Q5: `ModuleNotFoundError: No module named 'flash_attn'`
 
-**Resolution**: Install flash-attn as described in section 4.5. Do not work around this with `WALLX_VISION_ATTN_IMPLEMENTATION=sdpa`; the sdpa path has compatibility issues with the current transformers version.
+**Resolution**: Install flash-attn as described in section 4. Do not work around this with `WALLX_VISION_ATTN_IMPLEMENTATION=sdpa`; the sdpa path has compatibility issues with the current transformers version.
 
 ### Q6: pip Installs into the Wrong Environment
 
@@ -329,23 +265,7 @@ ValueError: Image features and image tokens do not match: tokens: 730, features 
 
 **Resolution**: Always use `${CONDA_PREFIX}/bin/pip` or `${CONDA_PREFIX}/bin/python -m pip` (run `conda activate wallx` first).
 
-### Q7: Incorrect LeRobot Version
-
-**Symptom**: Data loading or normalization statistics scripts report API incompatibilities.
-
-**Resolution**: Pin to `lerobot v0.4.4` and install with `pip install --no-deps -e .`.
-
-## 9. Summary of Differences from the Official README
-
-| Official README | RTX 5090 inference deployment recommendation |
-|-------------|----------------------|
-| lerobot commit `c66cd401` | Use the **v0.4.4** tag |
-| Does not emphasize flash-attn | flash-attn==2.8.3 **must be installed** |
-| Does not describe the CUDA toolchain | Install **cuda-nvcc 12.8** through conda to match torch cu128 |
-| Does not describe serving environment variables | On the 5090, use `ENABLE_FAST_PREPROCESS=false`; enable CUDA Graph + the experimental engine for acceleration |
-| `conda create -n wallx` | If it fails, use `conda create --prefix <path>` |
-
-## 10. Minimal Checklist
+## 9. Minimal Checklist
 
 After deployment, verify the following in order:
 

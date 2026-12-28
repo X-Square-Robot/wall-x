@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 from abc import ABC, abstractmethod
@@ -56,7 +57,12 @@ class DistributionStrategy(ABC):
                 type(model).__name__,
             )
             return
-        method()
+        # Transformers 4 defaults to reentrant checkpointing, which rejects
+        # the vision blocks' keyword arguments. Custom models own their policy.
+        if "gradient_checkpointing_kwargs" in inspect.signature(method).parameters:
+            method(gradient_checkpointing_kwargs={"use_reentrant": False})
+        else:
+            method()
 
     @abstractmethod
     def wrap(self, model: torch.nn.Module) -> torch.nn.Module:

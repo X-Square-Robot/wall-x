@@ -37,8 +37,6 @@ from .train_config import TrainConfig
 
 T = TypeVar("T")
 
-_CONFIG_PLUGINS_LOADED = False
-
 
 class _TrainConfigSafeLoader(yaml.SafeLoader):
     pass
@@ -53,22 +51,8 @@ _TrainConfigSafeLoader.add_constructor(
 )
 
 
-def _ensure_config_plugins_loaded() -> None:
-    """Load optional internal config plugins when they are present."""
-    global _CONFIG_PLUGINS_LOADED
-    if _CONFIG_PLUGINS_LOADED:
-        return
-    _CONFIG_PLUGINS_LOADED = True
-    try:
-        from .internal_plugins import register_internal_config_plugins
-    except ImportError:
-        return
-    register_internal_config_plugins()
-
-
 def load_config(config_path: str, cli_args: Any = None) -> TrainConfig:
     """Load a ``TrainConfig`` from a YAML file."""
-    _ensure_config_plugins_loaded()
 
     with open(config_path, "r") as f:
         raw = yaml.load(f, Loader=_TrainConfigSafeLoader)
@@ -80,17 +64,29 @@ def load_config(config_path: str, cli_args: Any = None) -> TrainConfig:
     if model_type is None:
         raise ValueError(f"Missing required field 'model_type' in {config_path}")
 
+    data = dict(raw.get("data") or {})
+    # Old checkpoints saved untyped options only in the original data section.
+    for name in ("state_bins", "max_length"):
+        for source in (raw, raw.get("_raw_data") or {}):
+            if source.get(name) is not None:
+                data.setdefault(name, source[name])
+    task = dict(raw.get("task") or {})
+    # Older recipes stored the state encoding in the data section.
+    key = "use_state_string_representation"
+    if key not in task and key in data:
+        task[key] = data[key]
+
     config = TrainConfig(
         model_type=model_type,
-        task=_build_dataclass(TaskConfig, raw.get("task", {})),
+        task=_build_dataclass(TaskConfig, task),
         model=_build_model_config(model_type, raw.get("model", {})),
-        data=_build_data_config(raw.get("data", {})),
+        data=_build_data_config(data),
         hyperparams=_build_hyperparams(raw.get("hyperparams", {})),
         distributed=_build_dataclass(DistributedConfig, raw.get("distributed", {})),
         logging=_build_dataclass(LoggingConfig, raw.get("logging", {})),
         checkpoint=_build_dataclass(CheckpointConfig, raw.get("checkpoint", {})),
         debug=_build_dataclass(DebugConfig, raw.get("debug", {})),
-        _raw_data=raw.get("data", {}),
+        _raw_data=data,
         _raw_yaml=raw,
         dataset_path=raw.get("dataset_path"),
     )
