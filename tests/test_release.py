@@ -1,6 +1,7 @@
 """Verify both distributions without importing the model or a GPU dependency."""
 
 import os
+import subprocess
 import tarfile
 import zipfile
 from pathlib import Path
@@ -21,6 +22,8 @@ def test_distribution_contains_public_assets_only():
         assert any(n.endswith("/scripts/fetch_causal_wheel.py") for n in source_names)
     with zipfile.ZipFile(wheel) as archive:
         wheel_names = archive.namelist()
+        (metadata,) = (n for n in wheel_names if n.endswith(".dist-info/METADATA"))
+        assert b"Version: 1.2.0" in archive.read(metadata).splitlines()
     for names in (source_names, wheel_names):
         assert not any("tr072" in n.lower() or "180k" in n.lower() for n in names)
         for suffix in (
@@ -48,6 +51,8 @@ def test_distribution_contains_public_assets_only():
             "wall_x/trainer/scheduler/scheduler.py",
             "workspace/example/lerobot/wall_oss05_dualarm_smoke.yml",
             "requirements-mot2612-training.txt",
+            "requirements-mot2612-wandb.txt",
+            "wall_x/trainer/mot2612/tracking.py",
             "requirements-oss05-training.txt",
             "wall_x/inference/dual_head/fla_configs/chunk_fwd_kernel_o.json",
             "requirements-mot2612.txt",
@@ -71,7 +76,6 @@ def test_distribution_contains_public_assets_only():
 
 def test_release_tree_has_no_machine_specific_paths():
     import re
-    import subprocess
 
     root = Path(__file__).resolve().parents[1]
     if not (root / ".git").exists():
@@ -121,3 +125,47 @@ def test_causal_download_is_verified(tmp_path, monkeypatch):
     target = fetch(tmp_path)
     assert target.read_bytes() == b"wheel"
     assert "+" not in target.name
+
+
+def test_wandb_is_an_optional_training_dependency():
+    root = Path(__file__).resolve().parents[1]
+    for name in ("requirements-mot2612.txt", "requirements-mot2612-training.txt"):
+        assert "wandb" not in (root / name).read_text().lower()
+    optional = root / "requirements-mot2612-wandb.txt"
+    assert optional.read_text().strip() == "wandb==0.24.2"
+
+
+def test_oss10_and_mot2612_use_same_installer(tmp_path):
+    # Stub both tools so the CPU test never installs packages or requires CUDA.
+    script = Path(__file__).resolve().parents[1] / "scripts/install_gpu.sh"
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name, body in {
+        "nvcc": "echo 'release 12.8,'",
+        "python": 'echo "$WALLX_BUILD_CUDA $*"',
+    }.items():
+        tool = tools / name
+        tool.write_text(f"#!/bin/sh\n{body}\n")
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}:/usr/bin:/bin",
+        "CUDA_HOME": str(tmp_path),
+        "TORCH_CUDA_ARCH_LIST": "8.0",
+        "PIP_NO_INDEX": "1",
+    }
+
+    def commands(target):
+        return subprocess.check_output(
+            ["bash", str(script), target], text=True, env=env
+        )
+
+    public = commands("oss10")
+    assert (
+        "0 -m pip install --no-build-isolation -r requirements-mot2612-training.txt"
+        in public
+    )
+    assert public == commands("mot2612").replace("mot2612\n", "oss10\n")
+    assert (
+        "1 -m pip install --no-build-isolation -r requirements-oss05-training.txt"
+        in commands("oss05")
+    )

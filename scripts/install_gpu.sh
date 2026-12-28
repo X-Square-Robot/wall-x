@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
   oss05) requirements=requirements-oss05-training.txt; export WALLX_BUILD_CUDA=1 ;;
-  mot2612) requirements=requirements-mot2612-training.txt; export WALLX_BUILD_CUDA=0 ;;
-  *) echo "Usage: bash scripts/install_gpu.sh {oss05|mot2612}" >&2; exit 2 ;;
+  oss10|mot2612) requirements=requirements-mot2612-training.txt; export WALLX_BUILD_CUDA=0 ;;
+  *) echo "Usage: bash scripts/install_gpu.sh {oss05|oss10|mot2612}" >&2; exit 2 ;;
 esac
 
 if [[ -z "${CUDA_HOME:-}" ]]; then
@@ -71,9 +71,8 @@ if sys.argv[1] == "oss05":
     print("Wall-X CUDA extension", load().__file__)
 else:
     from wall_x.inference.dual_head.engine import configure_runtime
+    from wall_x.inference.mot2612.engine import MoT2612Engine
 
-    if sys.argv[1] == "mot2612":
-        from wall_x.inference.mot2612.engine import MoT2612Engine
     configure_runtime()
     import causal_conv1d
     import fla
