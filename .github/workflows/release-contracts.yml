@@ -1,4 +1,4 @@
-name: Wall-OSS-0.5 and 2612-2B release contracts
+name: Wall-OSS-0.5 and WALL-OSS-1.0 release contracts
 
 on:
   pull_request:
@@ -29,6 +29,8 @@ jobs:
           source /tmp/wallx-wheel/bin/activate
           python -m wall_x.inference.mot2612.bundle --help
           check_mot2612_numerics.py --help
+          wall_oss10_client_example.py --help
+          make_synthetic_lerobot_example.py --help
           bash /tmp/wallx-wheel/bin/run_training_mot2612.sh --help
           bash /tmp/wallx-wheel/bin/run_serving.sh --help
 
@@ -52,7 +54,7 @@ jobs:
         run: |
           python -m pip install -r requirements.txt av==17.1.0 pyarrow==22.0.0 einops pytest
           python -m pip install --no-deps lerobot==0.4.4
-      - name: Install 2612-2B CPU dependencies
+      - name: Install WALL-OSS-1.0 CPU dependencies
         if: matrix.model == 'mot2612'
         run: |
           # Keep the tested Python pins while omitting GPU-only builds.
@@ -65,7 +67,7 @@ jobs:
         run: |
           python -m wall_x.trainer.export_oss05 --help
           python -m pytest -q tests/test_export_oss05.py tests/test_qwen25_compat.py tests/test_serving_routes.py tests/test_websocket.py tests/test_ops_fallback.py tests/test_release.py
-      - name: Test 2612-2B and shared services
+      - name: Test WALL-OSS-1.0 and shared services
         if: matrix.model == 'mot2612'
         run: |
           python scripts/check_mot2612_export.py --help

@@ -4,8 +4,11 @@ This guide explains how to fine-tune, evaluate in simulation, and deploy on real
 
 > All commands below assume you are in the **repository root** (`wall-x/`).
 
-> This guide covers Wall-OSS-0.5. For 2612-2B, use the
-> [dual-head guide](../docs/MOT2612.md).
+> This guide covers Wall-OSS-0.5. For WALL-OSS-1.0, use the
+> [dual-head guide](../docs/MOT2612.md) and the
+> [synthetic LeRobot walkthrough](../docs/MOT2612.md#synthetic-walkthrough).
+> Use `oss10` (alias `mot2612`) and the downloaded Hub root for that workflow.
+> Do not pass a Wall-OSS-0.5 training YAML to a dual-head server.
 
 ---
 
@@ -51,8 +54,8 @@ Wall-OSS-0.5 is a VLA foundation model built on Qwen2.5-VL-3B. Fine-tuning requi
 ### 1.1 Download Wall-OSS-0.5
 
 ```bash
-# Option A: huggingface-cli
-huggingface-cli download X-Square-Robot/wall-oss-0.5 \
+# Option A: hf
+hf download X-Square-Robot/wall-oss-0.5 \
   --local-dir /path/to/wall-oss-0.5
 
 # Option B: Python
@@ -77,7 +80,7 @@ HuggingFace: <https://huggingface.co/X-Square-Robot/wall-oss-0.5>
 Set `model.processor_path` and `model.pretrained_path` to the Qwen2.5-VL processor directory:
 
 ```bash
-huggingface-cli download Qwen/Qwen2.5-VL-3B-Instruct \
+hf download Qwen/Qwen2.5-VL-3B-Instruct \
   --local-dir /path/to/Qwen2.5-VL-3B-Instruct
 ```
 
@@ -90,7 +93,7 @@ huggingface-cli download Qwen/Qwen2.5-VL-3B-Instruct \
 Download the LeRobot-format LIBERO dataset from HuggingFace:
 
 ```bash
-huggingface-cli download lerobot/libero \
+hf download lerobot/libero \
   --repo-type dataset \
   --local-dir /path/to/libero_all
 ```
@@ -324,7 +327,7 @@ python scripts/draw_openloop_plot.py \
   --save-dir ./openloop_plots
 ```
 
-The script loads episodes from the LeRobot dataset, queries the WebSocket server frame by frame, and saves **predicted vs. ground-truth** comparison plots (PNG) under `--save-dir`.
+The script loads episodes from the LeRobot dataset, queries the WebSocket server frame by frame, and saves **predicted vs. ground-truth** comparison plots (JPEG) under `--save-dir`.
 `--dataset-root` and `--train-config` are both required; pass the same training
 config used for the checkpoint so dataset layouts and action dimensions match.
 

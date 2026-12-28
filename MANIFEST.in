@@ -15,6 +15,13 @@ include requirements-mot2612-training.txt
 include requirements-mot2612-wandb.txt
 include THIRD_PARTY_NOTICES.md
 include docs/MOT2612.md
+include docs/MODEL_CARD_WALL_OSS_1_0.md
+include scripts/README.md
+include scripts/wall_oss10_client_example.py
+include scripts/make_synthetic_lerobot_example.py
+include workspace/README.md
+include workspace/rtx5090/README.md
+include workspace/rtx5090/DEPLOY.md
 include docs/CLUSTER.md
 include workspace/example/mot2612_lerobot.yml
 include workspace/example/mot2612_ex001_lerobot.yml

@@ -1,5 +1,11 @@
 # RTX 5090 Inference Deployment
 
+> **Wall-OSS-0.5 only.** The wrappers below set 0.5-specific CUDA Graph,
+> experimental engine and training configuration options. For WALL-OSS-1.0
+> use a separate `oss10` environment and the [dual-head guide](../../docs/MOT2612.md).
+> Pass the Hub root to `scripts/run_serving.sh` without these options. This
+> guide does not establish WALL-OSS-1.0 compatibility on an RTX 5090.
+
 This directory contains scripts and documentation for deploying the Wall-OSS-0.5 inference server on **NVIDIA RTX 5090**.
 
 ## Directory Structure

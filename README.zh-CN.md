@@ -4,6 +4,8 @@ Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理�
 
 ## 最新动态
 
+- 1.2.0 引入 WALL-OSS-1.0 双头模型，支持桌面双臂与 EX001 全身同步推理、LeRobot 微调和开环评测。它取代了临时的 Qwen3.5 单头模型，后续仅维护 Wall-OSS-0.5 和 WALL-OSS-1.0。已有单头权重请保留配套代码版本。
+
 - 2026 年 6 月：Wall-X 1.1.0 更新 Wall-OSS-0.5 训练与推理栈，包含公开 serving/evaluation runtime、DMuon 训练支持，以及安装期 CUDA 算子编译。
 - 2026 年 5 月：发布 [WALL-WM: Carving World Action Modeling at the Event Joints](https://arxiv.org/pdf/2606.01955)。
 - 2026 年 5 月：发布 [Wall-OSS-0.5: A Deployment-Ready VLA with Gradient-Bridged Pretraining](https://arxiv.org/pdf/2605.30877v2)。
@@ -11,10 +13,14 @@ Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理�
 
 ## 模型
 
-- [Wall-OSS-0.5 权重](https://huggingface.co/x-square-robot/wall-oss-0.5) 对应下方训练和评测示例。
-- 2612-2B 当前支持桌面双臂同步推理。请单独获取 step 100000 权重包及对应的 Golden 样例，按[数值自检与本机回放指南](docs/MOT2612.md)操作。
+| 权重 | 安装目标 | 使用指南 |
+| --- | --- | --- |
+| [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5)（Qwen2.5-VL） | `oss05` | [训练与部署](workspace/README.md) |
+| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0)（Qwen3.5-2B 双头） | `oss10` | [模型卡](docs/MODEL_CARD_WALL_OSS_1_0.md) · [下载与自检](docs/MOT2612.md#assets) · [合成数据全流程](docs/MOT2612.md#synthetic-walkthrough) |
 
-两版模型共用 `bash scripts/run_serving.sh --checkpoint-path DIR`，通过权重配置自动识别。Wall-OSS-0.5 默认返回原始动作，2612-2B 返回序列化的 R 头双臂指令，EX001 还包含 S 头的身体预测。
+WALL-OSS-1.0 保留安装别名 `mot2612` 和协议标识 `model_id=2612-mot-2b-api`。可传入 HF 下载根目录或 `model/` 子目录。校验时只允许 `model/` 中存在清单指定的真实文件，请将报告及缓存保存在外部。
+
+两版模型共用 `bash scripts/run_serving.sh --checkpoint-path DIR`，通过权重配置自动识别。Wall-OSS-0.5 默认返回原始动作，WALL-OSS-1.0 返回序列化的 R 头双臂指令，EX001 还包含 S 头的身体预测。
 
 默认监听 `127.0.0.1:32195`，可访问 `/healthz` 检查服务。跨机连接请用 `--host` 指定内网地址。服务不提供客户端认证，请使用可信网络或带认证的隧道。单条请求上限为 32 MiB。出现文本错误后，用请求编号查询服务端日志，并重新连接。默认使用参考图像预处理流程。
 
@@ -29,12 +35,26 @@ conda create -y -n wallx-oss05 python=3.10 pip=24.3.1
 conda activate wallx-oss05
 bash scripts/install_gpu.sh oss05
 
-conda create -y -n wallx-mot2612 python=3.10 pip=24.3.1
-conda activate wallx-mot2612
-bash scripts/install_gpu.sh mot2612
+conda create -y -n wallx-oss10 python=3.10 pip=24.3.1
+conda activate wallx-oss10
+bash scripts/install_gpu.sh oss10
 ~~~
 
-使用 Wall-OSS-0.5 前切回 wallx-oss05 环境。双头模型请参考 [2612-2B 指南](docs/MOT2612.md)。
+使用 Wall-OSS-0.5 前切回 wallx-oss05 环境。双头模型请参考 [WALL-OSS-1.0 指南](docs/MOT2612.md)。
+
+## WALL-OSS-1.0 快速验证
+
+在 wallx-oss10 环境中运行以下命令。EX001 用户将 `ROBOT` 改为 `ex001`。用相同的 `ROBOT` 参数在另一个终端运行 `python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2`。该示例只打印预测结果，32 行中仅前 31 行有效。
+
+~~~bash
+export MODEL="$HOME/wall-oss-1.0" ROBOT=desktop
+hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
+python -m wall_x.inference.mot2612.bundle "$MODEL"
+bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
+  --selfcheck "$MODEL/fixtures/$ROBOT" --host 127.0.0.1 --port 43821
+~~~
+
+下面的 LeRobot、Fake Inference、LIBERO 与开环示例仅用于 Wall-OSS-0.5。
 
 ## 使用 LeRobot 训练
 

@@ -1,5 +1,11 @@
 # Wall-X Model Deployment Guide for RTX 5090
 
+> **Wall-OSS-0.5 only.** The wrappers below set 0.5-specific CUDA Graph,
+> experimental engine and training configuration options. For WALL-OSS-1.0
+> use a separate `oss10` environment and the [dual-head guide](../../docs/MOT2612.md).
+> Pass the Hub root to `scripts/run_serving.sh` without these options. This
+> guide does not establish WALL-OSS-1.0 compatibility on an RTX 5090.
+
 Use this guide for Wall-OSS-0.5 on RTX 5090 (Blackwell, SM120). Verify the build on your target machine.
 
 Related files are in `workspace/rtx5090/`:

@@ -63,7 +63,7 @@ export PATH="$CUDA_HOME/bin:$PATH"
 # A800 example. Change both architecture settings for a different target.
 export TORCH_CUDA_ARCH_LIST=8.0 FLASH_ATTN_CUDA_ARCHS=80
 export MAX_JOBS=4 NVCC_THREADS=1
-MODEL=oss05  # or mot2612
+MODEL=oss05  # or oss10 (alias: mot2612)
 bash scripts/install_gpu.sh "$MODEL"
 python -m pip check
 python -c 'import os, torch; print(torch.__version__, torch.version.cuda, torch.cuda.device_count()); assert torch.cuda.device_count() >= int(os.environ["NPROC_PER_NODE"])'
@@ -72,7 +72,7 @@ python -c 'import os, torch; print(torch.__version__, torch.version.cuda, torch.
 When the GPU workers have no internet access, prepare a complete wheel
 directory on a connected build host with matching Python, Linux, GPU
 architecture, CUDA, Torch and C++ ABI. Include the build tools, transitive
-dependencies, a matching FlashAttention wheel and, for 2612-2B, the wheel
+dependencies, a matching FlashAttention wheel and, for WALL-OSS-1.0, the wheel
 from `python scripts/fetch_causal_wheel.py "$WHEELS"`. For Wall-OSS-0.5
 also provide the DMuon wheel or source at the revision pinned in
 `scripts/install_gpu.sh`. On the worker, use the same CUDA settings.
@@ -114,7 +114,13 @@ torchrun --master_addr="$MASTER_ADDR" --master_port="$MASTER_PORT" \
 
 For serving, [export the completed checkpoint](../README.md#wall-oss-05-inference-export).
 
-### 2612-2B
+### WALL-OSS-1.0
+
+Stage the [Hub layout](MOT2612.md#assets) on a shared mount. Use the same
+`checkpoint_path` on every worker and keep run, dataset and cache directories
+outside `model/`. The launcher accepts the Hub root via `--checkpoint-path`
+to override the YAML. Keep that override on resume. A local-directory download
+avoids symlinks to a per-user Hub cache. Budget for a full hash read per worker.
 
 Choose the [desktop](MOT2612.md#desktop-fine-tuning) or
 [EX001](MOT2612.md#ex001-fine-tuning) config and its matching calibration.

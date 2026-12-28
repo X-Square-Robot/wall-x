@@ -55,8 +55,8 @@ Download these resources locally in advance:
 | [Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) | Processor | `model.processor_path`, `model.pretrained_path` |
 
 ```bash
-huggingface-cli download X-Square-Robot/wall-oss-0.5 --local-dir /path/to/wall-oss-0.5
-huggingface-cli download Qwen/Qwen2.5-VL-3B-Instruct --local-dir /path/to/Qwen2.5-VL-3B-Instruct
+hf download X-Square-Robot/wall-oss-0.5 --local-dir /path/to/wall-oss-0.5
+hf download Qwen/Qwen2.5-VL-3B-Instruct --local-dir /path/to/Qwen2.5-VL-3B-Instruct
 ```
 
 ### 2.3 Path Conventions (Adjust as Needed)

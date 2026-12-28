@@ -38,6 +38,11 @@ package installation.
 
 ## News
 
+- [1.2.0] WALL-OSS-1.0 adds dual-head inference, LeRobot fine-tuning and
+  open-loop evaluation for desktop dual arms and EX001. It replaces the
+  interim single-head Qwen3.5 model. Only Wall-OSS-0.5 and WALL-OSS-1.0
+  are maintained. Keep the original code revision for single-head weights.
+
 - [June 2026] Wall-X 1.1.0 updates the open-source training and inference
   stack for Wall-OSS-0.5, including the public serving/evaluation runtime,
   DMuon training support, and install-time CUDA operator builds.
@@ -50,12 +55,15 @@ package installation.
 | Checkpoint | Installer target | Where to start |
 | --- | --- | --- |
 | [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5) (Qwen2.5-VL) | `oss05` | [LeRobot training](#training), [serving and evaluation](#inference) |
-| 2612-2B (Qwen3.5, dual head) | `mot2612` | [Desktop replay](docs/MOT2612.md) · [EX001 full-body replay](docs/MOT2612.md#ex001-full-body-replay) · [Open-loop evaluation](docs/MOT2612.md#open-loop-evaluation) · [Desktop fine-tuning](docs/MOT2612.md#desktop-fine-tuning) · [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) |
+| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0) (Qwen3.5-2B, dual head) | `oss10` | [Model card](docs/MODEL_CARD_WALL_OSS_1_0.md) · [Smoke test](docs/MOT2612.md#synthetic-walkthrough) · [Desktop replay](docs/MOT2612.md) · [EX001 full-body replay](docs/MOT2612.md#ex001-full-body-replay) · [Open-loop evaluation](docs/MOT2612.md#open-loop-evaluation) · [Desktop fine-tuning](docs/MOT2612.md#desktop-fine-tuning) · [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) |
 
 Both models use `bash scripts/run_serving.sh --checkpoint-path DIR`.
-Wall-OSS-0.5 returns raw actions by default. 2612-2B uses S and R together
-during denoising and returns R arm commands plus S body predictions on EX001. Supply the
-2612-2B bundle and its reference fixture separately.
+Wall-OSS-0.5 returns raw actions by default. WALL-OSS-1.0 uses S and R together
+during denoising and returns R arm commands plus S body predictions on EX001. The installer
+accepts `mot2612` as an alias for `oss10`. The wire contract remains
+`model_id=2612-mot-2b-api`. Pass the downloaded Hub root or its `model/`
+directory. Both use the same strict verification. [Download and check the
+base](docs/MOT2612.md#assets) before trying the standalone client.
 
 ### Network settings
 
@@ -76,7 +84,7 @@ only for the trusted process. Checkpoint YAML cannot grant this permission.
 For scheduled jobs, see [GPU cluster setup](docs/CLUSTER.md) for local storage, network access, CUDA builds and worker launch commands.
 
 Use a separate Python 3.10 environment for each model. Wall-OSS-0.5 uses
-Transformers 4.57.6 and LeRobot 0.4.4. 2612-2B uses Transformers 5.2.0 and its
+Transformers 4.57.6 and LeRobot 0.4.4. WALL-OSS-1.0 uses Transformers 5.2.0 and its
 own LeRobot reader. Installing both dependency sets together breaks the Hub
 and NumPy version constraints.
 
@@ -93,17 +101,17 @@ bash scripts/install_gpu.sh oss05
 ~~~
 
 ~~~bash
-# 2612-2B
-conda create -y -n wallx-mot2612 python=3.10 pip=24.3.1
-conda activate wallx-mot2612
-bash scripts/install_gpu.sh mot2612
+# WALL-OSS-1.0
+conda create -y -n wallx-oss10 python=3.10 pip=24.3.1
+conda activate wallx-oss10
+bash scripts/install_gpu.sh oss10
 ~~~
 
 The [installer](scripts/install_gpu.sh) installs PyTorch 2.10.0+cu128 first,
 then the model dependencies, including Wall-OSS-0.5 fine-tuning dependencies, and runs pip check and
 native import checks. It builds Wall-OSS-0.5 in editable mode so source
-launchers find its CUDA operators. Keep that checkout in place. 2612-2B uses
-a wheel without the Wall-OSS-0.5 extension. Use a clean checkout for 2612-2B source
+launchers find its CUDA operators. Keep that checkout in place. WALL-OSS-1.0 uses
+a wheel without the Wall-OSS-0.5 extension. Use a clean checkout for WALL-OSS-1.0 source
 commands so they cannot import a leftover Wall-OSS-0.5 binary.
 
 - The tested GPU is an A800 (SM80). On a build host without a visible GPU,
@@ -123,19 +131,19 @@ set `FLASH_ATTENTION_FORCE_BUILD=TRUE`, `FLASH_ATTN_CUDA_ARCHS=80` and
 `TORCH_CUDA_ARCH_LIST=8.0` before installing. Use `NVCC_THREADS=1` to
 limit compiler memory. A GPU-specific build must be rebuilt for other SMs.
 
-On Linux x86-64 with the matching ABI, 2612-2B downloads the causal-conv1d
+On Linux x86-64 with the matching ABI, WALL-OSS-1.0 downloads the causal-conv1d
 wheel from its GitHub release, verifies SHA-256 and aligns the local filename
 with the version in its metadata. If GitHub assets are unavailable, use
 `WALLX_CAUSAL_SOURCE=1 CAUSAL_CONV1D_FORCE_BUILD=TRUE` for a source build.
 For a public PyPI mirror, set `PIP_INDEX_URL` and verify downloaded packages
 against PyPI hashes. The Torch step uses its own index.
 
-For the dual-head model follow the [2612-2B guide](docs/MOT2612.md)
+For the dual-head model follow the [WALL-OSS-1.0 guide](docs/MOT2612.md)
 for the package layout, numerical check and local replay.
 
 ## Training
 
-For **2612-2B**, follow [desktop](docs/MOT2612.md#desktop-fine-tuning) or [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
+For **WALL-OSS-1.0**, follow [desktop](docs/MOT2612.md#desktop-fine-tuning) or [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
 
 The following training and inference examples use **Wall-OSS-0.5**.
 
@@ -190,7 +198,7 @@ them on readback. It omits training state and redundant normalizer buffers.
 Serving rebuilds the normalizers from the packaged action and state quantiles.
 Allow space for a full copy of the model. This command supports the standard
 LeRobot flow setup without an external action tokenizer. The flat base
-checkpoint and 2612-2B use different formats.
+checkpoint and WALL-OSS-1.0 use different formats.
 
 Copy the entire output directory and use it as `CKPT` in the
 [serving example](#websocket-serving). Keep the original checkpoint for
@@ -199,7 +207,7 @@ observation with identical preprocessing and noise.
 
 ## Inference
 
-For 2612-2B see [desktop](docs/MOT2612.md#local-replay) or [EX001 full-body](docs/MOT2612.md#ex001-full-body-replay) inference.
+For WALL-OSS-1.0 see [desktop](docs/MOT2612.md#local-replay) or [EX001 full-body](docs/MOT2612.md#ex001-full-body-replay) inference.
 
 ### Basic Action Inference
 
@@ -246,7 +254,7 @@ bash scripts/run_serving.sh \
 ~~~
 
 From a second shell run `curl -f http://127.0.0.1:43821/healthz`.
-Use the [2612-2B startup command](docs/MOT2612.md#local-replay) for the dual-head bundle.
+Use the [WALL-OSS-1.0 startup command](docs/MOT2612.md#local-replay) for the dual-head bundle.
 
 The wrapper has no built-in checkpoint path. It returns raw model action chunks
 by default, which is suitable for open-loop evaluation. Pass

@@ -7,7 +7,7 @@ Pass file and directory paths explicitly.
 [Install the matching environment](../README.md#environment-setup) first.
 Both models use `run_serving.sh --checkpoint-path DIR`. The service
 binds to `127.0.0.1:32195` by default. See [network settings](../README.md#network-settings)
-and the [2612-2B guide](../docs/MOT2612.md) for model-specific options.
+and the [WALL-OSS-1.0 guide](../docs/MOT2612.md) for model-specific options.
 
 ## Inference smoke test (Wall-OSS-0.5)
 
@@ -115,7 +115,7 @@ bash scripts/run_serving.sh --checkpoint-path /path/to/checkpoint -- \
 ## Open-loop WebSocket evaluation
 
 `draw_openloop_plot.py` compares predicted action chunks from a running
-WebSocket server against LeRobot dataset ground truth. 2612-2B uses [`--mot2612-cache`](../docs/MOT2612.md#open-loop-evaluation).
+WebSocket server against LeRobot dataset ground truth. WALL-OSS-1.0 uses [`--mot2612-cache`](../docs/MOT2612.md#open-loop-evaluation).
 For Wall-OSS-0.5, start the raw action server above and supply both
 `--dataset-root` and `--train-config`.
 
@@ -155,7 +155,24 @@ python scripts/merge_tokenizer.py \
 
 Most scripts support `--help` for their command-line options.
 
-## 2612-2B desktop and EX001 tools
+## WALL-OSS-1.0 desktop and EX001 tools
+
+Install with `oss10` (alias `mot2612`). Set `MODEL` to the Hub download root.
+Start the server in the first terminal and run the client in a second one.
+
+~~~bash
+bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type desktop --port 43821
+~~~
+
+~~~bash
+python scripts/wall_oss10_client_example.py --embodiment teletwin_desktop/gripper-g --history 4
+python scripts/make_synthetic_lerobot_example.py --checkpoint-path "$MODEL" --output-dir ./demo
+~~~
+
+The client sends synthetic input without a training cache. For EX001 pass
+`--robot-type ex001` on both sides and use `quanta_x1_pro/gripper-g`.
+See the [two-step example](../docs/MOT2612.md#synthetic-walkthrough) for the
+generated config, resume and export commands.
 
 - `run_serving.sh --checkpoint-path DIR` selects the runtime from metadata.
 - `check_mot2612_numerics.py` compares the base model to an RGB v2 fixture.
@@ -163,4 +180,4 @@ Most scripts support `--help` for their command-line options.
 - `check_mot2612_export.py` compares an exported package with a DCP restore.
 - `draw_openloop_plot.py` also evaluates R arm commands and EX001 S body predictions.
 
-See the [2612-2B guide](../docs/MOT2612.md) for examples and limitations.
+See the [WALL-OSS-1.0 guide](../docs/MOT2612.md) for examples and limitations.

@@ -1,0 +1,159 @@
+---
+language:
+- en
+tags:
+- robotics
+- vision-language-action
+- safetensors
+- dual-arm
+- wall-x
+---
+
+# WALL-OSS-1.0
+
+WALL-OSS-1.0 is a synchronous vision-language-action policy built on a Qwen3.5-2B
+backbone. It uses ten flow-matching updates. The state head (S) predicts
+follower motion and the command head (R) predicts master commands. They
+exchange information during denoising. Use both heads and the matching
+processor, prompt and normalization files. The backbone size does not count
+all policy parameters.
+
+The base snapshot is step 100000. Its stable wire ID is
+`2612-mot-2b-api`. Use [Wall-X](https://github.com/X-Square-Robot/wall-x)
+1.2.0 with the `oss10` installer target (`mot2612` is an alias). The earlier
+single-head Qwen3.5 checkpoint is incompatible.
+
+## Inputs and outputs
+
+Send a UTF-8 instruction, synchronized RGB images from the front and two wrist
+cameras (base64 JPEG or JPEG bytes), and physical observations in a
+`public_v2` Form 2 MessagePack request over WebSocket. Supply zero to four
+past follower states, oldest first. Matching command history is optional.
+Server-managed history and asynchronous RTC are unsupported.
+
+| Mode | Embodiment | Required state | Predicted outputs |
+| --- | --- | --- | --- |
+| `desktop` | `quanta_x1_pro/gripper-g` or `teletwin_desktop/gripper-g` | Two arms | R master commands for both arms |
+| `ex001` | `quanta_x1_pro/gripper-g` | Two arms, odometry, lift and head | R arms and S body predictions |
+
+Each arm has XYZ position in metres, roll/pitch/yaw in radians and Gripper-G
+opening in radians. EX001 `car_pose` contains velocity [vx, vy, yaw rate]
+in m/s, m/s and rad/s. The returned `velocity_decomposed_odom` masks vy to
+zero. Lift is in metres. Head yaw and pitch are in radians, positive pitch
+down. Use the robot type in the handshake to distinguish the two Quanta modes.
+
+Each channel has 32 serialized rows at 33.7 ms intervals. Use **only the first 31** (`valid_rows`).
+The first command is at +33.7 ms and the last valid one at +1.0447 s. The
+final row repeats the previous row. There is no observation anchor to discard.
+
+## Download and verify
+
+Use a fresh Linux Python 3.10 environment with CUDA 12.8, a matching compiler
+and a compatible GPU. Run commands from a Wall-X 1.2.0 checkout.
+
+~~~bash
+bash scripts/install_gpu.sh oss10
+export MODEL="$HOME/wall-oss-1.0"
+hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
+(cd "$MODEL" && sha256sum -c SHA256SUMS)
+python -m wall_x.inference.mot2612.bundle "$MODEL"
+~~~
+
+For a separate machine with the legacy Hugging Face Hub 0.x CLI, the equivalent
+download is `huggingface-cli download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"`.
+Use a local directory with real files. Hub snapshot symlinks fail validation.
+
+~~~text
+README.md
+LICENSE
+SHA256SUMS
+model/
+  mot.json
+  model.safetensors
+  config.json
+  config.yml
+  data_config.yml
+  normalizer_action.pth
+  normalizer_propri.pth
+  processor/
+  stats/
+fixtures/
+  desktop/
+  ex001/
+~~~
+
+The two fixture directories each contain `manifest.json`, `requests.json` and
+`reference.npz`. Keep Hub metadata, caches and reports outside `model/`.
+A Hub root and its `model/` subdirectory are interchangeable as checkpoint
+arguments. The loader validates the manifest, exact inventory, file digests
+and tensor schema. Use only trusted downloads.
+
+## Numerical check and local replay
+
+Set `ROBOT=ex001` for full-body inference. Run the client in another terminal
+with the same robot setting.
+
+~~~bash
+export ROBOT=desktop
+python scripts/check_mot2612_numerics.py --checkpoint-path "$MODEL" \
+  --robot-type "$ROBOT" --fixture "$MODEL/fixtures/$ROBOT" --report "$ROBOT.json"
+bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
+  --host 127.0.0.1 --port 43821 --cuda-id 0
+~~~
+
+~~~bash
+export ROBOT=desktop
+python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2
+~~~
+
+The example prints predictions and never issues robot commands. Reference
+tests cover four desktop and six EX001 cases. They check numerical consistency,
+not task success. Peak GPU memory and warm latency (P50/P95) are pending
+final release measurements for each mode.
+
+## Fine-tuning
+
+Use a separate training job and the original base. A smoke test can use
+synthetic video-backed LeRobot v2.1 episodes. Stop the server first if
+training on the same GPU.
+
+~~~bash
+python scripts/make_synthetic_lerobot_example.py --robot-type desktop \
+  --checkpoint-path "$MODEL" --output-dir ./demo
+NPROC_PER_NODE=2 bash scripts/run_training_mot2612.sh --config ./demo/train.yml --max-steps 1
+~~~
+
+For real recordings map synchronized cameras, measured states and absolute
+master commands as shown in `docs/MOT2612.md` in the
+[Wall-X 1.2.0 checkout](https://github.com/X-Square-Robot/wall-x).
+Check rotation conventions, units, follower gripper calibration and timestamp
+alignment. Keep the frozen model statistics. Resume from a complete DCP step
+and export an inference directory before serving. Synthetic examples exercise
+the pipeline only.
+
+## Limitations and safety
+
+Use for offline evaluation and supervised research. The service has no
+authentication or transport encryption by default. Bind to loopback or use
+an authenticated private tunnel. Never expose it directly to the internet.
+A successful replay does not certify deployment. Validate camera ordering,
+calibration, workspace and controller limits independently. Keep collision
+checks, operator supervision and an emergency stop outside the model.
+Do not send synthetic predictions to hardware.
+
+## License, sources and citation
+
+Consult the `LICENSE` distributed with this model for the terms covering
+weights and fixtures. The Apache-2.0 license of the Wall-X code does not
+grant separate rights to these assets or training data. The architecture
+uses Qwen3.5 and Hugging Face Transformers. See the project's
+[third-party notices](https://github.com/X-Square-Robot/wall-x/blob/main/THIRD_PARTY_NOTICES.md)
+for source attribution and dependencies.
+
+~~~bibtex
+@misc{xsquarerobot_walloss10,
+  author = {{X-Square Robot}},
+  title = {{WALL-OSS-1.0}: A Dual-Head Vision-Language-Action Policy},
+  url = {https://huggingface.co/x-square-robot/wall-oss-1.0}
+}
+~~~

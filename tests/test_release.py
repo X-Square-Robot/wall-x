@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -42,7 +43,7 @@ def test_release_scan_rejects_private_or_unsafe_content(example):
         _check_public_file("example", example)
 
 
-def test_distribution_contains_public_assets_only():
+def test_distribution_contains_public_assets_only(tmp_path):
     dist = os.environ.get("WALLX_RELEASE_DIST")
     if not dist:
         pytest.skip("Set WALLX_RELEASE_DIST to a built sdist/wheel directory")
@@ -62,6 +63,21 @@ def test_distribution_contains_public_assets_only():
         wheel_names = archive.namelist()
         for member in archive.infolist():
             _check_public_file(member.filename, archive.read(member))
+        for script in (
+            "wall_oss10_client_example.py",
+            "make_synthetic_lerobot_example.py",
+        ):
+            (entry,) = (
+                name for name in wheel_names if name.endswith(".data/scripts/" + script)
+            )
+            tool = tmp_path / script
+            tool.write_bytes(archive.read(entry))
+            help_text = subprocess.check_output(
+                [sys.executable, "-I", "-S", str(tool), "--help"],
+                cwd=tmp_path,
+                text=True,
+            )
+            assert "--robot-type" in help_text
         (metadata,) = (n for n in wheel_names if n.endswith(".dist-info/METADATA"))
         assert b"Version: 1.2.0" in archive.read(metadata).splitlines()
     for names in (source_names, wheel_names):
@@ -77,6 +93,14 @@ def test_distribution_contains_public_assets_only():
             "wall_x/inference/mot2612/openloop.py",
             "check_mot2612_numerics.py",
             "docs/MOT2612.md",
+            "docs/MODEL_CARD_WALL_OSS_1_0.md",
+            "wall_oss10_client_example.py",
+            "make_synthetic_lerobot_example.py",
+            "scripts/README.md",
+            "workspace/README.md",
+            "workspace/rtx5090/DEPLOY.md",
+            "workspace/rtx5090/README.md",
+            "README.zh-CN.md",
             "docs/CLUSTER.md",
             "wall_x/trainer/export_oss05.py",
             "wall_x/inference/dual_head/engine.py",
@@ -148,6 +172,26 @@ def test_causal_download_is_verified(tmp_path, monkeypatch):
     target = fetch(tmp_path)
     assert target.read_bytes() == b"wheel"
     assert "+" not in target.name
+
+
+def test_hub_card_and_entry_points():
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    card = (root / "docs/MODEL_CARD_WALL_OSS_1_0.md").read_text()
+    start, header, body = card.split("---\n", 2)
+    assert not start
+    assert "robotics" in yaml.safe_load(header)["tags"]
+    for doc in (
+        body,
+        (root / "README.md").read_text(),
+        (root / "README.zh-CN.md").read_text(),
+    ):
+        assert "WALL-OSS-1.0" in doc
+        assert "x-square-robot/wall-oss-1.0" in doc
+        assert "2612-mot-2b-api" in doc
+    for script in re.findall(r"(?:bash|python) (scripts/[\w.]+)", body):
+        assert (root / script).is_file()
 
 
 def test_wandb_is_an_optional_training_dependency():

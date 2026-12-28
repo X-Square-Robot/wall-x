@@ -8,6 +8,8 @@ OPS_DIR = Path("wall_x") / "model" / "core" / "ops"
 CSRC_DIR = OPS_DIR / "csrc"
 
 PUBLIC_SCRIPTS = [
+    "scripts/wall_oss10_client_example.py",
+    "scripts/make_synthetic_lerobot_example.py",
     "scripts/check_mot2612_numerics.py",
     "scripts/check_mot2612_export.py",
     "scripts/run_training_mot2612.sh",
@@ -88,11 +90,21 @@ release_data = [
             "workspace/example/mot2612_ex001_lerobot.yml",
         ],
     ),
-    ("share/wall_x/docs", ["docs/MOT2612.md", "docs/CLUSTER.md"]),
+    (
+        "share/wall_x/docs",
+        ["docs/MOT2612.md", "docs/CLUSTER.md", "docs/MODEL_CARD_WALL_OSS_1_0.md"],
+    ),
+    ("share/wall_x/scripts", ["scripts/README.md"]),
+    ("share/wall_x/workspace", ["workspace/README.md"]),
+    (
+        "share/wall_x/workspace/rtx5090",
+        ["workspace/rtx5090/README.md", "workspace/rtx5090/DEPLOY.md"],
+    ),
     (
         "share/wall_x",
         [
             "README.md",
+            "README.zh-CN.md",
             "requirements.txt",
             "requirements-oss05-training.txt",
             "requirements-mot2612.txt",
