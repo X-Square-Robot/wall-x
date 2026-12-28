@@ -28,7 +28,16 @@ warmup_steps: 200
 learning_rate: 1.0e-5
 weight_decay: 1.0e-8
 max_grad_norm: 1.0
-gradient_accumulation_steps: 4
+# Four samples per rank per optimizer update. Use 1 x 4 for small datasets.
+micro_batch_size: 4
+gradient_accumulation_steps: 1
+gradient_checkpointing: true
+foreach: true
+dataloader:
+  num_workers: 4
+  persistent_workers: true
+  prefetch_factor: 2
+  pin_memory: true
 save_interval: 5000
 eval_interval: 1000
 eval_samples_per_rank: 4

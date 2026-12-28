@@ -136,3 +136,39 @@ bash scripts/run_training_mot2612.sh --config "$CONFIG"
 For a short check, append `--max-steps 1` to the last command and use a
 separate run directory. Follow the [DCP export guide](MOT2612.md#export-and-verification)
 after the step has a `_SUCCESS` marker.
+
+
+## Multi-node WALL-OSS-1.0
+
+Use the same code, training YAML, base model, dataset, cache and output paths
+on every host. The cache and run directory must be writable shared storage.
+Run the launcher once per host. The following example uses two hosts and four
+visible GPUs per host. Set `NODE_RANK=1` on the second host. Replace the master
+hostname with the reachable address of host zero and use an available port.
+
+~~~bash
+export NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4
+export MASTER_ADDR=train-0.example.org MASTER_PORT=29501
+bash scripts/run_training_mot2612.sh --config /shared/train.yml
+~~~
+
+Use a private network with routing for both Gloo and NCCL. The script starts
+torchrun. Global rank zero prepares the shared cache once, broadcasts its
+fingerprint and synchronizes all ranks before loading training data. To
+pre-stage a large dataset run `--prepare-only` on host zero once ahead of time.
+Use the same `--max-steps` and `--resume-from` arguments on all hosts. Each rank
+writes its own RNG state and DCP shards. Only global rank zero writes metrics,
+logs to W&B and publishes `_SUCCESS` after all shards finish.
+
+For `micro_batch_size: 4` and `gradient_accumulation_steps: 1` the global batch
+is 32. Start with four workers per GPU, checkpointing enabled and the
+[batching recipe](MOT2612.md#batching-and-throughput). Validation draws a
+fixed global grid of `eval_samples_per_rank × WORLD_SIZE` anchors, partitions
+it between ranks and reduces loss totals and counts. Size the validation
+split accordingly.
+
+In a short single-GPU test with FSDP2 CPU offload, batch four with prefetch
+processed 0.365 samples/s versus 0.154 for four single-sample microsteps.
+Compare global `samples_per_sec` divided by world size after warm-up on your
+own hosts. Compare `t_data` and `t_step` across configurations before adding
+more workers. See the [measurement conditions](MOT2612.md#batching-and-throughput).

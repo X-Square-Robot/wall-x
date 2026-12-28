@@ -58,6 +58,16 @@ bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
 
 ## 使用 LeRobot 训练
 
+WALL-OSS-1.0 大数据集可从每卡 `micro_batch_size: 4`、梯度累积 1 步、4 个加载进程和开启梯度检查点开始。小数据集建议保留每卡 1 条样本的默认值。[单卡 A800 共享环境测试](docs/MOT2612.md#batching-and-throughput)启用了 CPU 卸载，吞吐从 0.154 提升至 0.365 样本/秒。请在目标集群上复测。
+
+[多机启动](docs/CLUSTER.md#multi-node-wall-oss-10)时，每台机器执行一次下方命令。将主机名替换为节点 0 的可达地址，第二台机器设置 `NODE_RANK=1`。所有节点共用同一配置、缓存和输出目录。
+
+~~~bash
+NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4 MASTER_ADDR=train-0.example.org MASTER_PORT=29501 \
+  bash scripts/run_training_mot2612.sh --config /shared/train.yml
+~~~
+
+
 仓库内提供了 Qwen2.5 + LeRobot 训练模板：
 
 ```text

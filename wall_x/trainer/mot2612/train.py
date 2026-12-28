@@ -84,6 +84,7 @@ def main():
         help="Override checkpoint_path with a Hub root or model directory",
     )
     parser.add_argument("--resume-from")
+    parser.add_argument("--shared-prepare", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--prepared-cache", help=argparse.SUPPRESS)
     parser.add_argument("--expected-fingerprint", help=argparse.SUPPRESS)
     parser.add_argument(
@@ -93,7 +94,7 @@ def main():
     cfg = read_config(args.config, args.checkpoint_path)
     if args.prepared_cache:
         cfg["data_cache"] = args.prepared_cache
-    if "data_cache" not in cfg:
+    if not args.shared_prepare and "data_cache" not in cfg:
         parser.error(
             "Start mapped LeRobot training via scripts/run_training_mot2612.sh"
         )
@@ -107,6 +108,12 @@ def main():
         level=logging.INFO, format=f"[rank{rank}] %(asctime)s %(message)s"
     )
     try:
+        if args.shared_prepare:
+            from .launch import prepare_shared
+
+            cfg["data_cache"], args.expected_fingerprint = prepare_shared(
+                cfg, resume_from=args.resume_from, max_steps=args.max_steps
+            )
         with ExitStack() as stack:
             run(cfg, args, rank, local_rank, stack)
     except BaseException:

@@ -165,6 +165,18 @@ for the package layout, numerical check and local replay.
 
 For **WALL-OSS-1.0**, follow [teletwin_desktop](docs/MOT2612.md#teletwin_desktop-fine-tuning) or [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
 
+For large WALL-OSS-1.0 datasets start with `micro_batch_size: 4`, one accumulation
+step, four workers per rank and gradient checkpointing. The [training benchmark](docs/MOT2612.md#batching-and-throughput)
+measured 0.154 to 0.365 samples/s on one shared A800 with CPU offload.
+For small datasets keep the default batch size of one.
+Run the same command on each host for [distributed training](docs/CLUSTER.md#multi-node-wall-oss-10),
+using a distinct `NODE_RANK` and a shared master address and port.
+
+~~~bash
+NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4 MASTER_ADDR=train-0.example.org MASTER_PORT=29501 \
+  bash scripts/run_training_mot2612.sh --config /shared/train.yml
+~~~
+
 The following training and inference examples use **Wall-OSS-0.5**.
 
 ### Finetune on LeRobot Datasets

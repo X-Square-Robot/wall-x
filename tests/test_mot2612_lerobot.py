@@ -379,3 +379,94 @@ def test_cpu_offload_requires_a_boolean(tmp_path):
         read_config(path)
     path.write_text("cpu_offload: true\n")
     assert read_config(path)["cpu_offload"] is True
+
+
+def test_multinode_command(tmp_path, monkeypatch):
+    from wall_x.trainer.dual_head import lerobot
+    from wall_x.trainer.mot2612 import launch
+
+    monkeypatch.setattr(
+        lerobot, "read_config", lambda *args: {"checkpoint_path": str(tmp_path)}
+    )
+    monkeypatch.setattr(launch, "read_manifest", lambda root: {})
+    monkeypatch.setattr(
+        prep,
+        "prepare",
+        lambda *a, **k: pytest.fail("launcher must not prepare per node"),
+    )
+    monkeypatch.setattr("sys.argv", ["launch", "--config", "train.yml"])
+    commands = []
+    monkeypatch.setattr(launch.os, "execvp", lambda exe, cmd: commands.append(cmd))
+    for key, val in dict(
+        NNODES="2",
+        NODE_RANK="1",
+        NPROC_PER_NODE="4",
+        MASTER_ADDR="node-0",
+        MASTER_PORT="29201",
+    ).items():
+        monkeypatch.setenv(key, val)
+    launch.main()
+    cmd = commands[0]
+    assert "--shared-prepare" in cmd
+    for key, val in dict(
+        nnodes="2",
+        node_rank="1",
+        nproc_per_node="4",
+        master_addr="node-0",
+        master_port="29201",
+    ).items():
+        assert cmd[cmd.index("--" + key) + 1] == val
+    monkeypatch.setenv("NODE_RANK", "2")
+    with pytest.raises(SystemExit):
+        launch.main()
+    monkeypatch.delenv("NODE_RANK")
+    with pytest.raises(SystemExit):
+        launch.main()
+
+
+def _shared_worker(rank, root):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import torch.distributed as dist
+
+    from wall_x.trainer.mot2612.launch import prepare_shared
+
+    def build(cfg, automatic):
+        assert automatic and rank == 0
+        with (root / "writer").open("x") as f:
+            f.write(str(rank))
+        return SimpleNamespace(
+            root=root,
+            fingerprint="test",
+            episodes=[{"length": 100}],
+            train_ids=[0],
+            val_ids=[0],
+        )
+
+    dist.init_process_group(
+        "gloo", init_method=(root / "rendezvous").as_uri(), rank=rank, world_size=2
+    )
+    try:
+        with patch.object(prep, "prepare", build):
+            assert prepare_shared({}) == (str(root.resolve()), "test")
+            with pytest.raises(ValueError, match="differs"):
+                prepare_shared({"seed": rank})
+            with pytest.raises(ValueError, match="differs"):
+                prepare_shared({}, max_steps=rank + 1)
+        with patch.object(prep, "prepare", side_effect=ValueError("bad cache")):
+            with pytest.raises(RuntimeError, match="bad cache"):
+                prepare_shared({})
+    finally:
+        dist.destroy_process_group()
+
+
+def test_shared_writer_gloo(tmp_path, monkeypatch):
+    import sys
+
+    import torch.multiprocessing as mp
+
+    if sys.platform.startswith("linux"):
+        monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
+    mp.spawn(_shared_worker, args=(tmp_path,), nprocs=2, join=True)
+    assert (tmp_path / "writer").read_text() == "0"

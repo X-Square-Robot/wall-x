@@ -333,3 +333,69 @@ def test_compact_micro_batch(mobile):
         assert torch.equal(result[key], torch.cat([s["pd"][key] for s in examples]))
     with pytest.raises(ValueError, match="layout"):
         compact_batch(examples[:3] + [ds[0, 12, 8, 2]], wrapper)
+
+
+def _fixed_head_comparison(device):
+    """Isolate the reduction from mixed-precision transformer rounding."""
+    ds = recording(2)
+    samples = [ds[0, i, 16, 2]["pd"] for i in range(8, 12)]
+    for length, part in zip([8, 10, 14, 16], samples, strict=True):
+        part["pd_label"] &= (part["pd_offset"] <= length)[..., None, None]
+    pd = {k: torch.cat([d[k] for d in samples]).to(device) for k in samples[0]}
+    state = dict(
+        x=pd["pd_values"],
+        z=pd["pd_values"],
+        tau=torch.zeros_like(pd["pd_role"], dtype=torch.float32),
+        role=pd["pd_role"],
+        dv=pd["pd_dim_valid"],
+    )
+    cfg = {
+        "physical_dynamics": dict(
+            enabled=True,
+            compact_sr_tokens=True,
+            drop_g_and_ctrl=True,
+            masked_token_compaction=False,
+            tip_loss_weight=0.2,
+        )
+    }
+    ap = SimpleNamespace(
+        pd_compact_sr_tokens=True,
+        action_hidden_size=8,
+        action_proj_back=torch.nn.Linear(8, 26).to(device),
+        pd_out_R=torch.nn.Linear(8, 26).to(device),
+    )
+    hidden = torch.randn(
+        4, pd["pd_tok_valid"].shape[1], 8, device=device, requires_grad=True
+    )
+
+    def objective(sl):
+        total, logs, *_ = loss(
+            ap,
+            hidden[sl],
+            {k: v[sl] for k, v in state.items()},
+            {k: v[sl] for k, v in pd.items()},
+            vla_config=cfg,
+        )
+        return torch.stack([total, logs["pd_tip_loss"]])
+
+    keys = (hidden, ap.action_proj_back.weight, ap.pd_out_R.weight)
+    single = torch.stack([objective(slice(i, i + 1)) for i in range(4)]).mean(0)
+    batch = objective(slice(None))
+    actual = [batch, *torch.autograd.grad(batch[0], keys)]
+    expected = [single, *torch.autograd.grad(single[0], keys)]
+    errors = {}
+    for name, a, b in zip(
+        ("loss_and_tip", "hidden_grad", "S_grad", "R_grad"),
+        actual,
+        expected,
+        strict=True,
+    ):
+        torch.testing.assert_close(a, b, rtol=1e-5, atol=1e-6)
+        errors[name] = (a - b).abs().max().item()
+    return errors
+
+
+def test_weighted_batch_loss_and_gradient():
+    with torch.random.fork_rng(devices=[]):
+        torch.random.default_generator.manual_seed(123)
+        _fixed_head_comparison("cpu")

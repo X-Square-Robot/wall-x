@@ -156,6 +156,22 @@ alignment. Keep the frozen model statistics. Resume from a complete DCP step
 and export an inference directory before serving. Synthetic examples exercise
 the pipeline only.
 
+For larger datasets start with `micro_batch_size: 4`, one accumulation step,
+four DataLoader workers per rank and gradient checkpointing enabled.
+One shared A800 80 GB with FSDP2 CPU offload measured 0.154 samples/s
+for batch one with four accumulation steps and 0.365 samples/s for batch
+four with prefetch and foreach. These short runs exclude validation and
+checkpoint I/O. Measure on your own hardware before sizing a training job.
+
+For two hosts, use shared paths and run this on both after replacing the
+master hostname. Change `NODE_RANK` to 1 on the second host. See
+`docs/CLUSTER.md` in the Wall-X checkout for network and storage requirements.
+
+~~~bash
+NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4 MASTER_ADDR=train-0.example.org MASTER_PORT=29501 \
+  bash scripts/run_training_mot2612.sh --config /shared/train.yml
+~~~
+
 ## Limitations and safety
 
 Use for offline evaluation and supervised research. The service has no
