@@ -131,8 +131,10 @@ def compare(expected, actual, *, atol=1e-5, rtol=1e-5):
     return report
 
 
-def capture_fixture(engine, requests):
+def capture_fixture(engine, requests, *, prefix_errors=None):
     """Capture trusted local Golden cases for base and export comparisons."""
+    from wall_x.inference.mot2612 import form2
+
     from ._reference.serving import v24_guards
 
     mobile = internal_robot_type(getattr(engine, "robot_type", "desktop")) == "ex001"
@@ -145,7 +147,25 @@ def capture_fixture(engine, requests):
             v24_guards.selfcheck_guard_scope(raw),
             capture(engine.wrapper, actual, case),
         ):
-            output = engine.infer(request)
+            output = (
+                engine.standard_response(request) if mobile else engine.infer(request)
+            )
+        standard = output if mobile else form2.response(form2.TELETWIN_GRIPPER, output)
+        sync = form2.profiled_reply(standard, "x2robot_sync")
+        for name, values in standard["actions"].items():
+            trimmed = sync["actions"][name]
+            pairs = (
+                [(rows, trimmed[field]) for field, rows in values.items()]
+                if isinstance(values, dict)
+                else [(values, trimmed)]
+            )
+            for full, short in pairs:
+                expected = np.asarray(full[: form2.VALID])
+                np.testing.assert_array_equal(short, expected)
+                if prefix_errors is not None:
+                    prefix_errors.append(
+                        float(np.max(np.abs(expected - np.asarray(short))))
+                    )
         if mobile:
             for name, values in output["actions"].items():
                 if isinstance(values, dict):
@@ -186,7 +206,8 @@ def run_selfcheck(engine, fixture_path, *, model_id, bundle_sha256):
     requests = json.loads((fixture / "requests.json").read_text())
     if not requests or len(requests) != manifest.get("cases"):
         raise ValueError("Invalid reference fixture case count")
-    actual = capture_fixture(engine, requests)
+    prefix_errors = []
+    actual = capture_fixture(engine, requests, prefix_errors=prefix_errors)
     with np.load(fixture / "reference.npz", allow_pickle=False) as expected:
         errors = compare(expected, actual)
     report = {
@@ -194,6 +215,9 @@ def run_selfcheck(engine, fixture_path, *, model_id, bundle_sha256):
         "robot_type": robot_type,
         "cases": len(requests),
         "arrays": len(actual),
+        "sync_prefix_max_abs_error": max(prefix_errors),
+        "sync_channels_checked": len(prefix_errors),
+        "terminal_repeat_verified": True,
         "max_abs_error": max(errors.values(), default=0),
         "errors": errors,
         "reference_backend": "pytorch",

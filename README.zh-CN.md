@@ -22,7 +22,7 @@ WALL-OSS-1.0 保留安装别名 `mot2612` 和协议标识 `model_id=2612-mot-2b-
 
 两版模型共用 `bash scripts/run_serving.sh --checkpoint-path DIR`，通过权重配置自动识别。Wall-OSS-0.5 默认返回原始动作，WALL-OSS-1.0 返回序列化的 R 头双臂指令，quanta_x1_pro 还包含 S 头的身体预测。
 
-默认监听 `127.0.0.1:32195`，可访问 `/healthz` 检查服务。跨机连接请用 `--host` 指定内网地址。服务不提供客户端认证，请使用可信网络或带认证的隧道。单条请求上限为 32 MiB。出现文本错误后，用请求编号查询服务端日志，并重新连接。默认使用参考图像预处理流程。
+默认监听 `127.0.0.1:32195`，可访问 `/healthz` 检查服务。跨机连接请用 `--host` 指定内网地址。服务不提供客户端认证，请使用可信网络或带认证的隧道。WALL-OSS-1.0 单条请求上限为 12 MiB，Form 2 参数错误会返回 MessagePack 错误码和请求编号，修正后可复用连接。Wall-OSS-0.5 仍限制为 32 MiB，收到文本错误后需重新连接。默认使用参考图像预处理流程。
 
 Wall-OSS-0.5 默认禁止执行 FAST 动作分词器的自定义代码。如需使用，请先审查代码，再仅为可信进程设置 `WALLX_TRUST_REMOTE_CODE=1`。权重中的 YAML 无法开启此权限。
 
@@ -44,7 +44,7 @@ bash scripts/install_gpu.sh oss10
 
 ## WALL-OSS-1.0 快速验证
 
-在 wallx-oss10 环境中运行以下命令。默认机型为 `teletwin_desktop`，全身推理请将 `ROBOT` 改为 `quanta_x1_pro`。用相同的 `ROBOT` 参数在另一个终端运行 `python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2`。该示例只打印预测结果，32 行中仅前 31 行有效。
+在 wallx-oss10 环境中运行以下命令。默认机型为 `teletwin_desktop`，全身推理请将 `ROBOT` 改为 `quanta_x1_pro`。用相同的 `ROBOT` 参数在另一个终端运行 `python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2`。该示例只打印预测结果，默认返回 31 行有效指令。使用 `--response-profile standard` 时返回 32 行，末行重复。官方同步客户端未提供历史时请指定 `--no-history`。
 
 ~~~bash
 export MODEL="$HOME/wall-oss-1.0" ROBOT=teletwin_desktop

@@ -47,12 +47,13 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
         valid_rows=form2.VALID,
         row_dt_s=form2.ROW_DT,
         action_horizon=form2.HORIZON,
-        serialized_horizon=form2.HORIZON,
+        serialized_horizon=form2.wire_rows(meta.get("response_profile", "standard")),
         num_inference_timesteps=10,
         rtc_enabled=False,
         gripper_unit="radians",
         anchor_rows=0,
-        terminal_repeat_rows=1,
+        terminal_repeat_rows=form2.wire_rows(meta.get("response_profile", "standard"))
+        - form2.VALID,
     )
     expected["finetune_step"] = None
     if package is not None:
@@ -101,7 +102,10 @@ def request(data, index, anchor, state, seed, encode, embodiment=None):
     )
 
 
-def commands(result, robot_type=TELETWIN, embodiment=None):
+def commands(result, robot_type=TELETWIN, embodiment=None, *, metadata=None):
+    length = (metadata or {}).get("serialized_horizon", form2.HORIZON)
+    if length not in (form2.HORIZON, form2.VALID):
+        raise ValueError("Invalid serialized horizon")
     expected = dict(
         embodiment=select_embodiment(robot_type, embodiment),
         normalization="provided",
@@ -121,11 +125,11 @@ def commands(result, robot_type=TELETWIN, embodiment=None):
 
     def field(fields, name, width):
         arr = np.asarray(fields.get(name), dtype=np.float64)
-        shape = (form2.HORIZON, width) if width > 1 else (form2.HORIZON,)
+        shape = (length, width) if width > 1 else (length,)
         if (
             arr.shape != shape
             or not np.isfinite(arr).all()
-            or not np.array_equal(arr[-1], arr[-2])
+            or (length == form2.HORIZON and not np.array_equal(arr[-1], arr[-2]))
         ):
             raise ValueError(f"Invalid {name} shape, values or terminal repeat")
         return arr[: form2.VALID]

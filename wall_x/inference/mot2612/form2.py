@@ -1,10 +1,14 @@
 """Physical-unit Form 2 adapter for synchronous dual-arm Task B."""
 
+import base64
+import io
+
 import numpy as np
 
 from wall_x.robot_types import QUANTA, TELETWIN, public_robot_type
 
 from .bundle import MANIFEST_SHA256, MODEL_ID, STEP
+from .protocol import RequestError, normalize, validate
 
 PROTOCOL = "2610-dualhead-v2"
 ROW_DT = 0.0337
@@ -29,7 +33,13 @@ BODY = {
 }
 
 
-def metadata(robot_type=TELETWIN):
+def wire_rows(profile):
+    if profile not in ("x2robot_sync", "standard"):
+        raise ValueError("Expected x2robot_sync or standard")
+    return VALID if profile == "x2robot_sync" else HORIZON
+
+
+def metadata(robot_type=TELETWIN, response_profile="x2robot_sync"):
     robot_type = public_robot_type(robot_type)
     return dict(
         robot_type=robot_type,
@@ -51,7 +61,10 @@ def metadata(robot_type=TELETWIN):
         output_source="master",
         valid_rows=VALID,
         row_dt_s=ROW_DT,
-        serialized_horizon=HORIZON,
+        response_profile=response_profile,
+        action_horizon=HORIZON,
+        serialized_horizon=wire_rows(response_profile),
+        terminal_repeat_rows=wire_rows(response_profile) - VALID,
         anchor_rows=0,
         trained_max_inference_delay=0,
     )
@@ -66,6 +79,13 @@ def _fields(obj, required, optional=()):
         raise ValueError(f"Expected fields {required} with optional fields {optional}")
 
 
+def _physical(value):
+    array = np.asarray(value)
+    if array.dtype.kind not in "iuf":
+        raise ValueError("Expected a numeric measurement")
+    return array.astype(np.float64, copy=False)
+
+
 def _state(frame, *, mobile=False, current=None):
     # Command and follow histories may omit any body channels. Only the
     # observation is required to supply the entire EX001 state.
@@ -76,8 +96,7 @@ def _state(frame, *, mobile=False, current=None):
         item = frame[arm]
         _fields(item, ("position", "rotation_rpy", "gripper"))
         xyz, rpy, grip = (
-            np.asarray(item[key], dtype=np.float64)
-            for key in ("position", "rotation_rpy", "gripper")
+            _physical(item[key]) for key in ("position", "rotation_rpy", "gripper")
         )
         if xyz.shape != (3,) or rpy.shape != (3,) or grip.shape not in ((), (1,)):
             raise ValueError(
@@ -86,13 +105,15 @@ def _state(frame, *, mobile=False, current=None):
         row = np.r_[xyz, rpy, grip]
         if not np.isfinite(row).all():
             raise ValueError(f"Non-finite {arm} reading")
+        if not 0 <= row[-1] <= 1.526:
+            raise ValueError("G gripper outside [0, 1.526] radians")
         out[f"follow{i}_pos"] = row
     if mobile:
         for name, (key, width) in BODY.items():
             if name not in frame:
                 out[key] = current[key].copy()
                 continue
-            value = np.asarray(frame[name], dtype=np.float64)
+            value = _physical(frame[name])
             if width == 1 and value.ndim == 0:
                 value = value.reshape(1)
             if value.shape != (width,) or not np.isfinite(value).all():
@@ -144,6 +165,7 @@ def _noise(options):
 
 def to_internal(payload, robot, *, robot_type=TELETWIN):
     """Validate a physical frame and convert explicit history like current proprioception."""
+    payload = normalize(payload)
     _fields(
         payload,
         ("embodiment", "instruction", "observation"),
@@ -162,8 +184,14 @@ def to_internal(payload, robot, *, robot_type=TELETWIN):
         ),
     )
     mobile = public_robot_type(robot_type) == QUANTA
-    if mobile and payload["embodiment"] != QUANTA_GRIPPER:
-        raise ValueError("quanta_x1_pro requires quanta_x1_pro/gripper-g")
+    embodiment = payload["embodiment"]
+    if embodiment in (TELETWIN, QUANTA):
+        embodiment += "/gripper-g"
+    if embodiment not in EMBODIMENTS or (mobile and embodiment != QUANTA_GRIPPER):
+        raise RequestError(
+            "unsupported_embodiment",
+            "Expected a supported G gripper embodiment for this robot",
+        )
     body = payload.get("return_body")
     if body is not None:
         _fields(body, (), ("car_pose", "lift", "head_pose", "head_pos"))
@@ -173,61 +201,66 @@ def to_internal(payload, robot, *, robot_type=TELETWIN):
             raise ValueError("Expected one boolean switch per body channel")
         if not mobile and any(body.values()):
             raise ValueError("Body actions are unavailable on teletwin_desktop")
-    if payload["embodiment"] not in EMBODIMENTS:
-        raise ValueError("Only dual-arm gripper-G requests are supported")
-    if (
-        payload.get("api_schema", "public_v2") != "public_v2"
-        or payload.get("normalization", "provided") != "provided"
-    ):
-        raise ValueError("Use public_v2 with provided physical-unit normalization")
-    if (
-        payload.get("infer_type", "sync") != "sync"
-        or payload.get("action_horizon", HORIZON) != HORIZON
-    ):
-        raise ValueError("Only synchronous 32-row requests are supported")
     if (
         not isinstance(payload["instruction"], str)
         or not payload["instruction"].strip()
+        or len(payload["instruction"]) > 4096
     ):
         raise ValueError("Instruction is required")
     obs = payload["observation"]
+    if isinstance(obs, dict) and "images" not in obs:
+        raise RequestError("invalid_image", "Missing observation images")
+    if isinstance(obs, dict) and "state" not in obs:
+        raise RequestError("invalid_state", "Missing observation state")
     _fields(obs, ("state", "images"))
     images = obs["images"]
-    _fields(images, VIEWS.keys())
+    with validate("invalid_image", "Expected front, left_wrist and right_wrist images"):
+        _fields(images, VIEWS.keys())
     if payload.get("image_wire_format", "base64") not in ("base64", "jpeg") or any(
         not isinstance(v, (str, bytes)) for v in images.values()
     ):
-        raise ValueError("Expected base64 or JPEG bytes for all three views")
-    state = _state(obs["state"], mobile=mobile)
+        raise RequestError(
+            "invalid_image", "Expected base64 or JPEG bytes for all three views"
+        )
+    with validate(
+        "invalid_state", "Invalid arm or body state, dimensions or G gripper range"
+    ):
+        state = _state(obs["state"], mobile=mobile)
     current = state if mobile else None
     block = {}
-    history = payload.get("history", {})
-    if isinstance(history, bool):
-        history = {"enabled": history}
-    _fields(history, (), ("follow", "command", "enabled", "reset"))
-    for obj, key in (
-        (payload, "use_history"),
-        (history, "enabled"),
-        (history, "reset"),
+    with validate(
+        "invalid_history",
+        "Expected an aligned explicit history sequence of 1 to 4 rows",
     ):
-        if key in obj and not isinstance(obj[key], bool):
-            raise ValueError(f"{key} must be boolean")
-    enabled = payload.get("use_history", history.get("enabled"))
-    if "follow" in history or "command" in history:
-        if (
-            enabled is False
-            or history.get("enabled") is False
-            or history.get("reset")
-            or "follow" not in history
+        history = payload.get("history", {})
+        if isinstance(history, bool):
+            history = {"enabled": history}
+        _fields(history, (), ("follow", "command", "enabled", "reset"))
+        for obj, key in (
+            (payload, "use_history"),
+            (history, "enabled"),
+            (history, "reset"),
         ):
-            raise ValueError("Expected enabled explicit follow history without reset")
-        block["hist_follow"] = _history_rows(history["follow"], current)
-        if "command" in history:
-            block["hist_cmd"] = _history_rows(history["command"], current)
-            if len(block["hist_cmd"]) != len(block["hist_follow"]):
-                raise ValueError("Mismatched history lengths")
-    elif enabled or history.get("enabled"):
-        raise ValueError("Supply explicit history; automatic caching is disabled")
+            if key in obj and not isinstance(obj[key], bool):
+                raise ValueError(f"{key} must be boolean")
+        enabled = payload.get("use_history", history.get("enabled"))
+        if "follow" in history or "command" in history:
+            if (
+                enabled is False
+                or history.get("enabled") is False
+                or history.get("reset")
+                or "follow" not in history
+            ):
+                raise ValueError(
+                    "Expected enabled explicit follow history without reset"
+                )
+            block["hist_follow"] = _history_rows(history["follow"], current)
+            if "command" in history:
+                block["hist_cmd"] = _history_rows(history["command"], current)
+                if len(block["hist_cmd"]) != len(block["hist_follow"]):
+                    raise ValueError("Mismatched history lengths")
+        elif enabled or history.get("enabled"):
+            raise ValueError("Supply explicit history; automatic caching is disabled")
 
     request = dict(
         state=state,
@@ -236,7 +269,11 @@ def to_internal(payload, robot, *, robot_type=TELETWIN):
         physical_dynamics=block,
     )
     if "follow_gripper_zero" in payload:
+        from wall_x.inference.dual_head._reference.serving import gripper_zero
+
         request["follow_gripper_zero"] = payload["follow_gripper_zero"]
+        with validate("invalid_state", "Invalid follow gripper calibration"):
+            gripper_zero.resolve(request)
     # Apply zero correction before converting history into 26D. The shared
     # engine separately corrects the current pose, never the master commands.
     if "hist_follow" in block:
@@ -313,3 +350,64 @@ def response(embodiment, result, *, robot_type=TELETWIN, return_body=None):
         control_context=dict(source="none", slots_set=0),
         grip_check=dict(status="clipped" if clipped else "ok", max=1.526),
     )
+
+
+def decode_views(request):
+    """Decode bounded JPEGs to the same BGR input used by the internal adapter."""
+    import cv2
+    from PIL import Image
+
+    for key, value in request["views"].items():
+        try:
+            if isinstance(value, str):
+                if value.lower().startswith("data:"):
+                    header, _, value = value.partition(",")
+                    if header.lower() not in (
+                        "data:image/jpeg;base64",
+                        "data:image/jpg;base64",
+                    ):
+                        raise ValueError
+                value = base64.b64decode(value, validate=True)
+            if not value or len(value) > 6 * 1024**2:
+                raise ValueError
+            with Image.open(io.BytesIO(value), formats=["JPEG"]) as image:
+                if image.width * image.height > 4096 * 2160:
+                    raise ValueError
+            decoded = cv2.imdecode(np.frombuffer(value, np.uint8), cv2.IMREAD_COLOR)
+            if decoded is None:
+                raise ValueError
+        except (
+            ValueError,
+            TypeError,
+            OSError,
+            cv2.error,
+            Image.DecompressionBombError,
+        ) as exc:
+            raise RequestError(
+                "invalid_image", f"Invalid or oversized JPEG for {key}"
+            ) from exc
+        request["views"][key] = decoded
+
+
+def profiled_reply(standard, profile):
+    """Apply wire framing after the canonical anchor and padding rules."""
+    count = wire_rows(profile)
+
+    def channel(rows):
+        data = np.asarray(rows)
+        if (
+            len(data) != HORIZON
+            or not np.isfinite(data).all()
+            or not np.array_equal(data[-1], data[-2])
+        ):
+            raise RuntimeError("Expected 32 finite rows with one terminal repeat")
+        return rows[:count]
+
+    actions = {}
+    for key, values in standard["actions"].items():
+        actions[key] = (
+            {name: channel(rows) for name, rows in values.items()}
+            if isinstance(values, dict)
+            else channel(values)
+        )
+    return {**standard, "actions": actions}

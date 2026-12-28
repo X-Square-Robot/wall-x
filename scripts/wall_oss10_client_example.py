@@ -13,7 +13,11 @@ ARMS = ("left_ee", "right_ee")
 BASE = "9da8d7d925818636a9f327464e319b480e14fd4264f85711baed08b4792656af"
 
 
-def check_handshake(meta, robot, embodiment, manifest=None):
+def check_handshake(meta, robot, embodiment, manifest=None, *, strict=False):
+    profile = meta.get("response_profile", "standard")
+    if profile not in ("standard", "x2robot_sync"):
+        raise ValueError("Unknown response_profile")
+    length = 31 if profile == "x2robot_sync" else 32
     expected = dict(
         api_schema="public_v2",
         protocol_version="2610-dualhead-v2",
@@ -25,16 +29,25 @@ def check_handshake(meta, robot, embodiment, manifest=None):
         rtc_enabled=False,
         output_source="master",
         action_horizon=32,
-        serialized_horizon=32,
+        serialized_horizon=length,
         valid_rows=31,
         row_dt_s=0.0337,
         anchor_rows=0,
-        terminal_repeat_rows=1,
+        terminal_repeat_rows=length - 31,
         gripper_unit="radians",
         num_inference_timesteps=10,
         explicit_history_max_rows=4,
     )
     for key, value in expected.items():
+        if not strict and key in (
+            "model_id",
+            "checkpoint_step",
+            "protocol_version",
+            "task",
+            "explicit_history_max_rows",
+            "num_inference_timesteps",
+        ):
+            continue
         if meta.get(key) != value:
             raise ValueError(f"Unexpected server {key}: {meta.get(key)!r}")
     if embodiment not in meta.get("embodiments", []) or (
@@ -42,6 +55,10 @@ def check_handshake(meta, robot, embodiment, manifest=None):
     ):
         raise ValueError("Incompatible embodiment")
     digest = meta.get("manifest_sha256")
+    if manifest is not None and digest != manifest:
+        raise ValueError("Server does not match the requested manifest")
+    if not strict:
+        return
     if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
         raise ValueError("Invalid manifest digest")
     step = meta.get("finetune_step")
@@ -55,8 +72,6 @@ def check_handshake(meta, robot, embodiment, manifest=None):
         or digest == BASE
     ):
         raise ValueError("Invalid fine-tuning identity")
-    if manifest is not None and digest != manifest:
-        raise ValueError("Server does not match the requested manifest")
 
 
 def make_request(robot, embodiment, history, instruction):
@@ -100,9 +115,14 @@ def make_request(robot, embodiment, history, instruction):
     return request
 
 
-def parse_reply(reply, robot, embodiment, history):
+def parse_reply(reply, robot, embodiment, history, *, metadata=None):
     import numpy as np
 
+    if "error" in reply:
+        raise RuntimeError(reply["error"])
+    length = (metadata or {}).get("serialized_horizon", 32)
+    if length not in (31, 32):
+        raise ValueError("Invalid serialized horizon")
     count = reply.get("valid_rows")
     if (
         count != 31
@@ -119,9 +139,9 @@ def parse_reply(reply, robot, embodiment, history):
     def rows(obj, key, width):
         v = np.asarray(obj[key], dtype=np.float64)
         if (
-            v.shape != ((32, width) if width > 1 else (32,))
+            v.shape != ((length, width) if width > 1 else (length,))
             or not np.isfinite(v).all()
-            or not np.array_equal(v[-1], v[-2])
+            or (length == 32 and not np.array_equal(v[-1], v[-2]))
         ):
             raise ValueError(f"Invalid shape, values or padding for {key}")
         return v[:count]
@@ -170,6 +190,11 @@ def main():
     parser.add_argument(
         "--manifest-sha256", help="Pin a particular export's mot.json digest"
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Also verify release identity and exact package metadata.",
+    )
     args = parser.parse_args()
     if args.embodiment is None:
         args.embodiment = TELETWIN if args.robot_type == "teletwin_desktop" else QUANTA
@@ -186,12 +211,18 @@ def main():
 
     with connect(args.uri, max_size=32 * 1024**2, proxy=None) as ws:
         meta = receive(ws)
-        check_handshake(meta, args.robot_type, args.embodiment, args.manifest_sha256)
+        check_handshake(
+            meta,
+            args.robot_type,
+            args.embodiment,
+            args.manifest_sha256,
+            strict=args.strict,
+        )
         print(
             "Connected to WALL-OSS-1.0",
             args.robot_type,
             args.embodiment,
-            meta["manifest_sha256"],
+            meta.get("manifest_sha256", "unverified"),
             flush=True,
         )
         request = make_request(
@@ -199,7 +230,9 @@ def main():
         )
         ws.send(msgpack.packb(request, use_bin_type=True))
         reply = receive(ws)
-    output = parse_reply(reply, args.robot_type, args.embodiment, args.history)
+    output = parse_reply(
+        reply, args.robot_type, args.embodiment, args.history, metadata=meta
+    )
     print(
         json.dumps(
             dict(

@@ -43,9 +43,10 @@ zero. Lift is in metres. Head yaw and pitch are in radians, positive pitch
 down. The default mode is `teletwin_desktop`. Check `robot_type` in the handshake,
 since both modes can use the Quanta gripper name.
 
-Each channel has 32 serialized rows at 33.7 ms intervals. Use **only the first 31** (`valid_rows`).
+The default `x2robot_sync` profile sends 31 valid rows at 33.7 ms intervals.
+With `--response-profile standard` use **only the first 31** of 32 rows (`valid_rows`).
 The first command is at +33.7 ms and the last valid one at +1.0447 s. The
-final row repeats the previous row. There is no observation anchor to discard.
+additional standard row repeats the previous row. There is no observation anchor to discard.
 
 ## Download and verify
 

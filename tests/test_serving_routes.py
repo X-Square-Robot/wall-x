@@ -51,7 +51,7 @@ def test_dual_uses_engine_and_checks_before_returning(dual, monkeypatch):
     monkeypatch.setattr(engine, "run_selfcheck", lambda *a: calls.append(a))
     policy = serving.create_policy(args)
     assert args.serialize_actions
-    assert policy == (str(dual), "cuda:0", "14574", "desktop")
+    assert policy == (str(dual), "cuda:0", "14574", "desktop", "x2robot_sync")
     assert calls == [(policy, "golden")]
 
 
@@ -139,7 +139,13 @@ def test_full_body_service(dual, monkeypatch, name):
     args = parse(dual, "--robot-type", name)
     assert args.model_config.robot_type == "quanta_x1_pro"
     monkeypatch.setattr(engine, "MoT2612Engine", lambda *a: a)
-    assert serving.create_policy(args) == (str(dual), "cuda:0", None, "ex001")
+    assert serving.create_policy(args) == (
+        str(dual),
+        "cuda:0",
+        None,
+        "ex001",
+        "x2robot_sync",
+    )
 
 
 def test_server_defaults_and_host_override(tmp_path):
@@ -220,3 +226,8 @@ def test_robot_type_shell_default(tmp_path):
     assert parse(tmp_path).model_config.robot_type == "teletwin_desktop"
     with pytest.raises(subprocess.CalledProcessError):
         parse(tmp_path, "--robot-type", "invalid")
+
+
+def test_standard_profile(dual):
+    args = parse(dual, "--response-profile", "standard")
+    assert args.model_config.response_profile == "standard"

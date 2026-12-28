@@ -86,9 +86,13 @@ cache conditions and exclusions.
 The service listens on `127.0.0.1:32195` by default.
 For a remote client, pass `--host` with the server's private interface address.
 Use a trusted network or an authenticated tunnel. The WebSocket server does
-not authenticate clients. Health checks use `/healthz`. Each message is limited
-to 32 MiB. A text error includes a request ID that matches the server log.
-Reconnect after an error. The default preprocessing path uses the reference
+not authenticate clients. Health checks use `/healthz`. WALL-OSS-1.0 accepts up to 12 MiB per
+message. Form 2 validation errors are MessagePack maps with an error code and
+request ID. Correct the input before retrying on the same connection.
+The default `x2robot_sync` profile sends 31 commands. Select
+`--response-profile standard` for 32 rows including one terminal repeat.
+For synchronous clients without explicit history use `--no-history`.
+Wall-OSS-0.5 retains the 32 MiB limit and closes on text errors. The default preprocessing path uses the reference
 image pipeline. Enable fast preprocessing only after validating Wall-OSS-0.5 outputs.
 
 Wall-OSS-0.5 disables custom FAST action tokenizer code by default. If a tokenizer

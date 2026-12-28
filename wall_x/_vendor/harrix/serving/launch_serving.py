@@ -13,7 +13,7 @@ import inspect
 import logging
 import os
 import sys
-from typing import Annotated
+from typing import Annotated, Literal
 
 import tyro
 
@@ -56,6 +56,7 @@ def get_wallx_policy(
         allowed = {
             "checkpoint_path",
             "model_device",
+            "response_profile",
             "selfcheck",
             "robot_id",
             "robot_type",
@@ -77,6 +78,7 @@ def get_wallx_policy(
             "cuda:0",
             model_config.robot_id,
             internal_robot_type(model_config.robot_type),
+            model_config.response_profile,
         )
         if model_config.selfcheck:
             from wall_x.inference.mot2612.engine import run_selfcheck
@@ -84,6 +86,8 @@ def get_wallx_policy(
             run_selfcheck(engine, model_config.selfcheck)
         return engine
 
+    if model_config.response_profile != "x2robot_sync":
+        raise ValueError("--response-profile requires WALL-OSS-1.0")
     if model_config.selfcheck or model_config.robot_id:
         raise ValueError("--selfcheck and --robot-id require a WALL-OSS-1.0 checkpoint")
     from wall_x._vendor.harrix.serving._wallx_infer.infer_config import InferConfig
@@ -154,6 +158,7 @@ class ServerModelConfig:
     prompt_template: str | None = None
     qwen25_prompt_template: str | None = None
     prompt_priority_order: str | None = None
+    response_profile: Literal["x2robot_sync", "standard"] = "x2robot_sync"
     selfcheck: str | None = None
     robot_id: str | None = None
 

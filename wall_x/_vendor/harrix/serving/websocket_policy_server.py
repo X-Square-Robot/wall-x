@@ -12,6 +12,12 @@ import numpy as np
 import websockets.asyncio.server as _server
 import websockets.frames
 
+from wall_x.inference.mot2612.protocol import (
+    RequestError,
+    correlation_id,
+    public_request,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -84,6 +90,10 @@ class WebsocketPolicyServer:
         self._host = host
         self._port = port
         self._metadata = metadata or {}
+        self._form2 = (
+            self._metadata.get("api_schema") == "public_v2"
+            and "response_profile" in self._metadata
+        )
 
         # Dynamic batching
         self._scheduler = None
@@ -120,7 +130,7 @@ class WebsocketPolicyServer:
                 self._host,
                 self._port,
                 compression=None,
-                max_size=MAX_REQUEST_BYTES,
+                max_size=12 * 1024**2 if self._form2 else MAX_REQUEST_BYTES,
                 ping_interval=None,
                 ping_timeout=None,
                 process_request=_health_check,
@@ -142,6 +152,7 @@ class WebsocketPolicyServer:
 
         prev_total_time = None
         while True:
+            public = False
             request_id = uuid.uuid4().hex[:12]
             try:
                 frame = await websocket.recv()
@@ -163,6 +174,12 @@ class WebsocketPolicyServer:
                     await _reject(websocket, request_id, "invalid_request", 1007)
                     return
 
+                public = self._form2 and public_request(obs)
+                if public:
+                    supplied = correlation_id(obs)
+                    if supplied is not None:
+                        request_id = supplied
+                    logger.info("Form 2 request_id=%s", request_id)
                 infer_time = time.monotonic()
 
                 if self._scheduler is not None:
@@ -191,7 +208,32 @@ class WebsocketPolicyServer:
             except websockets.ConnectionClosed:
                 logger.info(f"Connection from {websocket.remote_address} closed")
                 break
-            except Exception:
+            except Exception as exc:
+                if public:
+                    recoverable = isinstance(exc, RequestError)
+                    if recoverable:
+                        code, message = exc.code, str(exc)
+                        logger.warning(
+                            "Rejected request_id=%s code=%s", request_id, code
+                        )
+                    else:
+                        logger.exception("Inference failed request_id=%s", request_id)
+                        code, message = "internal_error", "Inference failed"
+                    with suppress(websockets.ConnectionClosed):
+                        await websocket.send(
+                            _encode(
+                                dict(
+                                    request_id=request_id,
+                                    error=dict(
+                                        code=code, message=message, retryable=False
+                                    ),
+                                )
+                            )
+                        )
+                        if recoverable:
+                            continue
+                        await websocket.close(code=1011, reason="internal_error")
+                    return
                 logger.exception("Inference failed request_id=%s", request_id)
                 await _reject(websocket, request_id, "inference_failed", 1011)
                 return

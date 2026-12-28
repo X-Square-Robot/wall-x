@@ -1125,7 +1125,9 @@ async def run_mot2612_eval(args, episode_indices):
                     raise RuntimeError(f"Episode {index} frame {anchor}: {raw}")
                 result = msgpack.unpackb(raw, raw=False)
                 native.append(
-                    openloop.commands(result, data.robot_type, args.embodiment)
+                    openloop.commands(
+                        result, data.robot_type, args.embodiment, metadata=meta
+                    )
                 )
                 chunk = openloop.align(native[-1], data.fps, target.stop - target.start)
                 points.append((len(targets), anchor))
