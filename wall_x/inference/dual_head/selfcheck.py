@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from wall_x.robot_types import internal_robot_type, public_robot_type
+
 LOG = logging.getLogger(__name__)
 
 
@@ -133,7 +135,7 @@ def capture_fixture(engine, requests):
     """Capture trusted local Golden cases for base and export comparisons."""
     from ._reference.serving import v24_guards
 
-    mobile = getattr(engine, "robot_type", "desktop") == "ex001"
+    mobile = internal_robot_type(getattr(engine, "robot_type", "desktop")) == "ex001"
     actual = {}
     for case, request in enumerate(requests):
         # Only trusted, local reference cases may bypass online guards.
@@ -167,8 +169,8 @@ def run_selfcheck(engine, fixture_path, *, model_id, bundle_sha256):
         or manifest.get("reference_backend") != "pytorch"
     ):
         raise ValueError(f"Expected a {model_id} PyTorch reference fixture")
-    robot_type = getattr(engine, "robot_type", "desktop")
-    if manifest.get("robot_type", "desktop") != robot_type:
+    robot_type = public_robot_type(getattr(engine, "robot_type", "desktop"))
+    if public_robot_type(manifest.get("robot_type", "desktop")) != robot_type:
         raise ValueError("Golden fixture belongs to a different robot type")
     if manifest.get("bundle_sha256") != bundle_sha256:
         raise ValueError("Golden fixture belongs to a different checkpoint")

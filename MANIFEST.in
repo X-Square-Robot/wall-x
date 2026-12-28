@@ -23,6 +23,6 @@ include workspace/README.md
 include workspace/rtx5090/README.md
 include workspace/rtx5090/DEPLOY.md
 include docs/CLUSTER.md
-include workspace/example/mot2612_lerobot.yml
-include workspace/example/mot2612_ex001_lerobot.yml
+include workspace/example/mot2612_teletwin_desktop_lerobot.yml
+include workspace/example/mot2612_quanta_x1_pro_lerobot.yml
 global-exclude *.local.yml

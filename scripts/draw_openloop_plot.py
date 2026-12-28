@@ -5,7 +5,7 @@ Loads episodes from a local LeRobot v3 dataset, sends observations to a running
 Wall-X websocket server, collects predicted action chunks, and plots them against
 ground-truth trajectories.
 
-For WALL-OSS-1.0 desktop or EX001 predictions use --mot2612-cache (see docs/MOT2612.md).
+For WALL-OSS-1.0 teletwin_desktop or quanta_x1_pro predictions use --mot2612-cache (see docs/MOT2612.md).
 
 Reference: ``infer_openloop_websocket.py`` (websocket client + open-loop loop).
 
@@ -18,7 +18,7 @@ For single-arm LIBERO checkpoints, start the server with raw model output::
       --model-config.checkpoint-path /path/to/ckpt \\
       --model-config.train-config-path /path/to/libero.yml \\
       --model-config.action-horizon 10 \\
-      --model-config.robot-type desktop
+      --model-config.robot-type teletwin_desktop
 """
 
 from __future__ import annotations
@@ -1004,7 +1004,7 @@ def save_episode_report(save_root, summary, pred, gt, plot_rotation_6d):
 
 
 def arm_rows(values: np.ndarray) -> np.ndarray:
-    """Convert absolute cached [xyz, row6d, grip] per arm to desktop wire units."""
+    """Convert absolute cached [xyz, row6d, grip] per arm to dual-arm wire units."""
     from wall_x._vendor.x2robot_utils.geometry import so3_to_euler_zyx_batch_nb
     from wall_x.trainer.dual_head.data import validate_rotations
 
@@ -1060,16 +1060,21 @@ def save_body_report(root, summary, body):
             gt,
             root / f"ep{index}_body",
             labels=labels,
-            title=f"Episode {index}: EX001 body state",
+            title=f"Episode {index}: quanta_x1_pro body state",
             action_l1=summary["body_mean_l1"],
         )
 
 
 async def run_mot2612_eval(args, episode_indices):
     """Replay the same calibrated 20 Hz observations and labels used for fine-tuning."""
+    from wall_x.robot_types import public_robot_type
     from wall_x.trainer.dual_head.data import PreparedEpisodes
 
     data = PreparedEpisodes(args.mot2612_cache)
+    if public_robot_type(data.robot_type) != args.robot_type:
+        raise ValueError(
+            f"Cache requires --robot-type {public_robot_type(data.robot_type)}"
+        )
     mobile = data.robot_type == "ex001"
     from wall_x.inference.mot2612 import form2, openloop
 
@@ -1186,6 +1191,7 @@ async def run_mot2612_eval(args, episode_indices):
             if "finetune_step" in meta:
                 summary["finetune_step"] = meta["finetune_step"]
             summary.update(
+                robot_type=args.robot_type,
                 protocol=meta["protocol_version"],
                 checkpoint_step=meta["checkpoint_step"],
                 manifest_sha256=meta["manifest_sha256"],
@@ -1194,7 +1200,6 @@ async def run_mot2612_eval(args, episode_indices):
             )
             if mobile:
                 summary.update(
-                    robot_type=data.robot_type,
                     body_alignment="linear at target timestamps",
                 )
                 save_body_report(root, summary, extra)
@@ -1214,10 +1219,10 @@ def parse_args() -> argparse.Namespace:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--mot2612-cache",
-        help="Prepared desktop or EX001 LeRobot cache for WALL-OSS-1.0 Form 2 replay.",
+        help="Prepared teletwin_desktop or quanta_x1_pro LeRobot cache for WALL-OSS-1.0 Form 2 replay.",
     )
     parser.add_argument(
-        "--seed", type=int, default=20261221, help="Desktop flow noise seed."
+        "--seed", type=int, default=20261221, help="Dual-arm flow noise seed."
     )
     source.add_argument(
         "--dataset-root",
@@ -1282,9 +1287,15 @@ def parse_args() -> argparse.Namespace:
         help="Websocket view keys to fill with black images when missing from data.",
     )
     parser.add_argument(
+        "--robot-type",
+        choices=("teletwin_desktop", "quanta_x1_pro"),
+        default="teletwin_desktop",
+        help="WALL-OSS-1.0 mode, must match the prepared cache.",
+    )
+    parser.add_argument(
         "--embodiment",
         choices=("quanta_x1_pro/gripper-g", "teletwin_desktop/gripper-g"),
-        help="WALL-OSS-1.0 Form 2 name (EX001 requires Quanta)",
+        help="WALL-OSS-1.0 Form 2 name (quanta_x1_pro requires quanta_x1_pro/gripper-g)",
     )
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args()

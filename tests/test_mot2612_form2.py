@@ -129,7 +129,7 @@ def test_anchored_to_public_and_back():
         pd_prediction=dict(valid_master_rows=31, history_rows=0),
         model_valid_rows=31,
     )
-    public = form2.response(form2.EMBODIMENTS[0], result)
+    public = form2.response(form2.TELETWIN_GRIPPER, result)
     assert public["grip_check"]["status"] == "clipped"
     assert public["actions"]["left_ee"]["gripper"][2] == 1.526
     assert public["actions"]["left_ee"]["position"][-1] == [31] * 3
@@ -395,3 +395,22 @@ def test_desktop_openloop_selects_and_checks_embodiment(name):
         openloop.check_server({**meta, "embodiments": []}, embodiment=name)
     with pytest.raises(ValueError, match="embodiment"):
         openloop.select_embodiment("ex001", "teletwin_desktop/gripper-g")
+
+
+@pytest.mark.parametrize(
+    "public,legacy", [("teletwin_desktop", "desktop"), ("quanta_x1_pro", "ex001")]
+)
+def test_public_robot_defaults_and_legacy_fixtures(tmp_path, public, legacy):
+    import json
+
+    from wall_x.inference.mot2612.bundle import MODEL_ID
+    from wall_x.inference.mot2612.engine import run_selfcheck
+
+    for name in (legacy, public):
+        assert openloop.select_embodiment(name) == public + "/gripper-g"
+        assert form2.metadata(name)["robot_type"] == public
+        manifest = dict(model=MODEL_ID, reference_backend="pytorch", robot_type=name)
+        (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+        # Both spellings must reach the next validation gate without weakening it.
+        with pytest.raises(ValueError, match="different checkpoint"):
+            run_selfcheck(SimpleNamespace(robot_type=public), tmp_path)

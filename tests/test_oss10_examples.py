@@ -13,24 +13,31 @@ from scripts import make_synthetic_lerobot_example as synthetic
 from scripts import wall_oss10_client_example as client
 from wall_x.inference.mot2612 import bundle, form2
 from wall_x.inference.mot2612.engine import MoT2612Engine
+from wall_x.robot_types import internal_robot_type
 from wall_x.trainer.dual_head import prepare as prep
 from wall_x.trainer.dual_head.data import CAMERAS
-from wall_x.trainer.dual_head.lerobot import read_config
+from wall_x.trainer.dual_head.lerobot import (
+    normalize_config,
+    read_config,
+    training_recipe,
+)
 
 
 @pytest.mark.parametrize(
     "robot,name",
     [
-        ("desktop", client.QUANTA),
-        ("desktop", client.TELETWIN),
-        ("ex001", client.QUANTA),
+        ("teletwin_desktop", client.QUANTA),
+        ("teletwin_desktop", client.TELETWIN),
+        ("quanta_x1_pro", client.QUANTA),
     ],
 )
 @pytest.mark.parametrize("history", range(5))
 def test_example_roundtrip(robot, name, history):
     engine = MoT2612Engine.__new__(MoT2612Engine)
-    engine.robot_type = robot
+    engine.robot_type = internal_robot_type(robot)
     meta = dict(engine.metadata, manifest_sha256=bundle.PUBLIC_MANIFEST_SHA256)
+    assert meta["robot_type"] == robot
+    assert meta["embodiments"][0] == robot + "/gripper-g"
     client.check_handshake(meta, robot, name)
     with pytest.raises(ValueError, match="valid_rows"):
         client.check_handshake(dict(meta, valid_rows=32), robot, name)
@@ -45,7 +52,7 @@ def test_example_roundtrip(robot, name, history):
     )
     obs = form2.to_internal(request, adapter, robot_type=robot)
     assert len(obs["physical_dynamics"].get("hist_follow", [])) == history
-    arms = np.zeros((32 if robot == "ex001" else 33, 7))
+    arms = np.zeros((32 if robot == "quanta_x1_pro" else 33, 7))
     result = dict(
         follow1_pos=arms,
         follow2_pos=arms,
@@ -58,14 +65,14 @@ def test_example_roundtrip(robot, name, history):
     reply = form2.response(name, result, robot_type=robot)
     parsed = client.parse_reply(reply, robot, name, history)
     assert all(parsed[k].shape == (31, 7) for k in client.ARMS)
-    if robot == "ex001":
+    if robot == "quanta_x1_pro":
         assert parsed["body_prediction"].shape == (31, 6)
     reply["actions"]["left_ee"]["position"][-1][0] = 1
     with pytest.raises(ValueError, match="padding"):
         client.parse_reply(reply, robot, name, history)
 
 
-@pytest.mark.parametrize("robot", ["desktop", "ex001"])
+@pytest.mark.parametrize("robot", ["teletwin_desktop", "quanta_x1_pro"])
 def test_example_lerobot_prepare(tmp_path, monkeypatch, robot):
     out = tmp_path / "example"
     hub = tmp_path / "hub"
@@ -83,9 +90,14 @@ def test_example_lerobot_prepare(tmp_path, monkeypatch, robot):
     data = prep.prepare(cfg)
     assert prep.prepare(cfg, automatic=True).fingerprint == data.fingerprint
     assert len(data.train_ids) == len(data.val_ids) == 1
-    assert data.robot_type == robot
+    assert data.robot_type == internal_robot_type(robot)
+    recipe = training_recipe(cfg)
+    assert recipe["dataset"]["embodiment"] == robot
+    assert normalize_config(recipe) == cfg
+    recipe["dataset"]["embodiment"] = data.robot_type
+    assert normalize_config(recipe) == cfg
     state, command = data.arrays(0)
-    assert state.shape == (synthetic.LENGTH, 26 if robot == "ex001" else 20)
+    assert state.shape == (synthetic.LENGTH, 26 if robot == "quanta_x1_pro" else 20)
     assert command.shape[0] == synthetic.LENGTH
     for camera in CAMERAS:
         assert np.asarray(data.image(0, 1, camera)).shape == (

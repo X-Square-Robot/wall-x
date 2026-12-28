@@ -12,7 +12,7 @@ Task: **arranging three flowers** with a dual-arm robot, using flow action predi
 
 | Item | Configuration |
 |------|------|
-| Robot type | Dual-arm (ex001) |
+| Robot type | Dual-arm (quanta_x1_pro) |
 | Camera keys | `observation.images.faceImg`, `leftImg`, `rightImg` |
 | Training resolution | 448 x 448 (three views) |
 | Recommended frame rate | 20 fps |
@@ -323,7 +323,7 @@ bash scripts/run_serving.sh \
   --checkpoint-path ${CKPT_ROOT}/arrange_3_flowers/3_50000 \
   --train-config-path ${CKPT_ROOT}/arrange_3_flowers/3_50000/config.yml \
   --port 44660 \
-  --robot-type ex001 \
+  --robot-type quanta_x1_pro \
   --serialize-actions
 
 python scripts/draw_openloop_plot.py \

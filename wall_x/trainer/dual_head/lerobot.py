@@ -14,6 +14,7 @@ from wall_x.inference.dual_head._dataset.physical_dynamics.se3 import (
     R_to_row6d,
     euler_zyx_to_R,
 )
+from wall_x.robot_types import TELETWIN, internal_robot_type, public_robot_type
 
 from .data import CAMERAS, source_frame, validate_rotations
 
@@ -80,9 +81,11 @@ def normalize_config(config):
         or not all(isinstance(x, str) and x.strip() for x in roots)
     ):
         raise ValueError("Expected nonempty LeRobot paths")
-    robot = data.get("embodiment", "desktop")
-    if robot not in ("desktop", "ex001"):
-        raise ValueError("Expected dataset.embodiment desktop or ex001")
+    # Keep stored recipes, cache fingerprints and DCP equality stable, including
+    # legacy configs where the default embodiment key was absent.
+    robot = internal_robot_type(data.get("embodiment", TELETWIN))
+    if "embodiment" in data:
+        cfg["dataset"] = dict(data, embodiment=robot)
     if "instruction" in data and not (
         isinstance(data["instruction"], str) and data["instruction"].strip()
     ):
@@ -100,7 +103,7 @@ def normalize_config(config):
     cfg["dataset_roots"] = roots
     cfg.setdefault("prompt_robot_id", "10231" if robot == "ex001" else "14574")
     if robot == "ex001" and str(cfg["prompt_robot_id"]) != "10231":
-        raise ValueError("EX001 requires prompt_robot_id 10231")
+        raise ValueError("quanta_x1_pro requires prompt_robot_id 10231")
     return cfg
 
 
@@ -110,6 +113,11 @@ def training_recipe(config):
     if "dataset" in recipe:
         recipe.pop("dataset_roots", None)
         recipe.pop("data_cache", None)
+        if "embodiment" in recipe["dataset"]:
+            data = recipe["dataset"]
+            recipe["dataset"] = dict(
+                data, embodiment=public_robot_type(data["embodiment"])
+            )
     return recipe
 
 
@@ -224,7 +232,7 @@ class Vector:
             )
             if not valid.all():
                 raise ValueError(
-                    f"Invalid EX001 body state at aligned row {np.where(~valid)[0][0]}"
+                    f"Invalid quanta_x1_pro body state at aligned row {np.where(~valid)[0][0]}"
                 )
         return out
 
@@ -235,7 +243,7 @@ class Layout:
             info,
             data.get("state", {}),
             "observation.state",
-            body=data.get("embodiment") == "ex001",
+            body=internal_robot_type(data.get("embodiment", TELETWIN)) == "ex001",
         )
         self.action = Vector(info, data.get("action", {}), "action")
         if self.state.key == self.action.key:

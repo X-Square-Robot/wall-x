@@ -35,7 +35,7 @@ def test_public_package(tmp_path, monkeypatch):
     for name in ("README.md", "LICENSE", "SHA256SUMS", ".gitattributes"):
         (tmp_path / name).write_text("hub")
     (tmp_path / ".cache").mkdir()
-    (tmp_path / "fixtures/desktop").mkdir(parents=True)
+    (tmp_path / "fixtures/teletwin_desktop").mkdir(parents=True)
     bundle.verify_public(tmp_path)
     assert bundle.identity(tmp_path) == bundle.identity(root)
     config.write_bytes(b"tamper")

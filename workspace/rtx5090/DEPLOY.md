@@ -164,7 +164,7 @@ bash scripts/run_serving.sh \
   --train-config-path "${CHECKPOINT_PATH}/config.yml" \
   --port "${PORT}" \
   --cuda-id "${CUDA_ID}" \
-  --robot-type ex001 \
+  --robot-type quanta_x1_pro \
   --serialize-actions \
   --enable-cuda-graph \
   --enable-experimental-engine \
@@ -174,7 +174,7 @@ bash scripts/run_serving.sh \
 
 Parameter descriptions:
 
-- `--robot-type`: select according to the robot platform (`ex001` / `desktop` / `turtle`)
+- `--robot-type`: select according to the robot platform (`quanta_x1_pro` / `teletwin_desktop` / `turtle`)
 - `--serialize-actions`: return serialized actions that the robot can execute directly; use `--no-serialize-actions` for debugging if needed
 - `--model-config.norm-key`: corresponds to the key in the checkpoint's `norm_stats.json`
 
@@ -204,7 +204,7 @@ pkill -f "launch_serving.*${PORT}"
 
 ## 7. Inference Validation
 
-### 7.1 Client Payload Format (ex001 + Base64 Images)
+### 7.1 Client Payload Format (quanta_x1_pro + Base64 Images)
 
 ```python
 {
@@ -223,7 +223,7 @@ pkill -f "launch_serving.*${PORT}"
 
 After connection, the server first sends metadata (msgpack). The client then sends the observation shown above, and the server returns serialized actions.
 
-### 7.2 Expected Response (`--serialize-actions` + ex001)
+### 7.2 Expected Response (`--serialize-actions` + quanta_x1_pro)
 
 Common fields: `follow1_pos`, `follow2_pos`, `head_pos`, `lift`, `velocity_decomposed_odom`.
 

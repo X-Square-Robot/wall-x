@@ -1,4 +1,4 @@
-"""Build the public desktop and EX001 package from the pinned original release."""
+"""Build the public teletwin_desktop and quanta_x1_pro package from the pinned original release."""
 
 import argparse
 import json

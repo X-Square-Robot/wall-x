@@ -43,7 +43,7 @@ exec bash scripts/run_serving.sh \
   --train-config-path "${CHECKPOINT_PATH}/config.yml" \
   --port "${PORT}" \
   --cuda-id "${CUDA_ID}" \
-  --robot-type ex001 \
+  --robot-type quanta_x1_pro \
   --serialize-actions \
   --enable-cuda-graph \
   --enable-experimental-engine \

@@ -39,7 +39,7 @@ package installation.
 ## News
 
 - [1.2.0] WALL-OSS-1.0 adds dual-head inference, LeRobot fine-tuning and
-  open-loop evaluation for desktop dual arms and EX001. It replaces the
+  open-loop evaluation for teletwin_desktop dual arms and quanta_x1_pro. It replaces the
   interim single-head Qwen3.5 model. Only Wall-OSS-0.5 and WALL-OSS-1.0
   are maintained. Keep the original code revision for single-head weights.
 
@@ -55,15 +55,17 @@ package installation.
 | Checkpoint | Installer target | Where to start |
 | --- | --- | --- |
 | [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5) (Qwen2.5-VL) | `oss05` | [LeRobot training](#training), [serving and evaluation](#inference) |
-| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0) (Qwen3.5-2B, dual head) | `oss10` | [Model card](docs/MODEL_CARD_WALL_OSS_1_0.md) · [Smoke test](docs/MOT2612.md#synthetic-walkthrough) · [Desktop replay](docs/MOT2612.md) · [EX001 full-body replay](docs/MOT2612.md#ex001-full-body-replay) · [Open-loop evaluation](docs/MOT2612.md#open-loop-evaluation) · [Desktop fine-tuning](docs/MOT2612.md#desktop-fine-tuning) · [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) |
+| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0) (Qwen3.5-2B, dual head) | `oss10` | [Model card](docs/MODEL_CARD_WALL_OSS_1_0.md) · [Smoke test](docs/MOT2612.md#synthetic-walkthrough) · [teletwin_desktop replay](docs/MOT2612.md) · [quanta_x1_pro full-body replay](docs/MOT2612.md#quanta_x1_pro-full-body-replay) · [Open-loop evaluation](docs/MOT2612.md#open-loop-evaluation) · [teletwin_desktop fine-tuning](docs/MOT2612.md#teletwin_desktop-fine-tuning) · [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) |
 
 Both models use `bash scripts/run_serving.sh --checkpoint-path DIR`.
 Wall-OSS-0.5 returns raw actions by default. WALL-OSS-1.0 uses S and R together
-during denoising and returns R arm commands plus S body predictions on EX001. The installer
+during denoising and returns R arm commands plus S body predictions on quanta_x1_pro. The installer
 accepts `mot2612` as an alias for `oss10`. The wire contract remains
 `model_id=2612-mot-2b-api`. Pass the downloaded Hub root or its `model/`
 directory. Both use the same strict verification. [Download and check the
 base](docs/MOT2612.md#assets) before trying the standalone client.
+
+Use `--robot-type teletwin_desktop` (default) for dual arms or `--robot-type quanta_x1_pro` for full-body inference. Use the same name for `dataset.embodiment` and the corresponding Golden fixture directory.
 
 ### WALL-OSS-1.0 inference measurements
 
@@ -76,8 +78,8 @@ cache conditions and exclusions.
 
 | Robot | Loaded (GiB) | Peak (GiB) | First request (ms) | Warm P50 (ms) | Warm P95 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Desktop | 5.105 | 5.486 | 4026.8 | 915.2 | 962.0 |
-| EX001 | 5.105 | 5.484 | 3395.1 | 886.5 | 1030.7 |
+| teletwin_desktop | 5.105 | 5.486 | 4026.8 | 915.2 | 962.0 |
+| quanta_x1_pro | 5.105 | 5.484 | 3395.1 | 886.5 | 1030.7 |
 
 ### Network settings
 
@@ -157,7 +159,7 @@ for the package layout, numerical check and local replay.
 
 ## Training
 
-For **WALL-OSS-1.0**, follow [desktop](docs/MOT2612.md#desktop-fine-tuning) or [EX001 fine-tuning](docs/MOT2612.md#ex001-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
+For **WALL-OSS-1.0**, follow [teletwin_desktop](docs/MOT2612.md#teletwin_desktop-fine-tuning) or [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
 
 The following training and inference examples use **Wall-OSS-0.5**.
 
@@ -221,7 +223,7 @@ observation with identical preprocessing and noise.
 
 ## Inference
 
-For WALL-OSS-1.0 see [desktop](docs/MOT2612.md#local-replay) or [EX001 full-body](docs/MOT2612.md#ex001-full-body-replay) inference.
+For WALL-OSS-1.0 see [teletwin_desktop](docs/MOT2612.md#local-replay) or [quanta_x1_pro full-body](docs/MOT2612.md#quanta_x1_pro-full-body-replay) inference.
 
 ### Basic Action Inference
 
@@ -250,7 +252,7 @@ bash scripts/run_libero.sh /path/to/checkpoint
 
 ### WebSocket Serving
 
-For a local desktop replay, use the Wall-OSS-0.5 base directory or the
+For a local quanta_x1_pro replay, use the Wall-OSS-0.5 base directory or the
 checkpoint from the dual-arm example. Both must contain a `config.yml`.
 The published 0.5 base uses a flat `dof_config`. When the typed loader warns
 that `task.dof_config` is empty, the service can still load the flat layout.
@@ -263,8 +265,8 @@ export WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2
 CKPT=/path/to/output/0
 bash scripts/run_serving.sh \
   --checkpoint-path "$CKPT" --train-config-path "$CKPT/config.yml" \
-  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type ex001 \
-  --serialize-actions --action-horizon 32 -- --model-config.ex001-as-desktop
+  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type quanta_x1_pro \
+  --serialize-actions --action-horizon 32
 ~~~
 
 From a second shell run `curl -f http://127.0.0.1:43821/healthz`.

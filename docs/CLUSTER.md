@@ -122,8 +122,8 @@ outside `model/`. The launcher accepts the Hub root via `--checkpoint-path`
 to override the YAML. Keep that override on resume. A local-directory download
 avoids symlinks to a per-user Hub cache. Budget for a full hash read per worker.
 
-Choose the [desktop](MOT2612.md#desktop-fine-tuning) or
-[EX001](MOT2612.md#ex001-fine-tuning) config and its matching calibration.
+Choose the [teletwin_desktop](MOT2612.md#teletwin_desktop-fine-tuning) or
+[quanta_x1_pro](MOT2612.md#quanta_x1_pro-fine-tuning) config and its matching calibration.
 The wrapper calls torchrun internally. Preparation is optional and useful
 for checking data access before reserving the full training allocation.
 

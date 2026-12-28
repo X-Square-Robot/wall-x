@@ -4,7 +4,7 @@ Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理�
 
 ## 最新动态
 
-- 1.2.0 引入 WALL-OSS-1.0 双头模型，支持桌面双臂与 EX001 全身同步推理、LeRobot 微调和开环评测。它取代了临时的 Qwen3.5 单头模型，后续仅维护 Wall-OSS-0.5 和 WALL-OSS-1.0。已有单头权重请保留配套代码版本。
+- 1.2.0 引入 WALL-OSS-1.0 双头模型，支持 teletwin_desktop 双臂与 quanta_x1_pro 全身同步推理、LeRobot 微调和开环评测。它取代了临时的 Qwen3.5 单头模型，后续仅维护 Wall-OSS-0.5 和 WALL-OSS-1.0。已有单头权重请保留配套代码版本。
 
 - 2026 年 6 月：Wall-X 1.1.0 更新 Wall-OSS-0.5 训练与推理栈，包含公开 serving/evaluation runtime、DMuon 训练支持，以及安装期 CUDA 算子编译。
 - 2026 年 5 月：发布 [WALL-WM: Carving World Action Modeling at the Event Joints](https://arxiv.org/pdf/2606.01955)。
@@ -20,7 +20,7 @@ Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理�
 
 WALL-OSS-1.0 保留安装别名 `mot2612` 和协议标识 `model_id=2612-mot-2b-api`。可传入 HF 下载根目录或 `model/` 子目录。校验时只允许 `model/` 中存在清单指定的真实文件，请将报告及缓存保存在外部。
 
-两版模型共用 `bash scripts/run_serving.sh --checkpoint-path DIR`，通过权重配置自动识别。Wall-OSS-0.5 默认返回原始动作，WALL-OSS-1.0 返回序列化的 R 头双臂指令，EX001 还包含 S 头的身体预测。
+两版模型共用 `bash scripts/run_serving.sh --checkpoint-path DIR`，通过权重配置自动识别。Wall-OSS-0.5 默认返回原始动作，WALL-OSS-1.0 返回序列化的 R 头双臂指令，quanta_x1_pro 还包含 S 头的身体预测。
 
 默认监听 `127.0.0.1:32195`，可访问 `/healthz` 检查服务。跨机连接请用 `--host` 指定内网地址。服务不提供客户端认证，请使用可信网络或带认证的隧道。单条请求上限为 32 MiB。出现文本错误后，用请求编号查询服务端日志，并重新连接。默认使用参考图像预处理流程。
 
@@ -44,10 +44,10 @@ bash scripts/install_gpu.sh oss10
 
 ## WALL-OSS-1.0 快速验证
 
-在 wallx-oss10 环境中运行以下命令。EX001 用户将 `ROBOT` 改为 `ex001`。用相同的 `ROBOT` 参数在另一个终端运行 `python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2`。该示例只打印预测结果，32 行中仅前 31 行有效。
+在 wallx-oss10 环境中运行以下命令。默认机型为 `teletwin_desktop`，全身推理请将 `ROBOT` 改为 `quanta_x1_pro`。用相同的 `ROBOT` 参数在另一个终端运行 `python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2`。该示例只打印预测结果，32 行中仅前 31 行有效。
 
 ~~~bash
-export MODEL="$HOME/wall-oss-1.0" ROBOT=desktop
+export MODEL="$HOME/wall-oss-1.0" ROBOT=teletwin_desktop
 hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
 python -m wall_x.inference.mot2612.bundle "$MODEL"
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \

@@ -134,8 +134,10 @@ def test_qwen35_exposes_dual_field_sampling_only():
     assert not hasattr(Qwen3_5VLAInferenceMixin, "generate_ar_action")
 
 
-def test_dual_ex001(dual, monkeypatch):
-    args = parse(dual, "--robot-type", "ex001")
+@pytest.mark.parametrize("name", ["quanta_x1_pro", "ex001"])
+def test_full_body_service(dual, monkeypatch, name):
+    args = parse(dual, "--robot-type", name)
+    assert args.model_config.robot_type == "quanta_x1_pro"
     monkeypatch.setattr(engine, "MoT2612Engine", lambda *a: a)
     assert serving.create_policy(args) == (str(dual), "cuda:0", None, "ex001")
 
@@ -173,7 +175,7 @@ def test_walloss05_unrelated_manifest_keeps_routing(tmp_path):
 
 def test_legacy_desktop_manifest_does_not_fall_back_to_oss05(tmp_path):
     (tmp_path / "manifest.json").write_text('{"format":"wall-x.old.desktop.v1"}')
-    with pytest.raises(ValueError, match="Unsupported legacy desktop"):
+    with pytest.raises(ValueError, match="Unsupported legacy dual-arm"):
         is_mot2612_checkpoint(tmp_path)
 
 
@@ -197,3 +199,24 @@ def test_hub_routing_and_oss05_precedence(dual, monkeypatch):
     for folder in (root, inner):
         with pytest.raises(ValueError, match="linked"):
             is_mot2612_checkpoint(folder)
+
+
+@pytest.mark.parametrize(
+    "name,internal",
+    [
+        ("teletwin_desktop", "desktop"),
+        ("quanta_x1_pro", "ex001"),
+        ("turtle", "turtle"),
+        ("desktop", "desktop"),
+        ("ex001", "ex001"),
+    ],
+)
+def test_oss05_infer_config_boundary(tmp_path, name, internal):
+    cfg = parse(tmp_path, "--robot-type", name).model_config
+    assert serving._server_model_config_to_infer_kwargs(cfg)["robot_type"] == internal
+
+
+def test_robot_type_shell_default(tmp_path):
+    assert parse(tmp_path).model_config.robot_type == "teletwin_desktop"
+    with pytest.raises(subprocess.CalledProcessError):
+        parse(tmp_path, "--robot-type", "invalid")

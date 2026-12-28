@@ -13,6 +13,7 @@ import inspect
 import logging
 import os
 import sys
+from typing import Annotated
 
 import tyro
 
@@ -22,17 +23,21 @@ from wall_x._vendor.harrix.serving.websocket_policy_server import (
     WebsocketPolicyServer,
 )
 from wall_x.inference.routing import is_mot2612_checkpoint
+from wall_x.robot_types import TELETWIN, internal_robot_type
 
 
 def _server_model_config_to_infer_kwargs(model_config) -> dict:
     from wall_x._vendor.harrix.serving._wallx_infer.infer_config import InferConfig
 
     infer_params = inspect.signature(InferConfig.__init__).parameters
-    return {
+    kwargs = {
         k: v
         for k, v in vars(model_config).items()
         if v is not None and k in infer_params
     }
+    if model_config.robot_type != "turtle":
+        kwargs["robot_type"] = internal_robot_type(model_config.robot_type)
+    return kwargs
 
 
 def get_wallx_policy(
@@ -46,8 +51,8 @@ def get_wallx_policy(
         if model_config.model_device not in ("cuda", "cuda:0"):
             raise ValueError("Use --cuda-id to select the GPU for WALL-OSS-1.0")
         defaults = ServerModelConfig()
-        if model_config.robot_type not in ("desktop", "ex001"):
-            raise ValueError("WALL-OSS-1.0 expects desktop or ex001")
+        if model_config.robot_type == "turtle":
+            raise ValueError("WALL-OSS-1.0 expects teletwin_desktop or quanta_x1_pro")
         allowed = {
             "checkpoint_path",
             "model_device",
@@ -71,7 +76,7 @@ def get_wallx_policy(
             model_config.checkpoint_path,
             "cuda:0",
             model_config.robot_id,
-            model_config.robot_type,
+            internal_robot_type(model_config.robot_type),
         )
         if model_config.selfcheck:
             from wall_x.inference.mot2612.engine import run_selfcheck
@@ -108,7 +113,12 @@ class ServerModelConfig:
 
     checkpoint_path: str | None = None
     train_config_path: str | None = None
-    robot_type: str = "desktop"  # ["desktop", "turtle", "ex001"]
+    robot_type: Annotated[
+        str,
+        tyro.conf.arg(
+            help="teletwin_desktop, quanta_x1_pro or turtle (Wall-OSS-0.5 only)"
+        ),
+    ] = TELETWIN
     robot_action_start_ratio: float = (
         0.0  # proportion of action execution to start from
     )
@@ -117,10 +127,10 @@ class ServerModelConfig:
     robot_use_joint_angle_control: bool = (
         False  # use joint angle control (model must predict joints)
     )
-    turtle_as_desktop: bool = (
-        False  # use turtle platform as desktop with fixed base/head/camera/height
-    )
-    ex001_as_desktop: bool = False
+    turtle_as_desktop: Annotated[bool, tyro.conf.arg(name="turtle-as-dual-arm")] = False
+    ex001_as_desktop: Annotated[
+        bool, tyro.conf.arg(name="quanta-x1-pro-as-dual-arm")
+    ] = False
     action_horizon: int = 32  # specify the correct horizon for the model
     action_dim: int | None = None
     model_device: str = "cuda"
@@ -299,4 +309,10 @@ def main(args: Args) -> None:
 
 
 if __name__ == "__main__":
-    main(tyro.cli(Args))
+    # Accept the old Wall-OSS-0.5 flags without advertising them in --help.
+    aliases = {
+        f"--model-config.{prefix}{old}-as-desktop": f"--model-config.{prefix}{new}-as-dual-arm"
+        for prefix in ("", "no-")
+        for old, new in (("ex001", "quanta-x1-pro"), ("turtle", "turtle"))
+    }
+    main(tyro.cli(Args, args=[aliases.get(arg, arg) for arg in sys.argv[1:]]))

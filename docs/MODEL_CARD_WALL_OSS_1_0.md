@@ -33,14 +33,15 @@ Server-managed history and asynchronous RTC are unsupported.
 
 | Mode | Embodiment | Required state | Predicted outputs |
 | --- | --- | --- | --- |
-| `desktop` | `quanta_x1_pro/gripper-g` or `teletwin_desktop/gripper-g` | Two arms | R master commands for both arms |
-| `ex001` | `quanta_x1_pro/gripper-g` | Two arms, odometry, lift and head | R arms and S body predictions |
+| `teletwin_desktop` | `teletwin_desktop/gripper-g` (default) or `quanta_x1_pro/gripper-g` | Two arms | R master commands for both arms |
+| `quanta_x1_pro` | `quanta_x1_pro/gripper-g` | Two arms, odometry, lift and head | R arms and S body predictions |
 
 Each arm has XYZ position in metres, roll/pitch/yaw in radians and Gripper-G
-opening in radians. EX001 `car_pose` contains velocity [vx, vy, yaw rate]
+opening in radians. quanta_x1_pro `car_pose` contains velocity [vx, vy, yaw rate]
 in m/s, m/s and rad/s. The returned `velocity_decomposed_odom` masks vy to
 zero. Lift is in metres. Head yaw and pitch are in radians, positive pitch
-down. Use the robot type in the handshake to distinguish the two Quanta modes.
+down. The default mode is `teletwin_desktop`. Check `robot_type` in the handshake,
+since both modes can use the Quanta gripper name.
 
 Each channel has 32 serialized rows at 33.7 ms intervals. Use **only the first 31** (`valid_rows`).
 The first command is at +33.7 ms and the last valid one at +1.0447 s. The
@@ -78,8 +79,8 @@ model/
   processor/
   stats/
 fixtures/
-  desktop/
-  ex001/
+  teletwin_desktop/
+  quanta_x1_pro/
 ~~~
 
 The two fixture directories each contain `manifest.json`, `requests.json` and
@@ -90,11 +91,11 @@ and tensor schema. Use only trusted downloads.
 
 ## Numerical check and local replay
 
-Set `ROBOT=ex001` for full-body inference. Run the client in another terminal
+Set `ROBOT=quanta_x1_pro` for full-body inference. Run the client in another terminal
 with the same robot setting.
 
 ~~~bash
-export ROBOT=desktop
+export ROBOT=teletwin_desktop
 python scripts/check_mot2612_numerics.py --checkpoint-path "$MODEL" \
   --robot-type "$ROBOT" --fixture "$MODEL/fixtures/$ROBOT" --report "$ROBOT.json"
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
@@ -102,12 +103,12 @@ bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
 ~~~
 
 ~~~bash
-export ROBOT=desktop
+export ROBOT=teletwin_desktop
 python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2
 ~~~
 
 The example prints predictions and never issues robot commands. Reference
-tests cover four desktop and six EX001 cases. They check numerical consistency.
+tests cover four teletwin_desktop and six quanta_x1_pro cases. They check numerical consistency.
 Evaluate task success separately.
 
 ## Inference measurements
@@ -119,8 +120,8 @@ client, batch size one, three 640 × 480 base64 JPEG images and no history.
 
 | Robot | Loaded (GiB) | Peak (GiB) | First request (ms) | Warm P50 (ms) | Warm P95 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Desktop | 5.105 | 5.486 | 4026.8 | 915.2 | 962.0 |
-| EX001 | 5.105 | 5.484 | 3395.1 | 886.5 | 1030.7 |
+| teletwin_desktop | 5.105 | 5.486 | 4026.8 | 915.2 | 962.0 |
+| quanta_x1_pro | 5.105 | 5.484 | 3395.1 | 886.5 | 1030.7 |
 
 Loaded and peak values are PyTorch tensor memory after loading and during
 inference. They exclude allocator reserves, CUDA context and other processes.
@@ -137,7 +138,7 @@ synthetic video-backed LeRobot v2.1 episodes. Stop the server first if
 training on the same GPU.
 
 ~~~bash
-python scripts/make_synthetic_lerobot_example.py --robot-type desktop \
+python scripts/make_synthetic_lerobot_example.py --robot-type teletwin_desktop \
   --checkpoint-path "$MODEL" --output-dir ./demo
 NPROC_PER_NODE=2 bash scripts/run_training_mot2612.sh --config ./demo/train.yml --max-steps 1
 ~~~

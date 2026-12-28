@@ -14,7 +14,12 @@ def main():
     parser.add_argument(
         "--checkpoint-path", required=True, help="Hub root or model directory"
     )
-    parser.add_argument("--robot-type", choices=("desktop", "ex001"), default="desktop")
+    parser.add_argument(
+        "--robot-type",
+        choices=("teletwin_desktop", "quanta_x1_pro"),
+        default="teletwin_desktop",
+        help="Robot mode (default: %(default)s).",
+    )
     parser.add_argument("--fixture", required=True)
     parser.add_argument("--cuda-id", type=int, default=0)
     parser.add_argument("--report", required=True)

@@ -11,6 +11,7 @@ import av
 import numpy as np
 
 from wall_x.inference.dual_head._dataset.physical_dynamics.se3 import row6d_to_R
+from wall_x.robot_types import internal_robot_type, public_robot_type
 
 CAMERAS = ("faceImg", "leftImg", "rightImg")
 EMBODIMENT = "ex_normal"
@@ -102,7 +103,7 @@ class PreparedEpisodes:
             raise ValueError("Cache manifest integrity check failed")
         signature = self.manifest["signature"]
         mapping = signature.get("conditioning", {}).get("mapping", {})
-        self.robot_type = mapping.get("embodiment", "desktop")
+        self.robot_type = internal_robot_type(mapping.get("embodiment", "desktop"))
         expected_tail = {"desktop": "masked", "ex001": "ex001_state_v1"}
         if (
             self.robot_type not in expected_tail
@@ -126,7 +127,7 @@ class PreparedEpisodes:
         width = 26 if self.robot_type == "ex001" else 20
         if follow.shape != (len(follow), width) or master.shape != (len(follow), 20):
             raise ValueError(
-                f"Unexpected {self.robot_type} cache shapes for episode {index}"
+                f"Unexpected {public_robot_type(self.robot_type)} cache shapes for episode {index}"
             )
         return follow, master
 

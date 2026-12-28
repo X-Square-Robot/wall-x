@@ -1,16 +1,19 @@
 # WALL-OSS-1.0 synchronous Task B. Use the original release and trusted recordings.
 checkpoint_path: /path/to/wall-oss-1.0
-output_dir: /path/to/runs/wall-oss-1.0_01
+output_dir: /path/to/runs/wall-oss-1.0_quanta_x1_pro_01
 dataset:
   root: /path/to/lerobot
-  embodiment: desktop
+  embodiment: quanta_x1_pro
   fps: 20
   cameras:
     front: observation.images.front
     left_wrist: observation.images.left_wrist
     right_wrist: observation.images.right_wrist
   # Left then right, each XYZ in metres, first two rotation rows, grip in radians.
+  # State only: append odometry vx, vy, wz, lift, head yaw, head pitch (positive down).
+  # Units: m/s, m/s, rad/s, m, rad, rad. The action contains master arms only.
   state: {key: observation.state, rotation: row6d}
+  # For a wider action feature, select the 20 arm columns explicitly via columns.
   action: {key: action, rotation: row6d}
   alignment:
     action_offset: 0  # action[i] is the command at observation i + offset.

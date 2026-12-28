@@ -13,6 +13,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from wall_x.robot_types import public_robot_type
+
 LOG = logging.getLogger(__name__)
 SEMANTIC_ENV = {
     "WALLX_DISABLE_FLASH_QLA": "1",
@@ -93,7 +95,7 @@ class DualHeadEngine:
         LOG.info(
             "%s engine ready: %s, sync, horizon=32, nfe=10",
             self.model_id,
-            self.robot_type,
+            public_robot_type(self.robot_type),
         )
 
     @property
@@ -109,7 +111,7 @@ class DualHeadEngine:
             "anchor_rows": 1,
             "terminal_repeat_rows": 1,
             "action_dim": 26,
-            "robot_type": self.robot_type,
+            "robot_type": public_robot_type(self.robot_type),
             "norm_key": "ex_normal/gripper-G",
             "image_wire_format": "base64",
             "use_history": False,

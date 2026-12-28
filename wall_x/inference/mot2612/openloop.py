@@ -1,6 +1,8 @@
-"""Desktop and EX001 Form 2 replay on the prepared LeRobot clock."""
+"""Dual-arm and full-body Form 2 replay on the prepared LeRobot clock."""
 
 import numpy as np
+
+from wall_x.robot_types import QUANTA, TELETWIN, public_robot_type
 
 from . import form2
 from .bundle import MANIFEST_SHA256, MODEL_ID, PUBLIC_MANIFEST_SHA256, STEP, identity
@@ -20,11 +22,16 @@ def select_embodiment(robot_type, embodiment=None):
     if embodiment is None:
         return supported[0]
     if embodiment not in supported:
-        raise ValueError(f"Unsupported {robot_type} embodiment: {embodiment}")
+        raise ValueError(
+            f"Unsupported {public_robot_type(robot_type)} embodiment: {embodiment}"
+        )
     return embodiment
 
 
-def check_server(meta, package=None, robot_type="desktop", embodiment=None):
+def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
+    robot_type = public_robot_type(robot_type)
+    if meta.get("robot_type") != robot_type:
+        raise ValueError(f"Expected WALL-OSS-1.0 robot_type={robot_type}")
     selected = select_embodiment(robot_type, embodiment)
     if selected not in meta.get("embodiments", []):
         raise ValueError(f"Server does not support embodiment {selected}")
@@ -36,7 +43,6 @@ def check_server(meta, package=None, robot_type="desktop", embodiment=None):
         api_schema="public_v2",
         task="B",
         infer_type="sync",
-        robot_type=robot_type,
         output_source="master",
         valid_rows=form2.VALID,
         row_dt_s=form2.ROW_DT,
@@ -63,7 +69,7 @@ def check_server(meta, package=None, robot_type="desktop", embodiment=None):
 def request(data, index, anchor, state, seed, encode, embodiment=None):
     from wall_x.trainer.dual_head.data import CAMERAS
 
-    mobile = data.robot_type == "ex001"
+    mobile = public_robot_type(data.robot_type) == QUANTA
     if state.shape != (20 if mobile else 14,) or not np.isfinite(state).all():
         raise ValueError("Unexpected replay observation")
     arms = {}
@@ -95,7 +101,7 @@ def request(data, index, anchor, state, seed, encode, embodiment=None):
     )
 
 
-def commands(result, robot_type="desktop", embodiment=None):
+def commands(result, robot_type=TELETWIN, embodiment=None):
     expected = dict(
         embodiment=select_embodiment(robot_type, embodiment),
         normalization="provided",
@@ -129,10 +135,10 @@ def commands(result, robot_type="desktop", embodiment=None):
     for arm in form2.ARMS:
         for name, width in (("position", 3), ("rotation_rpy", 3), ("gripper", 1)):
             chunks.append(field(actions[arm], name, width))
-    if robot_type == "ex001":
+    if public_robot_type(robot_type) == QUANTA:
         velocity = field(actions, "velocity_decomposed_odom", 3)
         if velocity[:, 1].any():
-            raise ValueError("Expected zero lateral velocity for EX001")
+            raise ValueError("Expected zero lateral velocity for quanta_x1_pro")
         chunks.extend(
             [velocity, field(actions, "lift", 1), field(actions, "head_pose", 2)]
         )

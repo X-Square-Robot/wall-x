@@ -38,7 +38,7 @@ def check_handshake(meta, robot, embodiment, manifest=None):
         if meta.get(key) != value:
             raise ValueError(f"Unexpected server {key}: {meta.get(key)!r}")
     if embodiment not in meta.get("embodiments", []) or (
-        robot == "ex001" and embodiment != QUANTA
+        robot == "quanta_x1_pro" and embodiment != QUANTA
     ):
         raise ValueError("Incompatible embodiment")
     digest = meta.get("manifest_sha256")
@@ -70,7 +70,7 @@ def make_request(robot, embodiment, history, instruction):
                 rotation_rpy=[0.1, 0.2, 0.0],
                 gripper=0.45,
             )
-        if robot == "ex001":
+        if robot == "quanta_x1_pro":
             frame.update(car_pose=[0.0, 0.0, 0.0], lift=0.42, head_pose=[0.0, 0.12])
         return frame
 
@@ -135,10 +135,10 @@ def parse_reply(reply, robot, embodiment, history):
         result[arm] = np.column_stack(
             (rows(cmd, "position", 3), rows(cmd, "rotation_rpy", 3), grip)
         )
-    if robot == "ex001":
+    if robot == "quanta_x1_pro":
         velocity = rows(actions, "velocity_decomposed_odom", 3)
         if velocity[:, 1].any():
-            raise ValueError("EX001 expects zero lateral velocity")
+            raise ValueError("quanta_x1_pro expects zero lateral velocity")
         result["body_prediction"] = np.column_stack(
             (velocity, rows(actions, "lift", 1), rows(actions, "head_pose", 2))
         )
@@ -148,8 +148,17 @@ def parse_reply(reply, robot, embodiment, history):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uri", default="ws://127.0.0.1:43821")
-    parser.add_argument("--robot-type", choices=("desktop", "ex001"), default="desktop")
-    parser.add_argument("--embodiment", choices=(QUANTA, TELETWIN), default=QUANTA)
+    parser.add_argument(
+        "--robot-type",
+        choices=("teletwin_desktop", "quanta_x1_pro"),
+        default="teletwin_desktop",
+        help="Robot mode (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--embodiment",
+        choices=(TELETWIN, QUANTA),
+        help="Default: the selected robot type with /gripper-g.",
+    )
     parser.add_argument(
         "--history",
         type=int,
@@ -162,8 +171,10 @@ def main():
         "--manifest-sha256", help="Pin a particular export's mot.json digest"
     )
     args = parser.parse_args()
-    if args.robot_type == "ex001" and args.embodiment != QUANTA:
-        parser.error("EX001 requires " + QUANTA)
+    if args.embodiment is None:
+        args.embodiment = TELETWIN if args.robot_type == "teletwin_desktop" else QUANTA
+    if args.robot_type == "quanta_x1_pro" and args.embodiment != QUANTA:
+        parser.error("quanta_x1_pro requires " + QUANTA)
     import msgpack
     from websockets.sync.client import connect
 

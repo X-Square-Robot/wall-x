@@ -1,1 +1,1 @@
-"""Desktop and EX001 Task B fine-tuning for the compact dual-head model."""
+"""teletwin_desktop and quanta_x1_pro Task B fine-tuning for the compact dual-head model."""

@@ -32,8 +32,8 @@ torchrun --nproc_per_node=4 -m wall_x.trainer.fsdp_trainer.train_fsdp --config /
 CKPT=/path/to/checkpoint
 ENABLE_FAST_PREPROCESS=false WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2 \
 bash scripts/run_serving.sh --checkpoint-path "$CKPT" --train-config-path "$CKPT/config.yml" \
-  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type ex001 --serialize-actions \
-  --action-horizon 32 -- --model-config.ex001-as-desktop
+  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type quanta_x1_pro --serialize-actions \
+  --action-horizon 32
 ```
 
 Example configuration and cluster script: `workspace/example/arrange_3_flowers_wrc_red.yml`, `workspace/example/run_oss_wandb_local.sh`.
@@ -305,7 +305,7 @@ python -m wall_x._vendor.harrix.serving.launch_serving \
   --model-config.action-horizon 32 \
   --model-config.robot-action-interpolate-multiplier 1 \
   --model-config.robot-action-end-ratio 1.0 \
-  --model-config.robot-type desktop
+  --model-config.robot-type teletwin_desktop
 ```
 
 Clients connect at `ws://127.0.0.1:43821` to send observations and receive predicted actions.

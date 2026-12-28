@@ -155,13 +155,13 @@ python scripts/merge_tokenizer.py \
 
 Most scripts support `--help` for their command-line options.
 
-## WALL-OSS-1.0 desktop and EX001 tools
+## WALL-OSS-1.0 teletwin_desktop and quanta_x1_pro tools
 
 Install with `oss10` (alias `mot2612`). Set `MODEL` to the Hub download root.
 Start the server in the first terminal and run the client in a second one.
 
 ~~~bash
-bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type desktop --port 43821
+bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type teletwin_desktop --port 43821
 ~~~
 
 ~~~bash
@@ -169,8 +169,8 @@ python scripts/wall_oss10_client_example.py --embodiment teletwin_desktop/grippe
 python scripts/make_synthetic_lerobot_example.py --checkpoint-path "$MODEL" --output-dir ./demo
 ~~~
 
-The client sends synthetic input without a training cache. For EX001 pass
-`--robot-type ex001` on both sides and use `quanta_x1_pro/gripper-g`.
+The client sends synthetic input without a training cache. For quanta_x1_pro pass
+`--robot-type quanta_x1_pro` on both sides and use `quanta_x1_pro/gripper-g`.
 See the [two-step example](../docs/MOT2612.md#synthetic-walkthrough) for the
 generated config, resume and export commands.
 
@@ -178,6 +178,6 @@ generated config, resume and export commands.
 - `check_mot2612_numerics.py` compares the base model to an RGB v2 fixture.
 - `run_training_mot2612.sh` prepares the LeRobot cache and launches Task B.
 - `check_mot2612_export.py` compares an exported package with a DCP restore.
-- `draw_openloop_plot.py` also evaluates R arm commands and EX001 S body predictions.
+- `draw_openloop_plot.py` also evaluates R arm commands and quanta_x1_pro S body predictions.
 
 See the [WALL-OSS-1.0 guide](../docs/MOT2612.md) for examples and limitations.

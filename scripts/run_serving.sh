@@ -17,7 +17,7 @@ Common options:
   --cuda-id ID                   Sets CUDA_VISIBLE_DEVICES. Default: 0.
   --image-passing-mode MODE      base64 or numpy. Default: base64.
   --action-horizon N             Model action horizon. Default: 32.
-  --robot-type TYPE              desktop (default), ex001, or turtle (Wall-OSS-0.5 only).
+  --robot-type TYPE              teletwin_desktop (default), quanta_x1_pro, or turtle (Wall-OSS-0.5 only).
   --raw-actions                  Alias for --no-serialize-actions.
   --serialize-actions            Return robot-serialized actions.
   --no-serialize-actions         Return raw chunks (Wall-OSS-0.5 default only).
@@ -58,7 +58,7 @@ WALLX_ENV="${WALLX_ENV:-X2ROBOT}"
 CUDA_ID="${CUDA_ID:-0}"
 IMAGE_PASSING_MODE="${IMAGE_PASSING_MODE:-base64}"
 ACTION_HORIZON="${ACTION_HORIZON:-32}"
-ROBOT_TYPE="${ROBOT_TYPE:-desktop}"
+ROBOT_TYPE="${ROBOT_TYPE:-teletwin_desktop}"
 ROBOT_ACTION_INTERPOLATE_MULTIPLIER="${ROBOT_ACTION_INTERPOLATE_MULTIPLIER:-1}"
 ROBOT_ACTION_END_RATIO="${ROBOT_ACTION_END_RATIO:-1.0}"
 MODEL_DEVICE="${MODEL_DEVICE:-cuda}"
@@ -249,6 +249,13 @@ case "$SERIALIZE_ACTIONS" in
     0|false|False) SERIALIZE_ACTIONS=0 ;;
     auto) ;;
     *) echo "error: SERIALIZE_ACTIONS must be auto, true, false, 1 or 0." >&2; exit 2 ;;
+esac
+
+case "$ROBOT_TYPE" in
+    desktop) ROBOT_TYPE=teletwin_desktop ;;
+    ex001) ROBOT_TYPE=quanta_x1_pro ;;
+    teletwin_desktop|quanta_x1_pro|turtle) ;;
+    *) echo "Expected --robot-type teletwin_desktop, quanta_x1_pro or turtle" >&2; exit 2 ;;
 esac
 
 export CUDA_VISIBLE_DEVICES="${CUDA_ID}"

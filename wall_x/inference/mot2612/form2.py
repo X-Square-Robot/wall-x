@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from wall_x.robot_types import QUANTA, TELETWIN, public_robot_type
+
 from .bundle import MANIFEST_SHA256, MODEL_ID, STEP
 
 PROTOCOL = "2610-dualhead-v2"
@@ -9,7 +11,9 @@ ROW_DT = 0.0337
 HORIZON = 32
 VALID = 31
 ARMS = ("left_ee", "right_ee")
-EMBODIMENTS = ("quanta_x1_pro/gripper-g", "teletwin_desktop/gripper-g")
+QUANTA_GRIPPER = f"{QUANTA}/gripper-g"
+TELETWIN_GRIPPER = f"{TELETWIN}/gripper-g"
+EMBODIMENTS = (QUANTA_GRIPPER, TELETWIN_GRIPPER)
 VIEWS = {
     "front": "face_view",
     "left_wrist": "left_wrist_view",
@@ -25,18 +29,24 @@ BODY = {
 }
 
 
-def metadata(robot_type="desktop"):
+def metadata(robot_type=TELETWIN):
+    robot_type = public_robot_type(robot_type)
     return dict(
+        robot_type=robot_type,
         api_schema="public_v2",
         supported_schemas=(
-            ["public_v2"] if robot_type == "ex001" else ["public_v2", "internal"]
+            ["public_v2"] if robot_type == QUANTA else ["public_v2", "internal"]
         ),
         protocol_version=PROTOCOL,
         model_id=MODEL_ID,
         model_version=MODEL_ID,
         checkpoint_step=STEP,
         manifest_sha256=MANIFEST_SHA256,
-        embodiments=[EMBODIMENTS[0]] if robot_type == "ex001" else list(EMBODIMENTS),
+        embodiments=(
+            [QUANTA_GRIPPER]
+            if robot_type == QUANTA
+            else [TELETWIN_GRIPPER, QUANTA_GRIPPER]
+        ),
         task="B",
         output_source="master",
         valid_rows=VALID,
@@ -132,7 +142,7 @@ def _noise(options):
     return torch.randn((1, HORIZON, 26), generator=generator, dtype=torch.float32)
 
 
-def to_internal(payload, robot, *, robot_type="desktop"):
+def to_internal(payload, robot, *, robot_type=TELETWIN):
     """Validate a physical frame and convert explicit history like current proprioception."""
     _fields(
         payload,
@@ -151,9 +161,9 @@ def to_internal(payload, robot, *, robot_type="desktop"):
             "action_horizon",
         ),
     )
-    mobile = robot_type == "ex001"
-    if mobile and payload["embodiment"] != EMBODIMENTS[0]:
-        raise ValueError("EX001 requires quanta_x1_pro/gripper-g")
+    mobile = public_robot_type(robot_type) == QUANTA
+    if mobile and payload["embodiment"] != QUANTA_GRIPPER:
+        raise ValueError("quanta_x1_pro requires quanta_x1_pro/gripper-g")
     body = payload.get("return_body")
     if body is not None:
         _fields(body, (), ("car_pose", "lift", "head_pose", "head_pos"))
@@ -162,7 +172,7 @@ def to_internal(payload, robot, *, robot_type="desktop"):
         ):
             raise ValueError("Expected one boolean switch per body channel")
         if not mobile and any(body.values()):
-            raise ValueError("Body actions are unavailable on desktop")
+            raise ValueError("Body actions are unavailable on teletwin_desktop")
     if payload["embodiment"] not in EMBODIMENTS:
         raise ValueError("Only dual-arm gripper-G requests are supported")
     if (
@@ -250,9 +260,9 @@ def to_internal(payload, robot, *, robot_type="desktop"):
     return request
 
 
-def response(embodiment, result, *, robot_type="desktop", return_body=None):
+def response(embodiment, result, *, robot_type=TELETWIN, return_body=None):
     """Remove the internal anchor exactly once and retain one padding row."""
-    mobile = robot_type == "ex001"
+    mobile = public_robot_type(robot_type) == QUANTA
     info = result["pd_prediction"]
     if result["model_valid_rows"] != VALID or info["valid_master_rows"] != VALID:
         raise ValueError("Invalid model valid row count")

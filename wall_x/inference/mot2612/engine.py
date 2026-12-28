@@ -3,6 +3,7 @@
 from wall_x.inference.dual_head.engine import DualHeadEngine
 from wall_x.inference.dual_head.selfcheck import run_selfcheck as check_reference
 from wall_x.inference.routing import is_mot2612_checkpoint
+from wall_x.robot_types import TELETWIN, internal_robot_type
 
 from . import form2
 from .bundle import MANIFEST_SHA256, MODEL_ID, identity, model_directory
@@ -12,11 +13,9 @@ class MoT2612Engine(DualHeadEngine):
     model_id = MODEL_ID
 
     def __init__(
-        self, checkpoint_path, device="cuda:0", robot_id=None, robot_type="desktop"
+        self, checkpoint_path, device="cuda:0", robot_id=None, robot_type=TELETWIN
     ):
-        if robot_type not in ("desktop", "ex001"):
-            raise ValueError("Expected a desktop or ex001 service")
-        self.robot_type = robot_type
+        self.robot_type = internal_robot_type(robot_type)
         checkpoint_path = model_directory(checkpoint_path)
         if not is_mot2612_checkpoint(checkpoint_path):
             raise ValueError("Expected a complete WALL-OSS-1.0 directory")
@@ -45,7 +44,9 @@ class MoT2612Engine(DualHeadEngine):
                 return_body=request.get("return_body"),
             )
         if self.robot_type == "ex001":
-            raise ValueError("EX001 expects public_v2 Form 2 full-body observations")
+            raise ValueError(
+                "quanta_x1_pro expects public_v2 Form 2 full-body observations"
+            )
         return super().infer(request)
 
 

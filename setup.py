@@ -86,8 +86,8 @@ release_data = [
     (
         "share/wall_x/workspace/example",
         [
-            "workspace/example/mot2612_lerobot.yml",
-            "workspace/example/mot2612_ex001_lerobot.yml",
+            "workspace/example/mot2612_teletwin_desktop_lerobot.yml",
+            "workspace/example/mot2612_quanta_x1_pro_lerobot.yml",
         ],
     ),
     (

@@ -78,6 +78,8 @@ def test_distribution_contains_public_assets_only(tmp_path):
                 text=True,
             )
             assert "--robot-type" in help_text
+            assert "teletwin_desktop" in help_text and "quanta_x1_pro" in help_text
+            assert not re.search(r"\b(desktop|ex001)\b", help_text, re.I)
         (metadata,) = (n for n in wheel_names if n.endswith(".dist-info/METADATA"))
         assert b"Version: 1.2.0" in archive.read(metadata).splitlines()
     for names in (source_names, wheel_names):
@@ -85,6 +87,7 @@ def test_distribution_contains_public_assets_only(tmp_path):
         for suffix in (
             "wall_x/model/qact/qwen2_5/modeling_qwen2_5_vl.py",
             "wall_x/model/qact/qwen3_5/runtime/action/layout.py",
+            "wall_x/robot_types.py",
             "wall_x/inference/routing.py",
             "wall_x/inference/mot2612/bundle.py",
             "wall_x/trainer/mot2612/release.py",
@@ -108,8 +111,8 @@ def test_distribution_contains_public_assets_only(tmp_path):
             "wall_x/trainer/mot2612/train.py",
             "wall_x/trainer/mot2612/samples.py",
             "wall_x/trainer/mot2612/export.py",
-            "workspace/example/mot2612_lerobot.yml",
-            "workspace/example/mot2612_ex001_lerobot.yml",
+            "workspace/example/mot2612_teletwin_desktop_lerobot.yml",
+            "workspace/example/mot2612_quanta_x1_pro_lerobot.yml",
             "wall_x/trainer/mot2612/launch.py",
             "wall_x/trainer/fsdp_trainer/train_fsdp.py",
             "wall_x/trainer/scheduler/scheduler.py",
@@ -190,6 +193,8 @@ def test_hub_card_and_entry_points():
         assert "WALL-OSS-1.0" in doc
         assert "x-square-robot/wall-oss-1.0" in doc
         assert "2612-mot-2b-api" in doc
+        assert "teletwin_desktop" in doc and "quanta_x1_pro" in doc
+        assert not re.search(r"\b(desktop|ex001)\b", doc, re.I)
     for script in re.findall(r"(?:bash|python) (scripts/[\w.]+)", body):
         assert (root / script).is_file()
 

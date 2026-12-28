@@ -36,7 +36,7 @@ def is_mot2612_checkpoint(path):
                 fmt = str(info.get("format", ""))
                 if fmt.startswith("wall-x.") and fmt.endswith(".desktop.v1"):
                     raise ValueError(
-                        "Unsupported legacy desktop bundle. Use the complete WALL-OSS-1.0 directory with mot.json."
+                        "Unsupported legacy dual-arm bundle. Use the complete WALL-OSS-1.0 directory with mot.json."
                     )
         return False
     if not Path(path).is_dir():

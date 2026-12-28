@@ -77,7 +77,9 @@ def generate(output, robot, checkpoint):
         for axis in ("x", "y", "z", "roll", "pitch", "yaw", "gripper")
     ]
     body = (
-        ["vx", "vy", "wz", "lift", "head_yaw", "head_pitch"] if robot == "ex001" else []
+        ["vx", "vy", "wz", "lift", "head_yaw", "head_pitch"]
+        if robot == "quanta_x1_pro"
+        else []
     )
     features = {
         k: dict(dtype="float32", shape=[len(names)], names=names)
@@ -220,7 +222,12 @@ def main():
     parser.add_argument(
         "--output-dir", type=Path, required=True, help="New directory (must not exist)"
     )
-    parser.add_argument("--robot-type", choices=("desktop", "ex001"), default="desktop")
+    parser.add_argument(
+        "--robot-type",
+        choices=("teletwin_desktop", "quanta_x1_pro"),
+        default="teletwin_desktop",
+        help="Robot mode (default: %(default)s).",
+    )
     parser.add_argument(
         "--checkpoint-path",
         type=Path,

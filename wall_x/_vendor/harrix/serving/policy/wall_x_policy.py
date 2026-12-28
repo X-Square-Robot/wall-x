@@ -1,19 +1,21 @@
 import base64
 import logging
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 
 import cv2
 import numpy as np
 import torch
-from wall_x._vendor.harrix.serving.websocket_policy_server import BasePolicy
+
 from wall_x._vendor.harrix.serving._wallx_infer.infer_config import InferConfig
 from wall_x._vendor.harrix.serving._wallx_infer.model_wrapper import WallxModelWrapper
 from wall_x._vendor.harrix.serving._wallx_infer.robot import (
     DesktopRobotPreprocessor,
-    TurtleRobotPreprocessor,
     EX001RobotPreprocessor,
+    TurtleRobotPreprocessor,
 )
 from wall_x._vendor.harrix.serving.policy._smoothing import apply_smoothing
+from wall_x._vendor.harrix.serving.websocket_policy_server import BasePolicy
+from wall_x.robot_types import public_robot_type
 from wall_x.utils.timers import ScopeTimer
 
 logger = logging.getLogger(__name__)
@@ -62,7 +64,11 @@ class WallXPolicy(BasePolicy):
             "Image passing mode: %s, robot_type: %s, default_infer_mode: %s, "
             "serialize_actions: %s, smooth_action: %s, smooth_gripper: %s",
             self.image_passing_mode,
-            config.robot_type,
+            (
+                "turtle"
+                if config.robot_type == "turtle"
+                else public_robot_type(config.robot_type)
+            ),
             self.default_infer_mode,
             self.serialize_actions,
             config.smooth_action,

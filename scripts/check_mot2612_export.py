@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from safetensors import safe_open
 
 from wall_x.inference.dual_head.selfcheck import capture, capture_fixture, compare
+from wall_x.robot_types import TELETWIN, internal_robot_type, public_robot_type
 
 
 def restore(engine, step, package, tensor_count):
@@ -86,7 +87,7 @@ def main():
     requests = json.loads(raw)
     cfg = json.loads((args.step / "trainer.json").read_text())["contract"]["config"]
     device = f"cuda:{args.cuda_id}"
-    robot = cfg.get("dataset", {}).get("embodiment", "desktop")
+    robot = internal_robot_type(cfg.get("dataset", {}).get("embodiment", TELETWIN))
     cases = 6 if robot == "ex001" else 4
     if len(requests) != cases or len(requests) != manifest["cases"]:
         raise ValueError(f"Expected all {cases} {robot} regression cases")
@@ -127,7 +128,7 @@ def main():
     actual = replay(candidate, json.loads(raw))
     errors = compare(expected, actual, atol=0, rtol=0)
     report = dict(
-        robot_type=robot,
+        robot_type=public_robot_type(robot),
         fp32_tensors_exact=tensor_count,
         step=args.step.name,
         model_keys=keys,
