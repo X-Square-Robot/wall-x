@@ -300,5 +300,13 @@ def finalize(serialized, request, norm_key):
         or not np.isfinite(f2).all()
     ):
         raise ValueError("Invalid serialized dual-arm action")
+    # The rate limiter may take a second step toward a clipped target
+    # when it processes the padding row. Hold the final guarded command.
+    if len(f1) not in (32, 33):
+        raise ValueError("Expected 31 commands, one repeat and an optional anchor")
+    for key, arm in (("follow1_pos", f1), ("follow2_pos", f2)):
+        rows = serialized[key]
+        rows[-1] = rows[-2].copy()
+        arm[-1] = arm[-2]
     serialized["action_pred"] = np.concatenate([f1, f2], axis=-1)
     return serialized

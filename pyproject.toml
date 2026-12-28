@@ -26,3 +26,7 @@ exclude = [
 select = ["E", "F", "I"]
 ignore = ["E501"]
 per-file-ignores = { "__init__.py" = ["F401", "E402"] }
+
+[tool.pytest.ini_options]
+# Resolve repository scripts relative to the checkout for both pytest entry points.
+pythonpath = ["."]

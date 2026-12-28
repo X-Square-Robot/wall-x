@@ -254,3 +254,19 @@ def test_server_noise_without_client_seed(monkeypatch):
     assert noise.shape == (2, 32, 26)
     assert torch.isfinite(noise).all()
     assert torch.equal(noise, WallxModelWrapper._serve_init_noise(wrapper, inputs))
+
+
+@pytest.mark.parametrize("length", [32, 33])
+def test_padding_holds_guarded_target(payload, length, monkeypatch):
+    monkeypatch.setenv("SERVE_ACTION_SLEW_GUARD", "1")
+    monkeypatch.setenv("SERVE_MAX_STEP_POS_M", "0.035")
+    rows = np.tile(payload["state"]["follow1_pos"], (length, 1))
+    rows[-2:, 0] += 0.25
+    out = finalize(
+        dict(follow1_pos=rows.tolist(), follow2_pos=rows.copy()),
+        payload,
+        "ex_normal/gripper-G",
+    )
+    for key in ("follow1_pos", "follow2_pos", "action_pred"):
+        assert out[key][-2][0] == pytest.approx(0.335)
+        np.testing.assert_array_equal(out[key][-1], out[key][-2])
