@@ -65,6 +65,20 @@ accepts `mot2612` as an alias for `oss10`. The wire contract remains
 directory. Both use the same strict verification. [Download and check the
 base](docs/MOT2612.md#assets) before trying the standalone client.
 
+### WALL-OSS-1.0 inference measurements
+
+On a shared NVIDIA A800-SXM4-80GB, the PyTorch reference path with native PD
+acceleration disabled produced the following results for batch-one requests
+without history. Memory is per-process PyTorch tensor allocation. Timings use
+server `infer_ms`, with 20 requests after warm-up. See the
+[measurement method](docs/MOT2612.md#inference-measurements) for input sizes,
+cache conditions and exclusions.
+
+| Robot | Loaded (GiB) | Peak (GiB) | First request (ms) | Warm P50 (ms) | Warm P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop | 5.105 | 5.486 | 4026.8 | 915.2 | 962.0 |
+| EX001 | 5.105 | 5.484 | 3395.1 | 886.5 | 1030.7 |
+
 ### Network settings
 
 The service listens on `127.0.0.1:32195` by default.

@@ -107,9 +107,28 @@ python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2
 ~~~
 
 The example prints predictions and never issues robot commands. Reference
-tests cover four desktop and six EX001 cases. They check numerical consistency,
-not task success. Peak GPU memory and warm latency (P50/P95) are pending
-final release measurements for each mode.
+tests cover four desktop and six EX001 cases. They check numerical consistency.
+Evaluate task success separately.
+
+## Inference measurements
+
+We measured the base model on a shared NVIDIA A800-SXM4-80GB with PyTorch
+2.10.0+cu128, ten denoising steps and the PyTorch reference path, with native
+PD acceleration disabled (`PD_NATIVE=0`). Each run used one loopback WebSocket
+client, batch size one, three 640 × 480 base64 JPEG images and no history.
+
+| Robot | Loaded (GiB) | Peak (GiB) | First request (ms) | Warm P50 (ms) | Warm P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop | 5.105 | 5.486 | 4026.8 | 915.2 | 962.0 |
+| EX001 | 5.105 | 5.484 | 3395.1 | 886.5 | 1030.7 |
+
+Loaded and peak values are PyTorch tensor memory after loading and during
+inference. They exclude allocator reserves, CUDA context and other processes.
+Allow extra memory for startup and different input shapes. Server `infer_ms`
+excludes network transit and model loading. Each mode started in a fresh
+process with reusable kernel caches. We timed the first request separately,
+then ran three warm-ups and measured 20 consecutive synchronous requests.
+Shared GPU load and cache state can affect latency.
 
 ## Fine-tuning
 
