@@ -100,7 +100,7 @@ class CompactDataset(DualArmDataset):
         return sample
 
 
-def compact_batch(sample, wrapper):
+def _example(sample, wrapper):
     """Reuse serving text, image preprocessing and state quantization for training."""
     pd = sample["pd"]
     count = pd["pd_tok_valid"].shape[1]
@@ -126,9 +126,35 @@ def compact_batch(sample, wrapper):
     prefix, postfix = wrapper.pd.expand_prompt(
         prefix, postfix, int(pd["pd_block_L"].item()), token_count=count
     )
-    inputs = wrapper.construct_model_input([obs], [prefix], [postfix])
+    return obs, prefix, postfix
+
+
+def compact_batch(sample, wrapper):
+    """Batch the processor once; never pad missing physical action tokens."""
+    samples = sample if isinstance(sample, list) else [sample]
+    examples = [_example(s, wrapper) for s in samples]
+    fields = [s["pd"] for s in samples]
+    first = fields[0]
+    for item in fields[1:]:
+        for key in (
+            "pd_block_H",
+            "pd_block_L",
+            "pd_tok_row",
+            "pd_tok_field",
+            "pd_role",
+            "pd_dim_valid",
+        ):
+            if not torch.equal(first[key], item[key]):
+                raise ValueError(f"Incompatible physical layout: {key}")
+    pd = (
+        first
+        if len(fields) == 1
+        else {key: torch.cat([d[key] for d in fields]) for key in first}
+    )
+    count = pd["pd_tok_valid"].shape[1]
+    inputs = wrapper.construct_model_input(*map(list, zip(*examples)))
     ids = inputs["input_ids"]
-    if int(inputs["moe_token_types"].sum()) != count:
+    if not inputs["moe_token_types"].sum(-1).eq(count).all():
         raise ValueError("Action placeholders do not match compact S/R tokens")
     batch = {
         k: inputs[k]

@@ -15,6 +15,23 @@ from torch.distributed.checkpoint.state_dict import (
 )
 
 
+def sampler_contract(contract):
+    micro = contract["config"].get("micro_batch_size", 1)
+    return dict(
+        mode="distributed" if micro == 1 else "same_layout",
+        version=1,
+        micro_batch_size=micro,
+        cursor_unit="samples_per_rank",
+    )
+
+
+def _resume_contract(contract):
+    cfg = dict(contract["config"])
+    cfg.pop("dataloader", None)
+    cfg.setdefault("micro_batch_size", 1)
+    return dict(contract, config=cfg)
+
+
 def save_checkpoint(
     model,
     optimizer,
@@ -51,6 +68,7 @@ def save_checkpoint(
                     "step": step,
                     "epoch": epoch,
                     "cursor": cursor,
+                    "sampler": sampler_contract(contract),
                     "contract": contract,
                     **({"wandb_run": wandb_run} if wandb_run else {}),
                     "world_size": dist.get_world_size(),
@@ -70,7 +88,13 @@ def load_checkpoint(model, optimizer, scheduler, path, contract):
     if not (path / "_SUCCESS").exists():
         raise ValueError("Checkpoint is incomplete")
     state = json.loads((path / "trainer.json").read_text())
-    if state["contract"] != contract or state["world_size"] != dist.get_world_size():
+    legacy = sampler_contract({"config": {}})
+    if state.get("sampler", legacy) != sampler_contract(contract):
+        raise ValueError("Checkpoint sampler does not match")
+    if (
+        _resume_contract(state["contract"]) != _resume_contract(contract)
+        or state["world_size"] != dist.get_world_size()
+    ):
         raise ValueError(
             "Resume requires the same model, dataset, optimizer, sampler and world size"
         )

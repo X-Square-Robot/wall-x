@@ -69,7 +69,21 @@ class DualArmDataset(Dataset, ABC):
 
     def __getitem__(self, index):
         # Workers may outlive an epoch. Never infer the epoch from their local copy.
-        epoch, index = index if isinstance(index, tuple) else (self.epoch, index)
+        epoch, index, *layout = (
+            index if isinstance(index, tuple) else (self.epoch, index)
+        )
+        cfg = self.cfg
+        if layout:
+            from dataclasses import replace
+
+            horizon, history = layout
+            cfg = replace(
+                cfg,
+                horizons=(horizon,),
+                horizon_probs=(1.0,),
+                hist_lens=(history,),
+                hist_probs=(1.0,),
+            )
         episode, frame = self.locate(index)
         info = self.data.episodes[episode]
         payload = sample_payload(
@@ -85,7 +99,7 @@ class DualArmDataset(Dataset, ABC):
         pd = collate_physical_dynamics(
             [payload],
             self.norm,
-            self.cfg,
+            cfg,
             np.random.default_rng(self.seed + index + epoch * len(self)),
         )
         if not pd["pd_block_task"].eq(1).all():

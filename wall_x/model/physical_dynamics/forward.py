@@ -25,6 +25,7 @@ from wall_x.model.physical_dynamics.loss import (
     channel_entries,
     dataset_channel_entries,
     field_block_loss,
+    mean_valid_samples,
     per_task_logs,
     row6d_to_R_torch,
     row6d_valid_torch,
@@ -701,8 +702,8 @@ def loss(
             has_lever = d_tcp.abs().sum(dim=-1) > 1e-6
             valid_row_tip = (bid >= 0) & has_lever.unsqueeze(1)
             lever_vec = d_tcp[:, None, None, :]
-            tip_sq_sum = torch.zeros((), device=dev, dtype=torch.float32)
-            tip_cnt = torch.zeros((), device=dev, dtype=torch.float32)
+            tip_sq_sum = torch.zeros((bid.shape[0],), device=dev, dtype=torch.float32)
+            tip_cnt = torch.zeros((bid.shape[0],), device=dev, dtype=torch.float32)
             tip_mm_sum = torch.zeros((), device=dev, dtype=torch.float32)
             tip_arms = torch.zeros((), device=dev, dtype=torch.float32)
 
@@ -754,8 +755,8 @@ def loss(
                         neginf=1.0,
                     )
                     m_f_w = m_f * aw_i
-                tip_sq_sum = tip_sq_sum + (tip_norm_sq * m_f_w).sum()
-                tip_cnt = tip_cnt + m_f.sum() * 3.0
+                tip_sq_sum = tip_sq_sum + (tip_norm_sq * m_f_w).sum((1, 2))
+                tip_cnt = tip_cnt + m_f.sum((1, 2)) * 3.0
                 with torch.no_grad():
                     err_mm = torch.where(
                         arm_sup,
@@ -765,20 +766,22 @@ def loss(
                     tip_mm_sum = tip_mm_sum + (err_mm * m_f).sum()
                     tip_arms = tip_arms + m_f.sum()
 
-            tip_den = (
-                denoms_override["tip_cnt"].to(dev)
-                if (
-                    isinstance(denoms_override, Mapping)
-                    and denoms_override.get("tip_cnt") is not None
-                )
-                else tip_cnt
+            # Explicit denominators belong to a caller-managed reduction.
+            override = (
+                denoms_override.get("tip_cnt")
+                if isinstance(denoms_override, Mapping)
+                else None
             )
-            has_tip = tip_den > 0.0
-            tip_loss = torch.where(
-                has_tip,
-                tip_sq_sum / tip_den.clamp(min=1.0),
-                torch.zeros((), device=dev, dtype=torch.float32),
-            ).to(flow_loss.dtype)
+            if override is None:
+                tip_loss = mean_valid_samples(tip_sq_sum, tip_cnt)
+            else:
+                den = override.to(dev)
+                tip_loss = torch.where(
+                    den > 0, tip_sq_sum.sum() / den.clamp(min=1.0), 0.0
+                )
+            tip_loss = tip_loss.to(flow_loss.dtype)
+            tip_sq_sum, tip_cnt = tip_sq_sum.sum(), tip_cnt.sum()
+            has_tip = tip_cnt > 0
             tip_err_mm = torch.where(
                 has_tip,
                 tip_mm_sum / tip_arms.clamp(min=1.0),

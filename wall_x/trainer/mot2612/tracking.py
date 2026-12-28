@@ -98,6 +98,7 @@ def _init_run(cfg, settings, resume_from, world_size, stack):
             "weight_decay",
             "max_grad_norm",
             "gradient_accumulation_steps",
+            "micro_batch_size",
             "save_interval",
             "eval_interval",
             "eval_samples_per_rank",
@@ -109,7 +110,9 @@ def _init_run(cfg, settings, resume_from, world_size, stack):
         model="2612-2B",
         task="B",
         world_size=world_size,
-        global_batch_size=world_size * cfg.get("gradient_accumulation_steps", 1),
+        global_batch_size=world_size
+        * cfg.get("micro_batch_size", 1)
+        * cfg.get("gradient_accumulation_steps", 1),
     )
     run = stack.enter_context(
         wandb.init(

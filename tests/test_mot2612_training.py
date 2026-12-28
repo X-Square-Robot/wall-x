@@ -302,3 +302,34 @@ def test_loss_breakdown_across_microsteps_and_ranks(monkeypatch):
         torch.distributed, "all_reduce", lambda t: t.add_(remote.totals)
     )
     assert local.reduce_and_reset() == {"loss_R": 120 / 56}
+
+
+@pytest.mark.parametrize("mobile", [False, True])
+def test_compact_micro_batch(mobile):
+    from wall_x.trainer.mot2612.samples import compact_batch
+
+    ds = recording(2, mobile)
+    examples = [ds[0, i, 16, 2] for i in range(8, 12)]
+
+    def construct(obs, pre, post):
+        assert len(obs) == len(pre) == len(post) == 4
+        tokens = torch.ones(4, 37, dtype=torch.long)
+        return dict(
+            input_ids=tokens,
+            attention_mask=tokens,
+            moe_token_types=tokens,
+            image_grid_thw=None,
+            pixel_values=None,
+            dataset_names=None,
+        )
+
+    wrapper = SimpleNamespace(
+        get_text_for_action=lambda _: ("", ""),
+        pd=SimpleNamespace(expand_prompt=lambda *a, **kw: ("", "")),
+        construct_model_input=construct,
+    )
+    result = compact_batch(examples, wrapper)
+    for key in examples[0]["pd"]:
+        assert torch.equal(result[key], torch.cat([s["pd"][key] for s in examples]))
+    with pytest.raises(ValueError, match="layout"):
+        compact_batch(examples[:3] + [ds[0, 12, 8, 2]], wrapper)

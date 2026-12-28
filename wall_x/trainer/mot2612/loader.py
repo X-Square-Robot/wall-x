@@ -1,5 +1,6 @@
 """Resume from consumed samples, independent of DataLoader read-ahead."""
 
+import numpy as np
 import torch
 from torch.utils.data import DataLoader, DistributedSampler
 
@@ -29,6 +30,81 @@ class EpochSampler(DistributedSampler):
         return self.cut - self.cursor
 
 
+class LayoutSampler(EpochSampler):
+    """Shuffle global batches before sharding, so every rank runs the same layout.
+
+    One dataset fixes the embodiment, mask and synchronous Task B recipe.
+    Only the effective future and history lengths vary between anchors.
+    """
+
+    def __init__(self, dataset, seed, accumulation, batch_size, **kwargs):
+        super().__init__(dataset, seed, accumulation * batch_size, **kwargs)
+        self.batch_size = batch_size
+        self.plan = None
+
+    def _plan(self, epoch):
+        from wall_x.inference.dual_head._dataset.physical_dynamics.fetch import (
+            MODEL_DT_SEC,
+        )
+
+        ds = self.dataset
+        cfg = ds.cfg
+        rng = np.random.default_rng([self.seed, epoch, 1])
+        anchors = np.arange(len(ds))
+        episodes = np.searchsorted(ds.ends, anchors, side="right")
+        frame = anchors - np.r_[0, ds.ends[:-1]][episodes]
+        remaining = ds.ends[episodes] - anchors + 7
+        dt = MODEL_DT_SEC * ds.data.fps
+        h = np.asarray(cfg.horizons)
+        cdf = np.cumsum(cfg.horizon_probs)
+        allowed = np.searchsorted(h * dt, remaining, side="right")
+        if not allowed.all():
+            raise ValueError("Insufficient future frames for the shortest horizon")
+        future = h[np.searchsorted(cdf, rng.random(len(ds)) * cdf[allowed - 1])]
+        history = rng.choice(cfg.hist_lens, len(ds), p=cfg.hist_probs)
+        history = np.minimum(
+            history,
+            np.searchsorted(np.arange(1, cfg.L_max + 1) * dt, frame, side="right"),
+        )
+        layout = future * (cfg.L_max + 1) + history
+        size = self.num_replicas * self.batch_size
+        groups = []
+        for key in np.unique(layout):
+            idx = np.flatnonzero(layout == key)
+            rng.shuffle(idx)
+            # No repeated examples. Drop incomplete global batches before sharding.
+            full = idx[: len(idx) // size * size].reshape(
+                -1, self.num_replicas, self.batch_size
+            )
+            groups.append(full[:, self.rank])
+        batches = np.concatenate(groups)
+        rng.shuffle(batches)
+        indices = batches.ravel()
+        cut = len(indices) // self.accumulation * self.accumulation
+        if not cut:
+            raise ValueError(
+                "Too few equal-layout examples for the global batch; reduce micro_batch_size"
+            )
+        idx = indices[:cut]
+        return np.column_stack((idx, future[idx], history[idx]))
+
+    def resume(self, epoch, cursor):
+        if self.plan is None or self.epoch != epoch:
+            self.plan = self._plan(epoch)
+            self.cut = len(self.plan)
+        super().resume(epoch, cursor)
+
+    def __iter__(self):
+        if self.plan is None:
+            self.resume(self.epoch, 0)
+        for index, h, l_hist in self.plan[self.cursor :]:
+            yield self.epoch, int(index), int(h), int(l_hist)
+
+
+def _keep_samples(samples):
+    return samples
+
+
 def make_loader(dataset, sampler, options):
     options = dict(options)
     if options.keys() - {
@@ -53,7 +129,8 @@ def make_loader(dataset, sampler, options):
         options.pop("persistent_workers", None)
     return DataLoader(
         dataset,
-        batch_size=None,
+        batch_size=getattr(sampler, "batch_size", None),
+        collate_fn=_keep_samples if isinstance(sampler, LayoutSampler) else None,
         sampler=sampler,
         generator=torch.Generator().manual_seed(sampler.seed),
         **options,

@@ -35,7 +35,7 @@ from wall_x.trainer.dual_head.normalization import load_normalizer, snapshot
 from wall_x.trainer.dual_head.samples import CAMERA_VIEWS, move_to_device
 from wall_x.trainer.dual_head.validation import evaluate
 
-from .loader import EpochSampler, make_loader
+from .loader import EpochSampler, LayoutSampler, make_loader
 from .samples import CompactDataset, compact_batch
 from .tracking import log_step, start_run
 
@@ -186,7 +186,12 @@ def run(cfg, args, rank, local_rank, stack):
     accumulation = int(cfg.get("gradient_accumulation_steps", 1))
     if accumulation < 1:
         raise ValueError("gradient_accumulation_steps must be positive")
-    sampler = EpochSampler(dataset, seed, accumulation)
+    micro = cfg.get("micro_batch_size", 1)
+    sampler = (
+        EpochSampler(dataset, seed, accumulation)
+        if micro == 1
+        else LayoutSampler(dataset, seed, accumulation, micro)
+    )
     loader = make_loader(dataset, sampler, cfg.get("dataloader", {}))
     wrapper = WallxModelWrapper(infer_cfg, training=True)
     serving_norm = wrapper.pd.hook.normalizer_for(EMBODIMENT, END_EFFECTOR)
@@ -289,7 +294,7 @@ def run(cfg, args, rank, local_rank, stack):
         timings = []
         data_time = 0.0
         for sample in loader:
-            last = (cursor + 1) % accumulation == 0
+            last = (cursor // micro + 1) % accumulation == 0
             model.set_requires_gradient_sync(
                 last or cfg.get("sync_each_micro_step", False)
             )
@@ -308,8 +313,11 @@ def run(cfg, args, rank, local_rank, stack):
             timings.append((start, middle, end))
             accumulated_loss += result.loss.detach().float() / accumulation
             breakdown.add(result)
-            source_counts[int(sample["source"])] += 1
-            cursor += 1
+            for item in sample if micro > 1 else [sample]:
+                source_counts[int(item["source"])] += 1
+            if micro > 1:
+                sample = sample[-1]
+            cursor += micro
             del batch, result
             if not last:
                 fetch_start = time.perf_counter()
@@ -380,7 +388,11 @@ def run(cfg, args, rank, local_rank, stack):
                 "t_fwd": fwd_s,
                 "t_bwd": bwd_s,
                 "t_step": step_s,
-                "samples_per_sec": accumulation * dist.get_world_size() / elapsed,
+                "micro_batch_size": micro,
+                "samples_per_sec": micro
+                * accumulation
+                * dist.get_world_size()
+                / elapsed,
                 "peak_vram_allocated_gib": allocated,
                 "peak_vram_reserved_gib": reserved,
                 "peak_allocated_gib": torch.cuda.max_memory_allocated() / 2**30,

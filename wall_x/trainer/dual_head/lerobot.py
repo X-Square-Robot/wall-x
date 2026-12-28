@@ -44,6 +44,13 @@ def normalize_config(config):
     for key in ("gradient_checkpointing", "foreach", "sync_each_micro_step"):
         if key in cfg and not isinstance(cfg[key], bool):
             raise ValueError(f"{key} must be a boolean")
+    micro = cfg.get("micro_batch_size", 1)
+    if (
+        isinstance(micro, bool)
+        or not isinstance(micro, int)
+        or micro not in (1, 2, 4, 8)
+    ):
+        raise ValueError("micro_batch_size must be 1, 2, 4 or 8")
     if "dataset" not in cfg:
         return cfg
     conflicts = {

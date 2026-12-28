@@ -394,3 +394,11 @@ def channel_entries(
             out_sum["physical_dynamics/flow_grip_weighted_flow"] = wsums.sum()
             out_cnt["physical_dynamics/flow_grip_weighted_flow"] = wcnts.sum()
     return out_sum, out_cnt
+
+
+def mean_valid_samples(sums, counts):
+    """Each supervised example receives one vote, regardless of its horizon."""
+    valid = counts > 0
+    return torch.where(
+        valid, sums / counts.clamp(min=1), 0.0
+    ).sum() / valid.sum().clamp(min=1)
