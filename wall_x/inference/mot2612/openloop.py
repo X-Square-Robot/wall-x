@@ -15,7 +15,19 @@ BODY_LABELS = (
 )
 
 
-def check_server(meta, package=None, robot_type="desktop"):
+def select_embodiment(robot_type, embodiment=None):
+    supported = form2.metadata(robot_type)["embodiments"]
+    if embodiment is None:
+        return supported[0]
+    if embodiment not in supported:
+        raise ValueError(f"Unsupported {robot_type} embodiment: {embodiment}")
+    return embodiment
+
+
+def check_server(meta, package=None, robot_type="desktop", embodiment=None):
+    selected = select_embodiment(robot_type, embodiment)
+    if selected not in meta.get("embodiments", []):
+        raise ValueError(f"Server does not support embodiment {selected}")
     expected = dict(
         model_id=MODEL_ID,
         checkpoint_step=STEP,
@@ -43,10 +55,12 @@ def check_server(meta, package=None, robot_type="desktop"):
         expected["manifest_sha256"] = MANIFEST_SHA256
     for key, value in expected.items():
         if meta.get(key) != value:
-            raise ValueError(f"Expected 2612-2B {key}={value}, got {meta.get(key)}")
+            raise ValueError(
+                f"Expected WALL-OSS-1.0 {key}={value}, got {meta.get(key)}"
+            )
 
 
-def request(data, index, anchor, state, seed, encode):
+def request(data, index, anchor, state, seed, encode, embodiment=None):
     from wall_x.trainer.dual_head.data import CAMERAS
 
     mobile = data.robot_type == "ex001"
@@ -72,7 +86,7 @@ def request(data, index, anchor, state, seed, encode):
     # Scope noise to the observation, independent of episode iteration order.
     replay_seed = int(np.random.default_rng([seed, index, anchor]).integers(2**63 - 1))
     return dict(
-        embodiment=form2.EMBODIMENTS[0],
+        embodiment=select_embodiment(data.robot_type, embodiment),
         instruction=data.episodes[index]["instruction"],
         observation=dict(state=arms, images=views),
         use_history=False,
@@ -81,9 +95,9 @@ def request(data, index, anchor, state, seed, encode):
     )
 
 
-def commands(result, robot_type="desktop"):
+def commands(result, robot_type="desktop", embodiment=None):
     expected = dict(
-        embodiment=form2.EMBODIMENTS[0],
+        embodiment=select_embodiment(robot_type, embodiment),
         normalization="provided",
         output_source="master",
         valid_rows=form2.VALID,

@@ -1,4 +1,4 @@
-"""Export a completed Task B step as a standalone 2612-2B inference directory."""
+"""Export a completed Task B step as a standalone WALL-OSS-1.0 inference directory."""
 
 import argparse
 import shutil
@@ -11,6 +11,7 @@ from wall_x.inference.dual_head.bundle import WEIGHTS
 from wall_x.inference.mot2612.bundle import (
     base_digest,
     encoded,
+    model_directory,
     read_manifest,
     verify_public,
     verify_release,
@@ -30,9 +31,10 @@ from .release import asset_hashes, write_assets
 def export(base, step, out):
     if out.exists() or out.is_symlink():
         raise FileExistsError(out)
+    base = model_directory(base)
     manifest = read_manifest(base)
     if "finetune_step" in manifest:
-        raise ValueError("Use the original 2612-2B release as the asset source")
+        raise ValueError("Use the original WALL-OSS-1.0 release as the asset source")
     verify_release(base)
     trainer, _, _ = verified_training_step(step, snapshot(load_normalizer(base)))
 
@@ -65,12 +67,19 @@ def export(base, step, out):
         (root / "mot.json").write_bytes(encoded(manifest))
         verify_public(root)
         root.rename(out)
-    print(f"Exported 2612-2B fine-tuning step {trainer['step']} to {out}")
+    print(f"Exported WALL-OSS-1.0 fine-tuning step {trainer['step']} to {out}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("base", "step", "out"):
+    parser.add_argument(
+        "--base",
+        "--checkpoint-path",
+        required=True,
+        type=Path,
+        help="Original Hub root or model directory",
+    )
+    for key in ("step", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
     args = parser.parse_args()
     export(args.base, args.step, args.out)

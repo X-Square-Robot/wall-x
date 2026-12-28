@@ -70,6 +70,10 @@ def main():
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--cuda-id", type=int, default=0)
     args = parser.parse_args()
+    from wall_x.inference.mot2612.bundle import model_directory
+
+    args.base = model_directory(args.base)
+    args.package = model_directory(args.package)
     manifest = json.loads((args.fixture / "manifest.json").read_text())
     raw = (args.fixture / "requests.json").read_bytes()
     digest = hashlib.sha256(raw).hexdigest()

@@ -42,12 +42,12 @@ def get_wallx_policy(
         dual = is_mot2612_checkpoint(model_config.checkpoint_path)
     if dual:
         if not serialize_actions:
-            raise ValueError("2612-2B requires serialized commands")
+            raise ValueError("WALL-OSS-1.0 requires serialized commands")
         if model_config.model_device not in ("cuda", "cuda:0"):
-            raise ValueError("Use --cuda-id to select the GPU for 2612-2B")
+            raise ValueError("Use --cuda-id to select the GPU for WALL-OSS-1.0")
         defaults = ServerModelConfig()
         if model_config.robot_type not in ("desktop", "ex001"):
-            raise ValueError("2612-2B expects desktop or ex001")
+            raise ValueError("WALL-OSS-1.0 expects desktop or ex001")
         allowed = {
             "checkpoint_path",
             "model_device",
@@ -61,7 +61,9 @@ def get_wallx_policy(
             if key not in allowed and value != getattr(defaults, key)
         ]
         if unsupported:
-            raise ValueError(f"2612-2B does not support these overrides: {unsupported}")
+            raise ValueError(
+                f"WALL-OSS-1.0 does not support these overrides: {unsupported}"
+            )
 
         from wall_x.inference.mot2612.engine import MoT2612Engine
 
@@ -78,7 +80,7 @@ def get_wallx_policy(
         return engine
 
     if model_config.selfcheck or model_config.robot_id:
-        raise ValueError("--selfcheck and --robot-id require a 2612-2B checkpoint")
+        raise ValueError("--selfcheck and --robot-id require a WALL-OSS-1.0 checkpoint")
     from wall_x._vendor.harrix.serving._wallx_infer.infer_config import InferConfig
     from wall_x._vendor.harrix.serving.policy.wall_x_policy import WallXPolicy
 
@@ -222,7 +224,7 @@ def create_policy(args: Args):
         or args.default_prompt is not None
     ):
         raise ValueError(
-            "2612-2B supports synchronous X2ROBOT serving without batching, graphs or prompt overrides"
+            "WALL-OSS-1.0 supports synchronous X2ROBOT serving without batching, graphs or prompt overrides"
         )
     if args.auto_serialize_actions:
         args.serialize_actions = dual

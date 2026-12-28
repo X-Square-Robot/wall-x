@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a 2612-2B checkpoint against a reference-generated fixture."""
+"""Validate a WALL-OSS-1.0 checkpoint against a reference-generated fixture."""
 
 import argparse
 import json
@@ -11,7 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint-path", required=True)
+    parser.add_argument(
+        "--checkpoint-path", required=True, help="Hub root or model directory"
+    )
     parser.add_argument("--robot-type", choices=("desktop", "ex001"), default="desktop")
     parser.add_argument("--fixture", required=True)
     parser.add_argument("--cuda-id", type=int, default=0)

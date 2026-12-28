@@ -7,7 +7,7 @@ Usage:
   bash scripts/run_serving.sh --checkpoint-path /path/to/checkpoint [options]
 
 Required:
-  --checkpoint-path PATH         Checkpoint directory or checkpoint file.
+  --checkpoint-path PATH         Checkpoint file, directory, or WALL-OSS-1.0 Hub root.
 
 Common options:
   --train-config-path PATH       Training config used by the checkpoint.
@@ -21,8 +21,8 @@ Common options:
   --raw-actions                  Alias for --no-serialize-actions.
   --serialize-actions            Return robot-serialized actions.
   --no-serialize-actions         Return raw chunks (Wall-OSS-0.5 default only).
-  --selfcheck PATH               Verify 2612-2B with a robot-specific RGB v2 fixture before serving.
-  --robot-id ID                  Override the 2612-2B prompt robot ID.
+  --selfcheck PATH               Verify WALL-OSS-1.0 with a robot-specific RGB v2 fixture before serving.
+  --robot-id ID                  Override the WALL-OSS-1.0 prompt robot ID.
   --max-batch-size N             Enable dynamic batching.
   --enable-cuda-graph            Enable CUDA graph in the serving runtime.
   --enable-experimental-engine   Enable the experimental inference engine.

@@ -32,15 +32,37 @@ def test_public_package(tmp_path, monkeypatch):
     bundle.verify_public(root)
     assert bundle.identity(root) == {"manifest_sha256": pin}
 
+    for name in ("README.md", "LICENSE", "SHA256SUMS", ".gitattributes"):
+        (tmp_path / name).write_text("hub")
+    (tmp_path / ".cache").mkdir()
+    (tmp_path / "fixtures/desktop").mkdir(parents=True)
+    bundle.verify_public(tmp_path)
+    assert bundle.identity(tmp_path) == bundle.identity(root)
+    config.write_bytes(b"tamper")
+    with pytest.raises(ValueError, match="checksum"):
+        bundle.verify_release(tmp_path)
+    config.write_bytes(b"config")
     extra = root / "extra"
     extra.write_bytes(b"extra")
     with pytest.raises(ValueError, match="Unexpected public asset"):
         bundle.verify_public(root)
+    with pytest.raises(ValueError, match="Unexpected public asset"):
+        bundle.verify_release(tmp_path)
     extra.unlink()
     extra.symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ValueError, match="Unexpected public asset"):
         bundle.verify_public(root)
+    with pytest.raises(ValueError, match="Unexpected public asset"):
+        bundle.verify_release(tmp_path)
     extra.unlink()
+
+    moved = tmp_path / "config.yml"
+    config.rename(moved)
+    config.symlink_to(moved)
+    with pytest.raises(ValueError, match="Unexpected public asset"):
+        bundle.verify_release(tmp_path)
+    config.unlink()
+    moved.rename(config)
 
     manifest["finetune_step"] = True
     path.write_bytes(bundle.encoded(manifest))

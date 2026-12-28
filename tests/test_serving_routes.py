@@ -67,7 +67,7 @@ def test_dual_uses_engine_and_checks_before_returning(dual, monkeypatch):
     ],
 )
 def test_dual_rejects_incompatible_overrides(dual, extra):
-    with pytest.raises(ValueError, match="2612-2B"):
+    with pytest.raises(ValueError, match="WALL-OSS-1.0"):
         serving.create_policy(parse(dual, *extra))
 
 
@@ -92,7 +92,7 @@ def test_reject_wrong_size_or_modified_manifest(dual):
     marker = dual / "mot.json"
     raw = marker.read_text()
     marker.write_text(raw.replace("2b-api", "4b-api"))
-    with pytest.raises(ValueError, match="2612-2B"):
+    with pytest.raises(ValueError, match="WALL-OSS-1.0"):
         is_mot2612_checkpoint(dual)
     marker.write_text(raw + " ")
     with pytest.raises(ValueError, match="manifest"):
@@ -104,7 +104,7 @@ def test_walloss05_preserves_shell_defaults_and_flags(tmp_path, monkeypatch, ser
     (tmp_path / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
     extra = ["--serialize-actions"] if serialize else []
     args = parse(tmp_path, "--train-config-path", "train.yml", *extra)
-    with pytest.raises(ValueError, match="2612-2B"):
+    with pytest.raises(ValueError, match="WALL-OSS-1.0"):
         serving.create_policy(parse(tmp_path, "--selfcheck", "golden"))
     monkeypatch.setattr(
         serving,
@@ -175,3 +175,25 @@ def test_legacy_desktop_manifest_does_not_fall_back_to_oss05(tmp_path):
     (tmp_path / "manifest.json").write_text('{"format":"wall-x.old.desktop.v1"}')
     with pytest.raises(ValueError, match="Unsupported legacy desktop"):
         is_mot2612_checkpoint(tmp_path)
+
+
+def test_hub_routing_and_oss05_precedence(dual, monkeypatch):
+    root = dual.parent
+    inner = dual.rename(root / "model")
+    (root / "README.md").touch()
+    assert is_mot2612_checkpoint(root)
+    assert is_mot2612_checkpoint(inner)
+    monkeypatch.setattr(
+        engine.DualHeadEngine,
+        "__init__",
+        lambda self, path, *_: setattr(self, "selected", path),
+    )
+    assert serving.create_policy(parse(root)).selected == inner
+    (root / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
+    assert not is_mot2612_checkpoint(root)
+    (root / "config.json").unlink()
+    renamed = inner.rename(root / "linked")
+    inner.symlink_to(renamed, target_is_directory=True)
+    for folder in (root, inner):
+        with pytest.raises(ValueError, match="linked"):
+            is_mot2612_checkpoint(folder)

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 
 from wall_x.inference.dual_head._dataset.physical_dynamics.normalizer import (
@@ -36,8 +34,9 @@ DESKTOP_V24_2 = {
 
 
 def load_normalizer(checkpoint_path):
-    checkpoint = Path(checkpoint_path).resolve()
-    from wall_x.inference.mot2612.bundle import read_manifest
+    from wall_x.inference.mot2612.bundle import model_directory, read_manifest
+
+    checkpoint = model_directory(checkpoint_path)
 
     manifest = read_manifest(checkpoint)
     return _desktop_normalizer(
@@ -55,7 +54,7 @@ def load_normalizer(checkpoint_path):
 def _desktop_normalizer(root, hashes, names):
     for name, expected in hashes.items():
         if sha256(root / names[name]) != expected:
-            raise ValueError(f"2612-2B v24_2 statistics mismatch: {name}")
+            raise ValueError(f"WALL-OSS-1.0 v24_2 statistics mismatch: {name}")
 
     sampler = PhysicalDynamicsSampler(
         {
@@ -85,7 +84,9 @@ def _desktop_normalizer(root, hashes, names):
     if not isinstance(norm, MasterStatsNormalizer) or not np.array_equal(
         norm.full, np.arange(-4, 33)
     ):
-        raise ValueError("2612-2B needs dedicated master statistics for offsets -4..32")
+        raise ValueError(
+            "WALL-OSS-1.0 needs dedicated master statistics for offsets -4..32"
+        )
     for key in ("S", "M", "G"):
         lo = getattr(norm, key + "_lo")[..., [9, 19]]
         span = getattr(norm, key + "_span")[..., [9, 19]]

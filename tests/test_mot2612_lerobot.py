@@ -250,13 +250,19 @@ def test_launch_prepares_once_and_forwards_resume(tmp_path, config, monkeypatch)
     from wall_x.trainer.mot2612 import launch
 
     monkeypatch.setattr(launch, "read_manifest", lambda root: {"format": 2})
+    verified = []
+    monkeypatch.setattr(launch, "verify_release", verified.append)
     from wall_x.trainer.dual_head.lerobot import training_recipe
 
     raw = recording(tmp_path / "source")
     raw["eval_samples_per_rank"] = 1
     cfg = config(raw)
     path = tmp_path / "train.yml"
-    base = ["launch", "--config", str(path)]
+    hub = tmp_path / "hub"
+    model = hub / "model"
+    model.mkdir(parents=True)
+    (model / "mot.json").touch()
+    base = ["launch", "--config", str(path), "--checkpoint-path", str(hub)]
     calls = []
     monkeypatch.setenv("NPROC_PER_NODE", "2")
     monkeypatch.setattr(
@@ -265,6 +271,7 @@ def test_launch_prepares_once_and_forwards_resume(tmp_path, config, monkeypatch)
     monkeypatch.setattr("sys.argv", base + ["--prepare-only"])
     launch.main()
     assert not calls
+    assert verified == [str(model)]
     monkeypatch.setattr(
         prep, "write_cache", lambda *a: pytest.fail("unexpected rebuild")
     )
@@ -276,6 +283,7 @@ def test_launch_prepares_once_and_forwards_resume(tmp_path, config, monkeypatch)
     assert cmd[cmd.index("-m") + 1] == "wall_x.trainer.mot2612.train"
     assert cmd[:3] == ["torchrun", "--nproc_per_node", "2"]
     assert cmd[-4:] == args
+    assert cmd[cmd.index("--checkpoint-path") + 1] == str(model)
     assert cmd[cmd.index("--prepared-cache") + 1] == str(data.root)
     assert cmd[cmd.index("--expected-fingerprint") + 1] == data.fingerprint
     resolved = dict(cfg, data_cache=str(data.root))

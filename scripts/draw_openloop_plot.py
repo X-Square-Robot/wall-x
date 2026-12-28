@@ -5,7 +5,7 @@ Loads episodes from a local LeRobot v3 dataset, sends observations to a running
 Wall-X websocket server, collects predicted action chunks, and plots them against
 ground-truth trajectories.
 
-For 2612-2B desktop or EX001 predictions use --mot2612-cache (see docs/MOT2612.md).
+For WALL-OSS-1.0 desktop or EX001 predictions use --mot2612-cache (see docs/MOT2612.md).
 
 Reference: ``infer_openloop_websocket.py`` (websocket client + open-loop loop).
 
@@ -1087,7 +1087,9 @@ async def run_mot2612_eval(args, episode_indices):
         args.uri, ping_interval=None, ping_timeout=None, max_size=None
     ) as ws:
         meta = msgpack.unpackb(await ws.recv(), raw=False)
-        openloop.check_server(meta, args.mot2612_package, data.robot_type)
+        openloop.check_server(
+            meta, args.mot2612_package, data.robot_type, args.embodiment
+        )
         logger.info("Connected to %s, server metadata: %s", args.uri, meta)
         for index in indices:
             ep = data.episodes[index]
@@ -1104,14 +1106,22 @@ async def run_mot2612_eval(args, episode_indices):
                 len(master), args.start_ratio, stride, args.max_inferences
             ):
                 payload = openloop.request(
-                    data, index, anchor, follow[anchor], args.seed, encode_image_rgb
+                    data,
+                    index,
+                    anchor,
+                    follow[anchor],
+                    args.seed,
+                    encode_image_rgb,
+                    args.embodiment,
                 )
                 await ws.send(msgpack.packb(payload, use_bin_type=True))
                 raw = await ws.recv()
                 if isinstance(raw, str):
                     raise RuntimeError(f"Episode {index} frame {anchor}: {raw}")
                 result = msgpack.unpackb(raw, raw=False)
-                native.append(openloop.commands(result, data.robot_type))
+                native.append(
+                    openloop.commands(result, data.robot_type, args.embodiment)
+                )
                 chunk = openloop.align(native[-1], data.fps, target.stop - target.start)
                 points.append((len(targets), anchor))
                 targets.extend(range(target.start, target.stop))
@@ -1204,7 +1214,7 @@ def parse_args() -> argparse.Namespace:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--mot2612-cache",
-        help="Prepared desktop or EX001 LeRobot cache for 2612-2B Form 2 replay.",
+        help="Prepared desktop or EX001 LeRobot cache for WALL-OSS-1.0 Form 2 replay.",
     )
     parser.add_argument(
         "--seed", type=int, default=20261221, help="Desktop flow noise seed."
@@ -1235,7 +1245,7 @@ def parse_args() -> argparse.Namespace:
         "--stride",
         type=int,
         default=None,
-        help="Frames to advance between inferences (default: 20 for 2612-2B at 20 Hz, otherwise action_horizon).",
+        help="Frames to advance between inferences (default: 20 for WALL-OSS-1.0 at 20 Hz, otherwise action_horizon).",
     )
     parser.add_argument(
         "--max-inferences",
@@ -1271,10 +1281,17 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Websocket view keys to fill with black images when missing from data.",
     )
+    parser.add_argument(
+        "--embodiment",
+        choices=("quanta_x1_pro/gripper-g", "teletwin_desktop/gripper-g"),
+        help="WALL-OSS-1.0 Form 2 name (EX001 requires Quanta)",
+    )
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args()
     if args.dataset_root and not args.train_config:
         parser.error("--dataset-root requires --train-config")
+    if args.embodiment and not args.mot2612_cache:
+        parser.error("--embodiment requires --mot2612-cache")
     if args.mot2612_package and not args.mot2612_cache:
         parser.error("--mot2612-package requires --mot2612-cache")
     cache = args.mot2612_cache
@@ -1286,7 +1303,7 @@ def parse_args() -> argparse.Namespace:
         or args.extra_view_keys is not None
     ):
         parser.error(
-            "2612-2B replay uses the prepared mapping and lazy camera decoding"
+            "WALL-OSS-1.0 replay uses the prepared mapping and lazy camera decoding"
         )
     if cache and args.seed < 0:
         parser.error("--seed must be non-negative")

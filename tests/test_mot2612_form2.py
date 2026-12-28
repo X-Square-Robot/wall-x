@@ -366,3 +366,32 @@ def test_body_report_keeps_arm_metric_and_excludes_lateral_velocity(
     assert captured["pred"].shape == captured["gt"].shape == (3, 5)
     assert captured["path"] == tmp_path / "ep7_body"
     assert captured["labels"] == list(summary["body_l1"])
+
+
+@pytest.mark.parametrize("name", form2.EMBODIMENTS)
+def test_desktop_openloop_selects_and_checks_embodiment(name):
+    meta = MoT2612Engine.__new__(MoT2612Engine).metadata
+    openloop.check_server(meta, embodiment=name)
+    data = SimpleNamespace(
+        robot_type="desktop",
+        episodes=[dict(instruction="test")],
+        image=lambda *a: np.zeros(1),
+    )
+    payload = openloop.request(data, 0, 0, np.zeros(14), 1, lambda _: b"frame", name)
+    assert payload["embodiment"] == name
+    result = dict(
+        follow1_pos=np.zeros((33, 7)),
+        follow2_pos=np.zeros((33, 7)),
+        model_valid_rows=31,
+        pd_prediction=dict(valid_master_rows=31, history_rows=0),
+    )
+    reply = form2.response(name, result)
+    assert openloop.commands(reply, embodiment=name).shape == (31, 14)
+    with pytest.raises(ValueError, match="metadata"):
+        openloop.commands(
+            reply, embodiment=next(x for x in form2.EMBODIMENTS if x != name)
+        )
+    with pytest.raises(ValueError, match="embodiment"):
+        openloop.check_server({**meta, "embodiments": []}, embodiment=name)
+    with pytest.raises(ValueError, match="embodiment"):
+        openloop.select_embodiment("ex001", "teletwin_desktop/gripper-g")

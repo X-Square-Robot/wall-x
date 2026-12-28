@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from .mot2612.bundle import read_manifest
+from .mot2612.bundle import model_directory, read_manifest
 
 
 def is_mot2612_checkpoint(path):
@@ -13,7 +13,14 @@ def is_mot2612_checkpoint(path):
     root = Path(path)
     if root.is_file():
         root = root.parent
+    root = model_directory(root)
+    if (root / "mot.json").is_symlink() or (
+        root.is_symlink() and (root / "mot.json").exists()
+    ):
+        raise ValueError("Cannot load a linked model directory or manifest")
     config = root / "config.json"
+    if (root / "mot.json").exists() and config.is_symlink():
+        raise ValueError("Unexpected linked model configuration")
     cfg = json.loads(config.read_text()) if config.is_file() else {}
     if cfg.get("model_type") != "qwen3_5":
         if (root / "mot.json").exists():
@@ -33,7 +40,7 @@ def is_mot2612_checkpoint(path):
                     )
         return False
     if not Path(path).is_dir():
-        raise ValueError("Pass the entire 2612-2B checkpoint directory")
+        raise ValueError("Pass the entire WALL-OSS-1.0 checkpoint directory")
     pd = (cfg.get("vla_config") or {}).get("physical_dynamics") or {}
     if pd.get("enabled") is not True or pd.get("token_layout") != "dual":
         raise ValueError(

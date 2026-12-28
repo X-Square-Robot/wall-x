@@ -1,4 +1,4 @@
-"""Validate the 2612-2B packages before constructing a model."""
+"""Validate the WALL-OSS-1.0 packages before constructing a model."""
 
 import hashlib
 import json
@@ -44,11 +44,40 @@ def base_digest(manifest):
     return PUBLIC_MANIFEST_SHA256 if manifest["format"] == 2 else MANIFEST_SHA256
 
 
+def model_directory(path):
+    """Keep standalone checkpoints intact. Unwrap only a Hub model subdirectory."""
+    root = Path(path)
+    marker = root / "mot.json"
+    nested = root / "model"
+    # A standalone config takes precedence, including Wall-OSS-0.5 checkpoints.
+    if marker.exists() or marker.is_symlink() or (root / "config.json").is_file():
+        return root
+    child = nested / "mot.json"
+    if not (child.exists() or child.is_symlink()):
+        return root
+    if root.is_symlink() or nested.is_symlink():
+        raise ValueError("Cannot load a linked directory")
+    return nested
+
+
+def _check_tree(root, manifest):
+    expected = {Path(name) for name in manifest["files"]} | {Path("mot.json")}
+    directories = {parent for name in expected for parent in name.parents}
+    for entry in root.rglob("*"):
+        name = entry.relative_to(root)
+        allowed = directories if entry.is_dir() else expected
+        if entry.is_symlink() or name not in allowed:
+            raise ValueError(f"Unexpected public asset: {name}")
+
+
 def read_manifest(root: Path):
+    root = model_directory(root)
+    if root.is_symlink():
+        raise ValueError("Cannot load a linked directory")
     path = root / "mot.json"
     if not path.is_file() or path.is_symlink():
         raise ValueError(
-            "Missing 2612-2B mot.json. Pass the complete release directory."
+            "Missing WALL-OSS-1.0 mot.json. Pass the complete release directory."
         )
     raw = path.read_bytes()
     data = json.loads(raw)
@@ -56,7 +85,7 @@ def read_manifest(root: Path):
         MODEL_ID,
         STEP,
     ):
-        raise ValueError("Expected 2612-2B MoT step 100000")
+        raise ValueError("Expected WALL-OSS-1.0 MoT step 100000")
     base_weights = PUBLIC_WEIGHTS_SHA256 if data["format"] == 2 else BASE_WEIGHTS_SHA256
     if "finetune_step" in data:
         # Only parameters may vary. Reconstruct the original manifest so the
@@ -82,13 +111,17 @@ def read_manifest(root: Path):
         base["files"]["model.safetensors"] = base_weights
         raw = encoded(base)
     if hashlib.sha256(raw).hexdigest() != base_digest(data):
-        raise ValueError("Unrecognized 2612-2B release manifest")
+        raise ValueError("Unrecognized WALL-OSS-1.0 release manifest")
+    if data["format"] == 2:
+        _check_tree(root, data)
     return data
 
 
 def verify_release(root: Path):
-    root = Path(root).resolve()
-    files = read_manifest(root)["files"]
+    root = model_directory(root)
+    manifest = read_manifest(root)
+    root = root.resolve()
+    files = manifest["files"]
     for name, expected in files.items():
         path = root / name
         if (
@@ -99,11 +132,16 @@ def verify_release(root: Path):
             raise ValueError(f"Missing or external release asset: {name}")
         if name == "model.safetensors":
             LOG.info(
-                "Checking 2612-2B weights (%s bytes) before loading",
+                "Checking WALL-OSS-1.0 weights (%s bytes) before loading",
                 path.stat().st_size,
             )
         if sha256(path) != expected:
-            raise ValueError(f"2612-2B checksum mismatch: {name}")
+            raise ValueError(f"WALL-OSS-1.0 checksum mismatch: {name}")
+    if (
+        manifest["format"] == 2
+        and schema_digest(root / "model.safetensors") != PUBLIC_SCHEMA_SHA256
+    ):
+        raise ValueError("Unexpected public weight schema")
 
 
 def schema_digest(path):
@@ -122,28 +160,19 @@ def schema_digest(path):
 
 def verify_public(root):
     """Require the pinned public assets, exact directory tree and weight schema."""
-    root = Path(root)
-    if root.is_symlink():
-        raise ValueError("Cannot publish a linked directory")
+    root = model_directory(root)
     manifest = read_manifest(root)
     if manifest["format"] != 2:
         raise ValueError("Original assets are not a public release")
-    expected = {Path(name) for name in manifest["files"]} | {Path("mot.json")}
-    directories = {parent for name in expected for parent in name.parents}
-    for entry in root.rglob("*"):
-        name = entry.relative_to(root)
-        allowed = directories if entry.is_dir() else expected
-        if entry.is_symlink() or name not in allowed:
-            raise ValueError(f"Unexpected public asset: {name}")
     verify_release(root)
-    if schema_digest(root / "model.safetensors") != PUBLIC_SCHEMA_SHA256:
-        raise ValueError("Unexpected public weight schema")
 
 
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="Verify a 2612-2B public directory")
+    parser = argparse.ArgumentParser(
+        description="Verify a WALL-OSS-1.0 Hub root or standalone model directory"
+    )
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
     verify_public(args.directory)

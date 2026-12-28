@@ -5,7 +5,7 @@ from wall_x.inference.dual_head.selfcheck import run_selfcheck as check_referenc
 from wall_x.inference.routing import is_mot2612_checkpoint
 
 from . import form2
-from .bundle import MANIFEST_SHA256, MODEL_ID, identity
+from .bundle import MANIFEST_SHA256, MODEL_ID, identity, model_directory
 
 
 class MoT2612Engine(DualHeadEngine):
@@ -17,8 +17,9 @@ class MoT2612Engine(DualHeadEngine):
         if robot_type not in ("desktop", "ex001"):
             raise ValueError("Expected a desktop or ex001 service")
         self.robot_type = robot_type
+        checkpoint_path = model_directory(checkpoint_path)
         if not is_mot2612_checkpoint(checkpoint_path):
-            raise ValueError("Expected a complete 2612-2B directory")
+            raise ValueError("Expected a complete WALL-OSS-1.0 directory")
         self.package_identity = identity(checkpoint_path)
         super().__init__(checkpoint_path, device, robot_id)
 

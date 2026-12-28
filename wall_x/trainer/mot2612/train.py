@@ -1,4 +1,4 @@
-"""Cold-start 2612-2B finetuning with FSDP2 and resumable distributed checkpoints."""
+"""Cold-start WALL-OSS-1.0 finetuning with FSDP2 and resumable distributed checkpoints."""
 
 from __future__ import annotations
 
@@ -79,6 +79,10 @@ def grad_stats(model):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
+    parser.add_argument(
+        "--checkpoint-path",
+        help="Override checkpoint_path with a Hub root or model directory",
+    )
     parser.add_argument("--resume-from")
     parser.add_argument("--prepared-cache", help=argparse.SUPPRESS)
     parser.add_argument("--expected-fingerprint", help=argparse.SUPPRESS)
@@ -86,7 +90,7 @@ def main():
         "--max-steps", type=int, help="Stop early without changing the LR schedule"
     )
     args = parser.parse_args()
-    cfg = read_config(args.config)
+    cfg = read_config(args.config, args.checkpoint_path)
     if args.prepared_cache:
         cfg["data_cache"] = args.prepared_cache
     if "data_cache" not in cfg:

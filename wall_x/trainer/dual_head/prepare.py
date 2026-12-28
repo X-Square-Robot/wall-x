@@ -218,7 +218,7 @@ def prepare(config, *, automatic=False):
         robot == "ex001"
         and not (Path(config["checkpoint_path"]) / "mot.json").is_file()
     ):
-        raise ValueError("EX001 training requires the 2612-2B package")
+        raise ValueError("EX001 training requires the WALL-OSS-1.0 package")
     conditions, conditioning = load_conditions(config)
     sources = [
         read_source(root, fraction, seed + i, config.get("dataset"))

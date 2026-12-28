@@ -25,8 +25,14 @@ def check_keys(options, allowed, name):
         raise ValueError(f"Invalid {name} options. Supported keys: {sorted(allowed)}")
 
 
-def read_config(path):
-    return normalize_config(yaml.safe_load(Path(path).read_text()))
+def read_config(path, checkpoint_path=None):
+    from wall_x.inference.mot2612.bundle import model_directory
+
+    config = yaml.safe_load(Path(path).read_text())
+    checkpoint = checkpoint_path or config.get("checkpoint_path")
+    if checkpoint:
+        config["checkpoint_path"] = str(model_directory(checkpoint))
+    return normalize_config(config)
 
 
 def normalize_config(config):

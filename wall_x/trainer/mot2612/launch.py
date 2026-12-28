@@ -1,17 +1,21 @@
-"""Prepare once, then start a single node of 2612-2B training workers."""
+"""Prepare once, then start a single node of WALL-OSS-1.0 training workers."""
 
 import argparse
 import logging
 import os
 from pathlib import Path
 
-from wall_x.inference.mot2612.bundle import read_manifest
+from wall_x.inference.mot2612.bundle import read_manifest, verify_release
 from wall_x.trainer.mot2612.tracking import options
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
+    parser.add_argument(
+        "--checkpoint-path",
+        help="Override checkpoint_path with a Hub root or model directory",
+    )
     parser.add_argument("--resume-from")
     parser.add_argument("--max-steps", type=int)
     parser.add_argument("--prepare-only", action="store_true")
@@ -22,13 +26,17 @@ def main():
     from wall_x.trainer.dual_head.lerobot import read_config
     from wall_x.trainer.dual_head.prepare import prepare
 
-    cfg = read_config(args.config)
+    cfg = read_config(args.config, args.checkpoint_path)
     options(cfg)
 
+    if not cfg.get("checkpoint_path"):
+        parser.error("Provide checkpoint_path in YAML or --checkpoint-path")
     if "finetune_step" in read_manifest(Path(cfg["checkpoint_path"])):
         parser.error(
             "Use the original release and --resume-from for training checkpoints"
         )
+    if args.prepare_only:
+        verify_release(cfg["checkpoint_path"])
     data = prepare(cfg, automatic=not args.prepare_only)
     if args.prepare_only:
         return
@@ -64,6 +72,8 @@ def main():
         "--expected-fingerprint",
         data.fingerprint,
     ]
+    if args.checkpoint_path:
+        cmd.extend(["--checkpoint-path", cfg["checkpoint_path"]])
     if args.resume_from:
         cmd.extend(["--resume-from", args.resume_from])
     if args.max_steps is not None:

@@ -69,6 +69,38 @@ def test_never_silently_drop_changes(tmp_path, miniature, bad_key):
         canonicalize(miniature, tmp_path)
 
 
+@pytest.mark.parametrize("flag", ["--base", "--checkpoint-path"])
+def test_export_resolves_hub_before_loading_dcp(tmp_path, monkeypatch, flag):
+    from wall_x.trainer.mot2612 import export
+
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "mot.json").touch()
+    (tmp_path / "README.md").touch()
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "export",
+            flag,
+            str(tmp_path),
+            "--step",
+            "step",
+            "--out",
+            str(tmp_path / "out"),
+        ],
+    )
+    monkeypatch.setattr(export, "read_manifest", lambda path: {"format": 2})
+
+    def verify(path):
+        assert path == model
+        raise ValueError("base verification failed")
+
+    monkeypatch.setattr(export, "verify_release", verify)
+    with pytest.raises(ValueError, match="base verification failed"):
+        export.main()
+    assert not (tmp_path / "out").exists()
+
+
 def test_incomplete_and_overwrite(tmp_path):
     with pytest.raises(ValueError, match="Incomplete"):
         verified_training_step(tmp_path, {})
