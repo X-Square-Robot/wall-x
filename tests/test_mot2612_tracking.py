@@ -135,10 +135,27 @@ def test_log_step_combines_metrics_and_skips_replay():
         gradient_norms={"vlm": 3},
         source_counts=[9, 23],
     )
-    log_step(run, 3, train, dict(validation_loss=0.1, samples=128))
+    timings = dict(
+        t_data=0.3,
+        t_fwd=1.0,
+        t_bwd=1.0,
+        t_step=0.1,
+        samples_per_sec=8.0,
+        peak_vram_allocated_gib=17.0,
+        peak_vram_reserved_gib=20.0,
+    )
+    train.update(timings)
+    train["loss_breakdown"] = {"loss_S": 0.25, "loss_R_position": 0.17}
+    validation = dict(validation_loss=0.1, samples=128, loss_breakdown={"loss_R": 0.08})
+    log_step(run, 3, train, validation)
     run.log.assert_called_once()
     assert run.log.call_args.kwargs == dict(step=3, commit=True)
     data = run.log.call_args.args[0]
+    for key, value in timings.items():
+        assert data[f"train/{key}"] == value
+    assert data["train/loss_S"] == 0.25
+    assert data["train/loss_R_position"] == 0.17
+    assert data["validation/loss_R"] == 0.08
     assert data["train/loss"] == 0.2
     assert data["validation/loss"] == 0.1
     assert data["gradients/vlm"] == 3

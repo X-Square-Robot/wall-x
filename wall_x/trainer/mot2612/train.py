@@ -18,7 +18,6 @@ import torch.distributed as dist
 import yaml
 from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.fsdp import CPUOffloadPolicy, MixedPrecisionPolicy, fully_shard
-from torch.utils.data import DataLoader, DistributedSampler
 
 from wall_x.inference.dual_head._dataset.physical_dynamics.fetch import MODEL_DT_SEC
 from wall_x.inference.dual_head.bundle import sha256
@@ -31,10 +30,12 @@ from wall_x.trainer.dual_head.data import (
     fingerprint,
 )
 from wall_x.trainer.dual_head.lerobot import read_config, training_recipe
+from wall_x.trainer.dual_head.metrics import LossBreakdown
 from wall_x.trainer.dual_head.normalization import load_normalizer, snapshot
 from wall_x.trainer.dual_head.samples import CAMERA_VIEWS, move_to_device
 from wall_x.trainer.dual_head.validation import evaluate
 
+from .loader import EpochSampler, make_loader
 from .samples import CompactDataset, compact_batch
 from .tracking import log_step, start_run
 
@@ -52,8 +53,7 @@ def grad_stats(model):
         if p.grad is None:
             continue
         g = local(p.grad).detach()
-        if not torch.isfinite(g).all():
-            finite.zero_()
+        finite.mul_(torch.isfinite(g).all())
         q = g.double().square().sum()
         sums[0] += q
         if "visual." in name:
@@ -183,7 +183,11 @@ def run(cfg, args, rank, local_rank, stack):
         )
     dataset = CompactDataset(data, norm, vision, seed)
     validation = CompactDataset(data, norm, vision, seed, split="validation")
-    sampler = DistributedSampler(dataset, shuffle=True, seed=seed, drop_last=True)
+    accumulation = int(cfg.get("gradient_accumulation_steps", 1))
+    if accumulation < 1:
+        raise ValueError("gradient_accumulation_steps must be positive")
+    sampler = EpochSampler(dataset, seed, accumulation)
+    loader = make_loader(dataset, sampler, cfg.get("dataloader", {}))
     wrapper = WallxModelWrapper(infer_cfg, training=True)
     serving_norm = wrapper.pd.hook.normalizer_for(EMBODIMENT, END_EFFECTOR)
     if serving_norm is None or snapshot(serving_norm) != stats:
@@ -194,7 +198,10 @@ def run(cfg, args, rank, local_rank, stack):
 
     model = wrapper.model.float()
     model.config.use_cache = False
-    model.gradient_checkpointing_enable()
+    if cfg.get("gradient_checkpointing", True):
+        model.gradient_checkpointing_enable()
+    else:
+        model.gradient_checkpointing_disable()
     model.config.vla_config.enable_lang_grounding_monitor = False
     mesh = init_device_mesh("cuda", (dist.get_world_size(),))
     mp = MixedPrecisionPolicy(param_dtype=torch.bfloat16, reduce_dtype=torch.float32)
@@ -216,7 +223,7 @@ def run(cfg, args, rank, local_rank, stack):
         lr=lr,
         betas=(0.9, 0.95),
         weight_decay=float(cfg.get("weight_decay", 1e-8)),
-        foreach=False,
+        foreach=cfg.get("foreach", not cfg.get("cpu_offload", False)),
     )
     total = int(cfg["num_training_steps"])
     warmup = int(cfg.get("warmup_steps", 2))
@@ -262,9 +269,6 @@ def run(cfg, args, rank, local_rank, stack):
             yaml.safe_dump(training_recipe(cfg), sort_keys=False)
         )
 
-    accumulation = int(cfg.get("gradient_accumulation_steps", 1))
-    if accumulation < 1:
-        raise ValueError("gradient_accumulation_steps must be positive")
     LOG.info(
         "TRAIN_READY episodes=%d frames=%d params=%d task=B full_model=True",
         len(data.train_ids),
@@ -275,38 +279,43 @@ def run(cfg, args, rank, local_rank, stack):
         initial = evaluate(model, make_batch, validation, cfg, output, step)
         log_step(tracker, step, validation=initial)
     while step < stop:
-        sampler.set_epoch(epoch)
-        dataset.epoch = epoch
-        indices = list(sampler)
-        # Drop a partial accumulation group, never carry unscaled gradients across epochs.
-        indices = indices[: len(indices) - len(indices) % accumulation]
-        if not indices:
-            raise ValueError(
-                "Too few examples for the requested accumulation/world size"
-            )
-        loader = DataLoader(
-            dataset,
-            batch_size=None,
-            sampler=indices[cursor:],
-            num_workers=0,
-            generator=torch.Generator().manual_seed(seed + epoch),
-        )
+        sampler.resume(epoch, cursor)
         source_counts = torch.zeros(
             len(cfg["dataset_roots"]), device="cuda", dtype=torch.int64
         )
         accumulated_loss = torch.zeros((), device="cuda")
-        begin = time.monotonic()
-        for batch_index, sample in enumerate(loader, start=cursor):
+        breakdown = LossBreakdown(accumulated_loss.device)
+        begin = fetch_start = time.perf_counter()
+        timings = []
+        data_time = 0.0
+        for sample in loader:
+            last = (cursor + 1) % accumulation == 0
+            model.set_requires_gradient_sync(
+                last or cfg.get("sync_each_micro_step", False)
+            )
             batch = move_to_device(make_batch(sample), torch.device("cuda", local_rank))
+            data_time += time.perf_counter() - fetch_start
+            start, middle, end = [
+                torch.cuda.Event(enable_timing=True) for _ in range(3)
+            ]
+            start.record()
             result = model(**batch)
+            middle.record()
             if not torch.isfinite(result.loss):
                 raise FloatingPointError("Non-finite training loss")
             (result.loss / accumulation).backward()
+            end.record()
+            timings.append((start, middle, end))
             accumulated_loss += result.loss.detach().float() / accumulation
+            breakdown.add(result)
             source_counts[int(sample["source"])] += 1
-            cursor = batch_index + 1
-            if cursor % accumulation:
+            cursor += 1
+            del batch, result
+            if not last:
+                fetch_start = time.perf_counter()
                 continue
+            end.synchronize()
+            opt_start = time.perf_counter()
             gradients = grad_stats(model)
             if gradients["total"] <= 0 or gradients["R_output"] <= 0:
                 raise AssertionError(
@@ -340,16 +349,40 @@ def run(cfg, args, rank, local_rank, stack):
             optimizer.zero_grad(set_to_none=True)
             scheduler.step()
             step += 1
+            torch.cuda.synchronize()
+            perf = torch.tensor(
+                [
+                    data_time,
+                    sum(a.elapsed_time(b) for a, b, _ in timings) / 1000,
+                    sum(b.elapsed_time(c) for _, b, c in timings) / 1000,
+                    time.perf_counter() - opt_start,
+                    time.perf_counter() - begin,
+                    torch.cuda.max_memory_allocated() / 2**30,
+                    torch.cuda.max_memory_reserved() / 2**30,
+                ],
+                device="cuda",
+                dtype=torch.float64,
+            )
+            dist.all_reduce(perf, op=dist.ReduceOp.MAX)
+            data_s, fwd_s, bwd_s, step_s, elapsed, allocated, reserved = perf.tolist()
             record = {
                 "step": step,
                 "loss": loss.item(),
+                "loss_breakdown": breakdown.reduce_and_reset(),
                 "lr": used_lr,
                 "gradient_norms": gradients,
                 "S_head_update_l2": deltas[0].sqrt().item(),
                 "R_head_update_l2": deltas[1].sqrt().item(),
                 "episode": sample["episode"],
                 "frame": sample["frame"],
-                "seconds": time.monotonic() - begin,
+                "seconds": elapsed,
+                "t_data": data_s,
+                "t_fwd": fwd_s,
+                "t_bwd": bwd_s,
+                "t_step": step_s,
+                "samples_per_sec": accumulation * dist.get_world_size() / elapsed,
+                "peak_vram_allocated_gib": allocated,
+                "peak_vram_reserved_gib": reserved,
                 "peak_allocated_gib": torch.cuda.max_memory_allocated() / 2**30,
                 "task": "B",
                 "master_supervised": True,
@@ -357,17 +390,19 @@ def run(cfg, args, rank, local_rank, stack):
                 "source": sample["source"],
                 "source_episode": sample["source_episode"],
             }
+            source_counts.zero_()
+            del before
+            held_out = None
+            if step % int(cfg.get("eval_interval", 1000)) == 0 or step == stop:
+                held_out = evaluate(model, make_batch, validation, cfg, output, step)
+            if held_out is not None:
+                record["validation"] = held_out
             if rank == 0:
                 with (output / "metrics.jsonl").open("a") as f:
                     f.write(json.dumps(record) + "\n")
                 LOG.info("TRAIN_STEP %s", json.dumps(record))
-            source_counts.zero_()
-            del batch, result, before
-            held_out = None
-            if step % int(cfg.get("eval_interval", 1000)) == 0 or step == stop:
-                held_out = evaluate(model, make_batch, validation, cfg, output, step)
             log_step(tracker, step, record, held_out)
-            begin = time.monotonic()
+
             if step % int(cfg.get("save_interval", 100)) == 0 or step == stop:
                 path = save_checkpoint(
                     model,
@@ -381,6 +416,9 @@ def run(cfg, args, rank, local_rank, stack):
                     wandb_run=run_info,
                 )
                 LOG.info("CHECKPOINT_OK %s", path)
+            data_time = 0.0
+            timings.clear()
+            begin = fetch_start = time.perf_counter()
             if step >= stop:
                 break
         else:

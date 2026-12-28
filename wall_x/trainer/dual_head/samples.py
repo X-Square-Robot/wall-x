@@ -68,6 +68,8 @@ class DualArmDataset(Dataset, ABC):
         """Return camera inputs in serving order."""
 
     def __getitem__(self, index):
+        # Workers may outlive an epoch. Never infer the epoch from their local copy.
+        epoch, index = index if isinstance(index, tuple) else (self.epoch, index)
         episode, frame = self.locate(index)
         info = self.data.episodes[episode]
         payload = sample_payload(
@@ -84,7 +86,7 @@ class DualArmDataset(Dataset, ABC):
             [payload],
             self.norm,
             self.cfg,
-            np.random.default_rng(self.seed + index + self.epoch * len(self)),
+            np.random.default_rng(self.seed + index + epoch * len(self)),
         )
         if not pd["pd_block_task"].eq(1).all():
             raise AssertionError("Expected Task B with real master supervision")
@@ -118,7 +120,7 @@ class DualArmDataset(Dataset, ABC):
 
 def move_to_device(value, device):
     if torch.is_tensor(value):
-        return value.to(device)
+        return value.to(device, non_blocking=value.is_pinned())
     if isinstance(value, dict):
         return {k: move_to_device(v, device) for k, v in value.items()}
     return value

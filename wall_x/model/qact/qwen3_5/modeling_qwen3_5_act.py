@@ -1856,7 +1856,10 @@ class Qwen3_5_VLAForConditionalGeneration(
             )
             loss = loss + float(getattr(_vc, "flow_loss_weight", 1.0)) * pd_flow
             flow_loss = _pd_logs["pd_flow_loss_x"]
-            if isinstance(channel_loss_dict, dict) and isinstance(
+            if channel_loss_dict is None and channel_loss_count_dict is None:
+                # PD diagnostics are also available without per-dataset labels.
+                channel_loss_dict, channel_loss_count_dict = pd_sum, pd_cnt
+            elif isinstance(channel_loss_dict, dict) and isinstance(
                 channel_loss_count_dict, dict
             ):
                 for k, v in pd_sum.items():

@@ -41,6 +41,9 @@ def normalize_config(config):
     cfg = dict(config)
     if not isinstance(cfg.get("cpu_offload", False), bool):
         raise ValueError("cpu_offload must be a boolean")
+    for key in ("gradient_checkpointing", "foreach", "sync_each_micro_step"):
+        if key in cfg and not isinstance(cfg[key], bool):
+            raise ValueError(f"{key} must be a boolean")
     if "dataset" not in cfg:
         return cfg
     conflicts = {

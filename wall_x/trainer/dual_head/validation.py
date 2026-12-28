@@ -7,6 +7,7 @@ import numpy as np
 import torch
 import torch.distributed as dist
 
+from .metrics import LossBreakdown
 from .samples import move_to_device
 
 LOG = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ def evaluate(model, make_batch, dataset, config, output, step):
     was_training = model.training
     device = torch.cuda.current_device()
     losses = torch.zeros(2, device="cuda", dtype=torch.float64)
+    breakdown = LossBreakdown(losses.device)
     try:
         model.eval()
         with torch.random.fork_rng(devices=[device]):
@@ -38,10 +40,12 @@ def evaluate(model, make_batch, dataset, config, output, step):
                     raise FloatingPointError("Non-finite held-out loss")
                 losses[0] += result.loss.double()
                 losses[1] += 1
+                breakdown.add(result)
         dist.all_reduce(losses)
         record = {
             "step": step,
             "validation_loss": (losses[0] / losses[1]).item(),
+            "loss_breakdown": breakdown.reduce_and_reset(),
             "samples": int(losses[1].item()),
             "task": "B",
             "metric": "native_weighted_PD_x_prediction_loss",

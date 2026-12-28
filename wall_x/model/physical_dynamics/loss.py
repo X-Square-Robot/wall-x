@@ -354,6 +354,21 @@ def channel_entries(
         out_cnt["physical_dynamics/flow_1x_aligned_flow"] = cnts.sum()
 
         if sq is not None and sup is not None:
+            # Both arms use [XYZ, row-major rotation 6D, grip]. field_block_loss
+            # has already zeroed every unsupervised element of sq.
+            if sq.shape[-1] >= 20:
+                arm_sq = sq[..., :20].unflatten(-1, (2, 10))
+                arm_sup = sup[..., :20].unflatten(-1, (2, 10))
+                for part, cols in (
+                    ("position", slice(0, 3)),
+                    ("rotation", slice(3, 9)),
+                ):
+                    errors = arm_sq[..., cols].sum((0, 1, 3, 4), dtype=torch.float32)
+                    counts = arm_sup[..., cols].sum((0, 1, 3, 4), dtype=torch.float32)
+                    for f, fn in enumerate(("S", "R")):
+                        key = f"physical_dynamics/{part}_{fn}_flow"
+                        out_sum[key] = errors[f]
+                        out_cnt[key] = counts[f]
             grip_cols = [c for c in GRIP_COLS if c < sq.shape[-1]]
             if grip_cols:
                 sq_g = sq[..., grip_cols]

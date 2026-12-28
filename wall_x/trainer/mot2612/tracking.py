@@ -156,6 +156,17 @@ def log_step(run, step, train=None, validation=None):
             "R_head_update_l2",
         ):
             metrics[f"train/{key}"] = train[key]
+        for key in (
+            "t_data",
+            "t_fwd",
+            "t_bwd",
+            "t_step",
+            "samples_per_sec",
+            "peak_vram_allocated_gib",
+            "peak_vram_reserved_gib",
+        ):
+            if key in train:
+                metrics[f"train/{key}"] = train[key]
         for key, value in train["gradient_norms"].items():
             metrics[f"gradients/{key}"] = value
         for index, count in enumerate(train["source_counts"]):
@@ -163,4 +174,8 @@ def log_step(run, step, train=None, validation=None):
     if validation is not None:
         metrics["validation/loss"] = validation["validation_loss"]
         metrics["validation/samples"] = validation["samples"]
+    for split, record in (("train", train), ("validation", validation)):
+        if record is not None:
+            for name, value in record.get("loss_breakdown", {}).items():
+                metrics[f"{split}/{name}"] = value
     run.log(metrics, step=step, commit=True)

@@ -8,7 +8,9 @@ from scipy.spatial.transform import Rotation
 
 from wall_x.inference.mot2612 import bundle
 from wall_x.model.physical_dynamics.forward import loss
+from wall_x.model.physical_dynamics.loss import channel_entries, field_block_loss
 from wall_x.trainer.dual_head.data import to_arms
+from wall_x.trainer.dual_head.metrics import LossBreakdown
 from wall_x.trainer.mot2612.samples import CompactDataset
 
 
@@ -117,7 +119,18 @@ def test_compact_supervision(history, mobile):
             tip_loss_weight=0.2,
         )
     }
-    total, logs, _, _ = loss(ap, torch.randn(1, count, 8), state, pd, vla_config=cfg)
+    total, logs, sums, counts = loss(
+        ap, torch.randn(1, count, 8), state, pd, vla_config=cfg
+    )
+    meter = LossBreakdown("cpu")
+    meter.add(SimpleNamespace(channel_loss_dict=sums, channel_loss_count_dict=counts))
+    metrics = meter.reduce_and_reset()
+    for name in ("S", "R"):
+        assert metrics[f"loss_{name}"] == pytest.approx(
+            logs[f"pd_flow_loss_{name}"].item()
+        )
+    assert metrics["loss_tip"] == pytest.approx(logs["pd_tip_loss"].item())
+    assert metrics["tip_err_mm"] == pytest.approx(logs["pd_tip_err_mm"].item())
     assert logs["pd_tip_loss"] > 0
     torch.testing.assert_close(
         total, logs["pd_flow_loss_x"] + 0.2 * logs["pd_tip_loss"]
@@ -229,3 +242,63 @@ def test_ex001_prompt_uses_measured_body():
         construct_model_input=construct,
     )
     compact_batch(sample, wrapper)
+
+
+def test_loss_breakdown_masks_and_pooled_counts():
+    x = torch.zeros(1, 4, 2, 26)
+    s = torch.tensor(([1.0] * 3 + [2.0] * 6 + [3.0]) * 2 + [100.0] * 6).repeat(1, 4, 1)
+    s[:, 2:] = 99
+    r = s * 2
+    r[:, 1] = 99
+    role = torch.full((1, 4, 2), 2)
+    role[:, 1, 1] = 1
+    dv = torch.ones_like(x, dtype=torch.bool)
+    dv[..., 20:] = False
+    label = torch.ones_like(dv)
+    label[:, 2] = False
+    bid = torch.tensor([[0, 0, 0, -1]])
+    sup = (role == 2).unsqueeze(-1) & dv & label & (bid >= 0)[..., None, None]
+    sums, counts, sq = field_block_loss(
+        s, r, x, x, torch.zeros_like(role), role, dv, label, bid, 1
+    )
+    task = torch.zeros((1, 1), dtype=torch.long)
+    values, nums = channel_entries(sums, counts, task, task + 8, sq=sq, sup=sup)
+    meter = LossBreakdown("cpu")
+    meter.add(SimpleNamespace(channel_loss_dict=values, channel_loss_count_dict=nums))
+    assert meter.reduce_and_reset() == pytest.approx(
+        {
+            "loss_S": 3.6,
+            "loss_R": 14.4,
+            "loss_S_position": 1,
+            "loss_S_rotation": 4,
+            "loss_S_gripper": 9,
+            "loss_R_position": 4,
+            "loss_R_rotation": 16,
+            "loss_R_gripper": 36,
+            "loss_position": 2,
+            "loss_rotation": 8,
+            "loss_gripper": 18,
+        }
+    )
+    assert meter.reduce_and_reset() == {}
+
+
+def test_loss_breakdown_across_microsteps_and_ranks(monkeypatch):
+    def result(total, count):
+        key = "physical_dynamics/flow_R"
+        return SimpleNamespace(
+            channel_loss_dict={key: torch.tensor(float(total), requires_grad=True)},
+            channel_loss_count_dict={key: torch.tensor(count)},
+        )
+
+    local = LossBreakdown("cpu")
+    local.add(result(8, 8))
+    local.add(result(64, 32))
+    remote = LossBreakdown("cpu")
+    remote.add(result(48, 16))
+    assert not local.totals.requires_grad
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(
+        torch.distributed, "all_reduce", lambda t: t.add_(remote.totals)
+    )
+    assert local.reduce_and_reset() == {"loss_R": 120 / 56}
