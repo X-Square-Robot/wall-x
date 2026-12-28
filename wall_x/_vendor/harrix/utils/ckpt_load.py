@@ -26,6 +26,20 @@ def _align_checkpoint_tensor(
     """Crop or pad a checkpoint tensor to match the current model parameter."""
     if param.shape == target.shape:
         return param
+    # Qwen2_5_VLMLP pads its GEMM dimension (3420 -> 3456) and expects the
+    # *unpadded* checkpoint tensor so its own _load_from_state_dict can pad
+    # the gate and up halves separately. Tail-padding here would corrupt the
+    # gate/up layout, so defer those tensors to the module loader.
+    if (
+        "visual" in name
+        and ".mlp." in name
+        and (".gate_up_proj." in name or ".down_proj." in name)
+    ):
+        log_fn(
+            f"Deferring '{name}' to module loader: checkpoint {tuple(param.shape)} "
+            f"vs model {tuple(target.shape)}"
+        )
+        return param
     if param.ndim != target.ndim:
         log_fn(
             f"Skipping '{name}': ndim mismatch "
