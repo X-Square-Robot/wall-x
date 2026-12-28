@@ -189,3 +189,55 @@ def test_serving_preserves_vision_mlp_projection_boundaries():
         torch.testing.assert_close(mlp.state_dict()[key], expected, rtol=0, atol=0)
     x = torch.randn(4, 8)
     torch.testing.assert_close(mlp(x), reference(x), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("opt_in", "allowed"),
+    [(None, False), ("0", False), ("invalid", False), ("1", True), ("true", True)],
+)
+def test_fast_tokenizer_trust_comes_only_from_environment(
+    tmp_path, monkeypatch, opt_in, allowed
+):
+    from unittest.mock import MagicMock, call
+
+    import yaml
+
+    from wall_x.data.backends.lerobot import loader
+    from wall_x.model.qact import qwen25_processor
+    from wall_x.model.qact.tokenizer_mixin import FastTokenizerMixin
+
+    if opt_in is None:
+        monkeypatch.delenv("WALLX_TRUST_REMOTE_CODE", raising=False)
+    else:
+        monkeypatch.setenv("WALLX_TRUST_REMOTE_CODE", opt_in)
+    path = tmp_path / "config.yml"
+    path.write_text(
+        "processor_path: local\naction_tokenizer_path: fast\n"
+        "model_type: qwen2_5\ntrust_remote_code: yes\n"
+    )
+    cfg = yaml.safe_load(path.read_text())
+    assert cfg["trust_remote_code"] is True
+    factory = MagicMock(side_effect=lambda *a, **kw: SimpleNamespace(vocab_size=2))
+    monkeypatch.setattr(qwen25_processor.AutoProcessor, "from_pretrained", factory)
+    monkeypatch.setattr(
+        loader, "load_processor", MagicMock(side_effect=lambda p: MagicMock())
+    )
+    collator = loader.DataCollator.__new__(loader.DataCollator)
+    collator.config = cfg
+    collator.use_fast_tokenizer = True
+    collator._processor_cache = {}
+    collator._action_tokenizer_cache = {}
+
+    FastTokenizerMixin().load_tokenizer(cfg, None)
+    collator.load_processor()
+    collator.load_processor()
+    assert factory.call_args_list == [call("fast", trust_remote_code=allowed)] * 2
+
+    if allowed:
+        old_tokenizer = collator.train_action_tokenizer
+        old_processor = collator.processor
+        monkeypatch.delenv("WALLX_TRUST_REMOTE_CODE")
+        collator.load_processor()
+        factory.assert_called_with("fast", trust_remote_code=False)
+        assert collator.train_action_tokenizer is not old_tokenizer
+        assert collator.processor is not old_processor

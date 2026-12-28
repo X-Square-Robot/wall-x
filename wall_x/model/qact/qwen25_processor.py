@@ -1,9 +1,26 @@
 """Load Wall-OSS-0.5 processors across Transformers serialization formats."""
 
 import json
+import os
 from pathlib import Path
 
 from transformers import AutoProcessor, __version__
+
+
+def trust_action_tokenizer_code():
+    """Only the invoking environment may authorize custom FAST processor code."""
+    return os.environ.get("WALLX_TRUST_REMOTE_CODE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def load_action_tokenizer(path):
+    return AutoProcessor.from_pretrained(
+        path, trust_remote_code=trust_action_tokenizer_code()
+    )
 
 
 def load_processor(path):

@@ -67,6 +67,10 @@ to 32 MiB. A text error includes a request ID that matches the server log.
 Reconnect after an error. The default preprocessing path uses the reference
 image pipeline. Enable fast preprocessing only after validating Wall-OSS-0.5 outputs.
 
+Wall-OSS-0.5 disables custom FAST action tokenizer code by default. If a tokenizer
+requires custom Python code, review it first and set `WALLX_TRUST_REMOTE_CODE=1`
+only for the trusted process. Checkpoint YAML cannot grant this permission.
+
 ## Environment Setup
 
 For scheduled jobs, see [GPU cluster setup](docs/CLUSTER.md) for local storage, network access, CUDA builds and worker launch commands.
