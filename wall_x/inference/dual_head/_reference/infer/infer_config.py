@@ -309,16 +309,6 @@ class InferConfig:
         if raw.get("model_type") != "qwen3_5":
             raise ValueError("Dual-head inference requires model_type=qwen3_5")
 
-        def relocate(v):
-            if isinstance(v, dict):
-                return {k: relocate(x) for (k, x) in v.items()}
-            if isinstance(v, list):
-                return [relocate(x) for x in v]
-            if isinstance(v, str) and v.startswith("../assets/"):
-                return str((checkpoint / v).resolve())
-            return v
-
-        raw = relocate(raw)
         self.train_config = copy.deepcopy(raw)
         self.cfg = SimpleNamespace(
             model=SimpleNamespace(**raw["model"]),

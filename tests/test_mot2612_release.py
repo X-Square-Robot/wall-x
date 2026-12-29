@@ -22,15 +22,16 @@ def test_public_package(tmp_path, monkeypatch):
         return hashlib.sha256(p.read_bytes()).hexdigest()
 
     files = {p.name: digest(p) for p in (config, weights)}
-    manifest = dict(format=2, model_id=bundle.MODEL_ID, step=bundle.STEP, files=files)
+    manifest = dict(format=2, model_id=bundle.MODEL_ID, step=17, files=files)
     path = root / "mot.json"
     path.write_bytes(bundle.encoded(manifest))
     pin = digest(path)
-    monkeypatch.setattr(bundle, "PUBLIC_MANIFEST_SHA256", pin)
-    monkeypatch.setattr(bundle, "PUBLIC_WEIGHTS_SHA256", digest(weights))
-    monkeypatch.setattr(bundle, "PUBLIC_SCHEMA_SHA256", bundle.schema_digest(weights))
     bundle.verify_public(root)
-    assert bundle.identity(root) == {"manifest_sha256": pin}
+    assert bundle.identity(root) == {
+        "model_id": bundle.MODEL_ID,
+        "checkpoint_step": 17,
+        "manifest_sha256": pin,
+    }
 
     for name in ("README.md", "LICENSE", "SHA256SUMS", ".gitattributes"):
         (tmp_path / name).write_text("hub")
@@ -66,7 +67,7 @@ def test_public_package(tmp_path, monkeypatch):
 
     manifest["finetune_step"] = True
     path.write_bytes(bundle.encoded(manifest))
-    with pytest.raises(ValueError, match="Invalid fine-tuning manifest"):
+    with pytest.raises(ValueError, match="Invalid finetune_step"):
         bundle.read_manifest(root)
 
     manifest["finetune_step"] = 1
@@ -74,22 +75,18 @@ def test_public_package(tmp_path, monkeypatch):
         save_file({"tensor": torch.ones(width)}, weights)
         files[weights.name] = digest(weights)
         path.write_bytes(bundle.encoded(manifest))
-        if width == 2:
-            bundle.verify_public(root)
-            assert bundle.identity(root)["manifest_sha256"] == digest(path) != pin
-        else:
-            with pytest.raises(ValueError, match="weight schema"):
-                bundle.verify_public(root)
+        bundle.verify_public(root)
+        assert bundle.identity(root)["manifest_sha256"] == digest(path) != pin
 
     files[config.name] = "0" * 64
     path.write_bytes(bundle.encoded(manifest))
-    with pytest.raises(ValueError, match="Unrecognized"):
+    with pytest.raises(ValueError, match="checksum"):
         bundle.verify_public(root)
 
 
 def test_reject_original_as_public(tmp_path, monkeypatch):
-    monkeypatch.setattr(bundle, "read_manifest", lambda root: {"format": 1})
-    with pytest.raises(ValueError, match="Original assets"):
+    (tmp_path / "mot.json").write_text('{"format":1}')
+    with pytest.raises(ValueError, match="format 2"):
         bundle.verify_public(tmp_path)
 
 
@@ -98,7 +95,109 @@ def test_handshake_for_public_base(robot):
     engine = MoT2612Engine.__new__(MoT2612Engine)
     engine.robot_type = robot
     meta = engine.metadata
-    meta["manifest_sha256"] = bundle.PUBLIC_MANIFEST_SHA256
+    meta["manifest_sha256"] = "e" * 64
     openloop.check_server(meta, robot_type=robot)
     with pytest.raises(ValueError, match="finetune_step"):
         openloop.check_server(dict(meta, finetune_step=1), robot_type=robot)
+
+
+@pytest.mark.parametrize(
+    "name", ["../bad", "/abs", "stats/../bad", "stats//bad", "mot.json", "C:/bad"]
+)
+def test_release_path_escape(tmp_path, name):
+    manifest = dict(
+        format=2,
+        model_id="custom",
+        step=0,
+        files={"model.safetensors": "a" * 64, name: "b" * 64},
+    )
+    (tmp_path / "mot.json").write_bytes(bundle.encoded(manifest))
+    with pytest.raises(ValueError, match="path"):
+        bundle.read_manifest(tmp_path)
+
+
+def test_reexport_requires_direct_parent(tmp_path, monkeypatch):
+    from wall_x.trainer.mot2612 import export as exporter
+
+    root = tmp_path / "parent"
+    root.mkdir()
+    state = {"weight": torch.ones(1)}
+    save_file(state, root / "model.safetensors")
+    manifest = dict(
+        format=2,
+        model_id="variant",
+        step=7,
+        finetune_step=4,
+        files=exporter.asset_hashes(root),
+    )
+    (root / "mot.json").write_bytes(bundle.encoded(manifest))
+    cfg = {"base_manifest_sha256": "0" * 64}
+    trainer = dict(step=2, contract=dict(config=cfg))
+    monkeypatch.setattr(
+        exporter, "verified_training_step", lambda *a: (trainer, None, None)
+    )
+    monkeypatch.setattr(exporter, "load_normalizer", lambda path: None)
+    monkeypatch.setattr(exporter, "snapshot", lambda n: {})
+    monkeypatch.setattr(exporter, "read_model", lambda *a: state)
+    monkeypatch.setattr(exporter, "canonicalize", lambda s, b: s)
+    monkeypatch.setattr(
+        exporter,
+        "write_desktop_weights",
+        lambda s, p, k: save_file(s, p / "model.safetensors"),
+    )
+    child = tmp_path / "child"
+    with pytest.raises(ValueError, match="expected release"):
+        exporter.export(root, tmp_path, child)
+    cfg["base_manifest_sha256"] = bundle.identity(root)["manifest_sha256"]
+    exporter.export(root, tmp_path, child)
+    bundle.verify_release(child)
+    assert bundle.identity(child)["finetune_step"] == 2
+    assert bundle.identity(child)["checkpoint_step"] == 7
+
+
+def test_custom_stat_paths_and_snapshot(tmp_path, monkeypatch):
+    import numpy as np
+    import yaml
+
+    from wall_x.trainer.dual_head import normalization as norm
+    from wall_x.trainer.mot2612.export import asset_hashes
+
+    root = tmp_path / "stats"
+    root.mkdir()
+    for name in ("custom", "master", "history", "tail"):
+        (root / (name + ".json")).write_text("{}")
+    save_file({"weight": torch.zeros(1)}, tmp_path / "model.safetensors")
+    recipe = dict(
+        stats_file="stats/custom.json", smooth_passes=3, norm_floor={"pos": 0.03}
+    )
+    data = dict(
+        dataset=dict(processors=dict(action=dict(params=dict(cerebellum=recipe))))
+    )
+    (tmp_path / "data_config.yml").write_text(yaml.safe_dump(data))
+    (tmp_path / "mot.json").write_bytes(
+        bundle.encoded(
+            dict(format=2, model_id="custom", step=43, files=asset_hashes(tmp_path))
+        )
+    )
+
+    class Stats:
+        full = np.arange(-4, 33)
+        S_lo = M_lo = G_lo = np.zeros(20)
+        S_span = M_span = G_span = np.ones(20)
+
+        def state_dict(self):
+            return {"S_lo": self.S_lo}
+
+    class Sampler:
+        def __init__(self, config):
+            assert config["smooth_passes"] == 3 and config["norm_floor"]["pos"] == 0.03
+            assert config["stats_file"] == str(root / "custom.json")
+
+        def normalizer_for(self, *args):
+            return Stats()
+
+    monkeypatch.setattr(norm, "MasterStatsNormalizer", Stats)
+    monkeypatch.setattr(norm, "PhysicalDynamicsSampler", Sampler)
+    result = norm.snapshot(norm.load_normalizer(tmp_path))
+    assert result["sha256"]["stats/custom.json"] == bundle.sha256(root / "custom.json")
+    assert result["state"]["S_lo"] == [0] * 20

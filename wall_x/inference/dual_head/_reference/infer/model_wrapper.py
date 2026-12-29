@@ -295,8 +295,8 @@ class WallxModelWrapper:
         self.pd = PdServing(
             self.model,
             self.config.train_config["data"]["dataset_config_path"],
-            nfe=10,
-            H=32,
+            nfe=self.config.num_inference_timesteps,
+            H=self.config.action_horizon,
         )
         self._load_control_context()
         self.logger.info(
@@ -826,7 +826,9 @@ class WallxModelWrapper:
             else self._serve_init_noise(model_input)
         )
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            model_output = self.pd.generate(model_input, pd_tensors, init_noise, 26, 32)
+            model_output = self.pd.generate(
+                model_input, pd_tensors, init_noise, 26, self.config.action_horizon
+            )
         if (
             getattr(
                 self,

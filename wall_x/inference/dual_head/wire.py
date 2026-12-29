@@ -276,17 +276,17 @@ def _unwrap_serialized_euler_trajectories(
     return serialized
 
 
-def finalize(serialized, request, norm_key):
+def finalize(serialized, request, norm_key, horizon=32):
     from ._reference.serving import v24_guards
 
     if not v24_guards.guards_bypassed():
         _guard_ex_origin_singularity(
-            serialized, norm_key=norm_key, expected_action_horizon=32
+            serialized, norm_key=norm_key, expected_action_horizon=horizon
         )
-        _guard_generated_action_slew_rate(serialized, expected_action_horizon=32)
+        _guard_generated_action_slew_rate(serialized, expected_action_horizon=horizon)
         _unwrap_serialized_euler_trajectories(serialized, request.get("state"))
         v24_guards.clamp_gripper_g_serialized(
-            serialized, norm_key="ex_normal/gripper-G", expected_action_horizon=32
+            serialized, norm_key="ex_normal/gripper-G", expected_action_horizon=horizon
         )
     f1, f2 = (
         np.asarray(serialized[k], dtype=np.float32)
@@ -302,8 +302,8 @@ def finalize(serialized, request, norm_key):
         raise ValueError("Invalid serialized dual-arm action")
     # The rate limiter may take a second step toward a clipped target
     # when it processes the padding row. Hold the final guarded command.
-    if len(f1) not in (32, 33):
-        raise ValueError("Expected 31 commands, one repeat and an optional anchor")
+    if len(f1) not in (horizon, horizon + 1):
+        raise ValueError("Expected valid commands, one repeat and an optional anchor")
     for key, arm in (("follow1_pos", f1), ("follow2_pos", f2)):
         rows = serialized[key]
         rows[-1] = rows[-2].copy()

@@ -30,15 +30,19 @@ def request_data():
 
 
 def test_handshake_and_invalid_timing():
-    meta = MoT2612Engine.__new__(MoT2612Engine).metadata
+    meta = dict(
+        MoT2612Engine.__new__(MoT2612Engine).metadata,
+        checkpoint_step=15,
+        manifest_sha256="a" * 64,
+    )
     openloop.check_server(meta)
     for key, val in dict(
-        checkpoint_step=meta["checkpoint_step"] + 1,
+        checkpoint_step=-1,
         manifest_sha256="bad",
         row_dt_s=0.05,
         anchor_rows=1,
         serialized_horizon=33,
-        num_inference_timesteps=8,
+        num_inference_timesteps=0,
         rtc_enabled=True,
         task="A",
         valid_rows=32,
@@ -292,7 +296,14 @@ def test_ex001_wrong_fixture_or_prompt_rejected(tmp_path):
         json.dumps(dict(model=form2.MODEL_ID, reference_backend="pytorch"))
     )
     with pytest.raises(ValueError, match="robot type"):
-        run_selfcheck(SimpleNamespace(robot_type="ex001"), tmp_path)
+        run_selfcheck(
+            SimpleNamespace(
+                model_id="2612-mot-2b-api",
+                package_identity={"manifest_sha256": "a" * 64},
+                robot_type="ex001",
+            ),
+            tmp_path,
+        )
 
 
 def test_mobile_history_requires_time_axis(mobile_request):
@@ -415,4 +426,11 @@ def test_public_robot_defaults_and_legacy_fixtures(tmp_path, public, legacy):
         (tmp_path / "manifest.json").write_text(json.dumps(manifest))
         # Both spellings must reach the next validation gate without weakening it.
         with pytest.raises(ValueError, match="different checkpoint"):
-            run_selfcheck(SimpleNamespace(robot_type=public), tmp_path)
+            run_selfcheck(
+                SimpleNamespace(
+                    model_id="2612-mot-2b-api",
+                    package_identity={"manifest_sha256": "a" * 64},
+                    robot_type=public,
+                ),
+                tmp_path,
+            )

@@ -11,7 +11,7 @@ from PIL import Image
 
 from scripts import make_synthetic_lerobot_example as synthetic
 from scripts import wall_oss10_client_example as client
-from wall_x.inference.mot2612 import bundle, form2
+from wall_x.inference.mot2612 import form2
 from wall_x.inference.mot2612.engine import MoT2612Engine
 from wall_x.robot_types import internal_robot_type
 from wall_x.trainer.dual_head import prepare as prep
@@ -35,7 +35,7 @@ from wall_x.trainer.dual_head.lerobot import (
 def test_example_roundtrip(robot, name, history):
     engine = MoT2612Engine.__new__(MoT2612Engine)
     engine.robot_type = internal_robot_type(robot)
-    meta = dict(engine.metadata, manifest_sha256=bundle.PUBLIC_MANIFEST_SHA256)
+    meta = dict(engine.metadata, manifest_sha256="d" * 64)
     assert meta["robot_type"] == robot
     assert meta["embodiments"][0] == robot + "/gripper-g"
     client.check_handshake(meta, robot, name)

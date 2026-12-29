@@ -43,7 +43,7 @@ def correlation_id(payload):
     return None
 
 
-def normalize(payload):
+def normalize(payload, *, horizon=32, nfe=10):
     """Consume sync client sidecars before strict model field validation."""
     if not isinstance(payload, dict) or len(payload) > 48:
         raise RequestError("invalid_request", "Expected a bounded Form 2 map")
@@ -83,9 +83,9 @@ def normalize(payload):
             "RTC and request-level control overrides are unavailable",
         )
     for key, expected in (
-        ("action_horizon", 32),
+        ("action_horizon", horizon),
         ("inference_delay", 0),
-        ("num_flow_steps", 10),
+        ("num_flow_steps", nfe),
     ):
         value = data.pop(key, expected)
         if not isinstance(value, int) or isinstance(value, bool) or value != expected:

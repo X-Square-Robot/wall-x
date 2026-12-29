@@ -1,6 +1,5 @@
 """Exercise the public shell/tyro boundary without importing GPU models."""
 
-import hashlib
 import json
 import shlex
 import subprocess
@@ -37,21 +36,27 @@ def dual(tmp_path, monkeypatch):
     }
     (root / "config.json").write_text(json.dumps(cfg))
     raw = json.dumps(
-        {"format": 1, "model_id": bundle.MODEL_ID, "step": bundle.STEP}
+        {
+            "format": 2,
+            "model_id": bundle.MODEL_ID,
+            "step": 24,
+            "files": {"model.safetensors": "a" * 64, "config.json": "b" * 64},
+        }
     ).encode()
     (root / "mot.json").write_bytes(raw)
-    monkeypatch.setattr(bundle, "MANIFEST_SHA256", hashlib.sha256(raw).hexdigest())
     return root
 
 
 def test_dual_uses_engine_and_checks_before_returning(dual, monkeypatch):
     args = parse(dual, "--selfcheck", "golden", "--robot-id", "14574")
     calls = []
-    monkeypatch.setattr(engine, "MoT2612Engine", lambda *a: a)
+    monkeypatch.setattr(
+        engine, "MoT2612Engine", lambda *a, **kw: (*a, kw["num_inference_timesteps"])
+    )
     monkeypatch.setattr(engine, "run_selfcheck", lambda *a: calls.append(a))
     policy = serving.create_policy(args)
     assert args.serialize_actions
-    assert policy == (str(dual), "cuda:0", "14574", "desktop", "x2robot_sync", "auto")
+    assert policy == (str(dual), "cuda", "14574", "desktop", "x2robot_sync", "auto", 10)
     assert calls == [(policy, "golden")]
 
 
@@ -88,14 +93,18 @@ def test_reject_legacy_sibling_assets(dual):
         is_mot2612_checkpoint(dual)
 
 
-def test_reject_wrong_size_or_modified_manifest(dual):
+def test_dynamic_model_metadata(dual, monkeypatch):
     marker = dual / "mot.json"
-    raw = marker.read_text()
-    marker.write_text(raw.replace("2b-api", "4b-api"))
-    with pytest.raises(ValueError, match="WALL-OSS-1.0"):
-        is_mot2612_checkpoint(dual)
-    marker.write_text(raw + " ")
-    with pytest.raises(ValueError, match="manifest"):
+    marker.write_text(marker.read_text().replace("2b-api", "4b-api") + " ")
+    assert is_mot2612_checkpoint(dual)
+    monkeypatch.setattr(
+        engine, "MoT2612Engine", lambda *a, **kw: (a[1], kw["num_inference_timesteps"])
+    )
+    assert serving.create_policy(
+        parse(dual, "--model-device", "cuda:2", "--num-inference-timesteps", "6")
+    ) == ("cuda:2", 6)
+    marker.write_text(marker.read_text().replace("24", "-1"))
+    with pytest.raises(ValueError, match="step"):
         is_mot2612_checkpoint(dual)
 
 
@@ -138,14 +147,17 @@ def test_qwen35_exposes_dual_field_sampling_only():
 def test_full_body_service(dual, monkeypatch, name):
     args = parse(dual, "--robot-type", name)
     assert args.model_config.robot_type == "quanta_x1_pro"
-    monkeypatch.setattr(engine, "MoT2612Engine", lambda *a: a)
+    monkeypatch.setattr(
+        engine, "MoT2612Engine", lambda *a, **kw: (*a, kw["num_inference_timesteps"])
+    )
     assert serving.create_policy(args) == (
         str(dual),
-        "cuda:0",
+        "cuda",
         None,
         "ex001",
         "x2robot_sync",
         "auto",
+        10,
     )
 
 
@@ -195,7 +207,7 @@ def test_hub_routing_and_oss05_precedence(dual, monkeypatch):
     monkeypatch.setattr(
         engine.DualHeadEngine,
         "__init__",
-        lambda self, path, *_: setattr(self, "selected", path),
+        lambda self, path, *_, **kw: setattr(self, "selected", path),
     )
     assert serving.create_policy(parse(root)).selected == inner
     (root / "config.json").write_text('{"model_type":"qwen2_5_vl"}')

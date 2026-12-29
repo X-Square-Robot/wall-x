@@ -96,17 +96,12 @@ def main():
     from wall_x.inference.mot2612.bundle import read_manifest
     from wall_x.inference.mot2612.engine import MoT2612Engine, run_selfcheck
 
-    # A format-1 DCP contains extra normalizer buffers. Only this exact
-    # projection may be omitted from the public snapshot.
-    public = read_manifest(args.package)["format"] == 2
     prefixes = tuple(f"model.action_processor.{key}." for key in NORMALIZERS)
     with safe_open(args.base / "model.safetensors", framework="pt") as base:
         expected_keys = {
             key
             for key in base.keys()
-            if not public
-            or not key.startswith(prefixes)
-            or key.rsplit(".", 1)[-1] in SCOPES
+            if not key.startswith(prefixes) or key.rsplit(".", 1)[-1] in SCOPES
         }
     with safe_open(args.package / "model.safetensors", framework="pt") as package:
         if set(package.keys()) != expected_keys:
@@ -115,7 +110,11 @@ def main():
     reference = MoT2612Engine(
         args.base, device, cfg["prompt_robot_id"], **engine_options
     )
-    golden = run_selfcheck(reference, args.fixture)
+    golden = (
+        run_selfcheck(reference, args.fixture)
+        if "finetune_step" not in read_manifest(args.base)
+        else None
+    )
     keys = restore(reference, args.step, args.package, tensor_count)
     expected = replay(reference, requests)
     del reference
@@ -143,9 +142,11 @@ def main():
         gpu=torch.cuda.get_device_name(args.cuda_id),
         max_abs_error=max(errors.values()),
     )
-    report["base_selfcheck"] = {
-        k: golden[k] for k in ("cases", "arrays", "max_abs_error")
-    }
+    report["base_selfcheck"] = (
+        None
+        if golden is None
+        else {k: golden[k] for k in ("cases", "arrays", "max_abs_error")}
+    )
     print(json.dumps(report))
     args.report.write_text(json.dumps(dict(report, errors=errors), indent=2) + "\n")
 

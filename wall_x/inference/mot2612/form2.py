@@ -7,7 +7,7 @@ import numpy as np
 
 from wall_x.robot_types import QUANTA, TELETWIN, public_robot_type
 
-from .bundle import MANIFEST_SHA256, MODEL_ID, STEP
+from .bundle import MODEL_ID
 from .protocol import RequestError, normalize, validate
 
 PROTOCOL = "2610-dualhead-v2"
@@ -33,10 +33,10 @@ BODY = {
 }
 
 
-def wire_rows(profile):
+def wire_rows(profile, horizon=HORIZON):
     if profile not in ("x2robot_sync", "standard"):
         raise ValueError("Expected x2robot_sync or standard")
-    return VALID if profile == "x2robot_sync" else HORIZON
+    return horizon - 1 if profile == "x2robot_sync" else horizon
 
 
 def check_mode(robot_type, mode):
@@ -70,8 +70,15 @@ def needs_body(request, robot_type, mode):
     return bool(supplied)
 
 
-def metadata(robot_type=TELETWIN, response_profile="x2robot_sync"):
+def metadata(
+    robot_type=TELETWIN,
+    response_profile="x2robot_sync",
+    *,
+    horizon=HORIZON,
+    package=None,
+):
     robot_type = public_robot_type(robot_type)
+    package = package or {}
     return dict(
         robot_type=robot_type,
         api_schema="public_v2",
@@ -79,10 +86,8 @@ def metadata(robot_type=TELETWIN, response_profile="x2robot_sync"):
             ["public_v2"] if robot_type == QUANTA else ["public_v2", "internal"]
         ),
         protocol_version=PROTOCOL,
-        model_id=MODEL_ID,
-        model_version=MODEL_ID,
-        checkpoint_step=STEP,
-        manifest_sha256=MANIFEST_SHA256,
+        model_version=package.get("model_id", MODEL_ID),
+        **{"model_id": MODEL_ID, **package},
         embodiments=(
             [QUANTA_GRIPPER]
             if robot_type == QUANTA
@@ -90,12 +95,12 @@ def metadata(robot_type=TELETWIN, response_profile="x2robot_sync"):
         ),
         task="B",
         output_source="master",
-        valid_rows=VALID,
+        valid_rows=horizon - 1,
         row_dt_s=ROW_DT,
         response_profile=response_profile,
-        action_horizon=HORIZON,
-        serialized_horizon=wire_rows(response_profile),
-        terminal_repeat_rows=wire_rows(response_profile) - VALID,
+        action_horizon=horizon,
+        serialized_horizon=wire_rows(response_profile, horizon),
+        terminal_repeat_rows=wire_rows(response_profile, horizon) - (horizon - 1),
         anchor_rows=0,
         trained_max_inference_delay=0,
     )
@@ -183,7 +188,7 @@ def _history_rows(rows, current=None):
     return [_state(row, mobile=current is not None, current=current) for row in rows]
 
 
-def _noise(options):
+def _noise(options, horizon):
     import torch
 
     _fields(options, ("seed",), ("session_id", "request_id"))
@@ -191,12 +196,12 @@ def _noise(options):
     if not seed.isascii() or not seed.isdecimal() or not 0 <= int(seed) < 2**63:
         raise ValueError("Replay seed must be an unsigned 63-bit integer")
     generator = torch.Generator(device="cpu").manual_seed(int(seed))
-    return torch.randn((1, HORIZON, 26), generator=generator, dtype=torch.float32)
+    return torch.randn((1, horizon, 26), generator=generator, dtype=torch.float32)
 
 
-def to_internal(payload, robot, *, robot_type=TELETWIN):
+def to_internal(payload, robot, *, robot_type=TELETWIN, horizon=HORIZON, nfe=10):
     """Validate a physical frame and convert explicit history like current proprioception."""
-    payload = normalize(payload)
+    payload = normalize(payload, horizon=horizon, nfe=nfe)
     _fields(
         payload,
         ("embodiment", "instruction", "observation"),
@@ -324,25 +329,30 @@ def to_internal(payload, robot, *, robot_type=TELETWIN):
                 ]
             )
     if "_sampling" in payload:
-        block["init_noise"] = _noise(payload["_sampling"])
+        block["init_noise"] = _noise(payload["_sampling"], horizon)
     return request
 
 
-def response(embodiment, result, *, robot_type=TELETWIN, return_body=None):
+def response(
+    embodiment, result, *, robot_type=TELETWIN, return_body=None, horizon=HORIZON
+):
     """Remove the internal anchor exactly once and retain one padding row."""
     mobile = public_robot_type(robot_type) == QUANTA
     info = result["pd_prediction"]
-    if result["model_valid_rows"] != VALID or info["valid_master_rows"] != VALID:
+    if (
+        result["model_valid_rows"] != horizon - 1
+        or info["valid_master_rows"] != horizon - 1
+    ):
         raise ValueError("Invalid model valid row count")
     actions = {}
     clipped = False
     for i, arm in enumerate(ARMS, 1):
         rows = np.asarray(result[f"follow{i}_pos"])
         start = 0 if mobile else 1
-        if rows.shape != (HORIZON + start, 7) or not np.isfinite(rows).all():
+        if rows.shape != (horizon + start, 7) or not np.isfinite(rows).all():
             raise ValueError("Invalid arm command sequence")
         rows = rows[start:].copy()
-        grip = rows[:VALID, 6]
+        grip = rows[: horizon - 1, 6]
         if (grip < 0).any() or (grip > 1.526).any():
             clipped = True
             np.clip(grip, 0.0, 1.526, out=grip)
@@ -356,7 +366,7 @@ def response(embodiment, result, *, robot_type=TELETWIN, return_body=None):
         switches = return_body or {}
         for name, (key, width) in BODY.items():
             rows = np.array(result[key], dtype=np.float64, copy=True)
-            if rows.shape != (HORIZON, width) or not np.isfinite(rows).all():
+            if rows.shape != (horizon, width) or not np.isfinite(rows).all():
                 raise ValueError(f"Invalid {key} sequence")
             rows[-1] = rows[-2]
             if name == "car_pose":
@@ -369,7 +379,7 @@ def response(embodiment, result, *, robot_type=TELETWIN, return_body=None):
         embodiment=embodiment,
         normalization="provided",
         actions=actions,
-        valid_rows=VALID,
+        valid_rows=horizon - 1,
         output_source="master",
         row_dt_s=ROW_DT,
         pd_prediction=info,
@@ -420,18 +430,20 @@ def decode_views(request):
         request["views"][key] = decoded
 
 
-def profiled_reply(standard, profile):
+def profiled_reply(standard, profile, horizon=HORIZON):
     """Apply wire framing after the canonical anchor and padding rules."""
-    count = wire_rows(profile)
+    count = wire_rows(profile, horizon)
 
     def channel(rows):
         data = np.asarray(rows)
         if (
-            len(data) != HORIZON
+            len(data) != horizon
             or not np.isfinite(data).all()
             or not np.array_equal(data[-1], data[-2])
         ):
-            raise RuntimeError("Expected 32 finite rows with one terminal repeat")
+            raise RuntimeError(
+                f"Expected {horizon} finite rows with one terminal repeat"
+            )
         return rows[:count]
 
     actions = {}

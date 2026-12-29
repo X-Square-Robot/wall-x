@@ -117,7 +117,7 @@ def gripper_g_189_ramp_active(
     norm_key: Any, delta_val: Optional[float], *, public_request: Any = None
 ) -> bool:
     """Return True iff Guard 2B saturation ramp should apply (only for 1.89 delta checkpoints)."""
-    if not _env_enabled("SERVE_GRIPPER_G_189_RAMP_GUARD", True):
+    if not _env_enabled("SERVE_GRIPPER_G_189_RAMP_GUARD", False):
         return False
     if guards_bypassed(public_request):
         return False

@@ -88,17 +88,33 @@ def test_native_task_b_uses_aligned_master_labels():
     assert not pd["pd_dim_valid"][..., 20:].any()
 
 
-@pytest.mark.parametrize("version", [1, 2])
-def test_corrupt_release_statistics_fail_before_sampling(
-    tmp_path, monkeypatch, version
-):
+def test_corrupt_release_statistics_fail_before_sampling(tmp_path):
     from wall_x.inference.mot2612 import bundle
 
-    monkeypatch.setattr(bundle, "read_manifest", lambda path: {"format": version})
     root = tmp_path / "stats"
     root.mkdir()
-    (root / "master.json").write_text("{}")
-    with pytest.raises(ValueError, match="statistics mismatch"):
+    (root / "state.json").write_text("{}")
+    (tmp_path / "data_config.yml").write_text(
+        "dataset: {processors: {action: {params: {cerebellum: {}}}}}"
+    )
+    (tmp_path / "mot.json").write_bytes(
+        bundle.encoded(
+            dict(
+                format=2,
+                model_id="test",
+                step=0,
+                files={
+                    key: "a" * 64
+                    for key in (
+                        "model.safetensors",
+                        "stats/state.json",
+                        "data_config.yml",
+                    )
+                },
+            )
+        )
+    )
+    with pytest.raises(ValueError, match="Statistics checksum"):
         load_normalizer(tmp_path)
 
 

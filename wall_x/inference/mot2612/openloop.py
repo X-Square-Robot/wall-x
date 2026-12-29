@@ -1,11 +1,13 @@
 """Dual-arm and full-body Form 2 replay on the prepared LeRobot clock."""
 
+import re
+
 import numpy as np
 
 from wall_x.robot_types import QUANTA, TELETWIN, public_robot_type
 
 from . import form2
-from .bundle import MANIFEST_SHA256, MODEL_ID, PUBLIC_MANIFEST_SHA256, STEP, identity
+from .bundle import identity
 
 BODY_LABELS = (
     "vx (m/s)",
@@ -36,13 +38,21 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
         raise ValueError(
             "Full-body replay requires body predictions. Select auto or full_body."
         )
+    for field, min_value in (("checkpoint_step", 0), ("num_inference_timesteps", 1)):
+        if field in meta and (
+            not isinstance(meta[field], int)
+            or isinstance(meta[field], bool)
+            or meta[field] < min_value
+        ):
+            raise ValueError(f"Invalid {field}")
+    if "manifest_sha256" in meta and not re.fullmatch(
+        "[0-9a-f]{64}", str(meta["manifest_sha256"])
+    ):
+        raise ValueError("Invalid manifest_sha256")
     selected = select_embodiment(robot_type, embodiment)
     if selected not in meta.get("embodiments", []):
         raise ValueError(f"Server does not support embodiment {selected}")
     expected = dict(
-        model_id=MODEL_ID,
-        checkpoint_step=STEP,
-        manifest_sha256=PUBLIC_MANIFEST_SHA256,
         protocol_version=form2.PROTOCOL,
         api_schema="public_v2",
         task="B",
@@ -52,7 +62,6 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
         row_dt_s=form2.ROW_DT,
         action_horizon=form2.HORIZON,
         serialized_horizon=form2.wire_rows(meta.get("response_profile", "standard")),
-        num_inference_timesteps=10,
         rtc_enabled=False,
         gripper_unit="radians",
         anchor_rows=0,
@@ -62,8 +71,6 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
     expected["finetune_step"] = None
     if package is not None:
         expected.update(identity(package))
-    elif meta.get("manifest_sha256") == MANIFEST_SHA256:
-        expected["manifest_sha256"] = MANIFEST_SHA256
     for key, value in expected.items():
         if meta.get(key) != value:
             raise ValueError(

@@ -183,11 +183,22 @@ def quanta(monkeypatch):
     from wall_x.inference.mot2612 import engine as module
 
     monkeypatch.setattr(module, "is_mot2612_checkpoint", lambda path: True)
-    monkeypatch.setattr(module, "identity", lambda path: {})
-    monkeypatch.setattr(module, "model_directory", lambda path: path)
     monkeypatch.setattr(
-        "wall_x.inference.dual_head.engine.configure_runtime", lambda: None
+        module,
+        "identity",
+        lambda path: {
+            "model_id": "custom",
+            "checkpoint_step": 15,
+            "manifest_sha256": "a" * 64,
+        },
     )
+    monkeypatch.setattr(
+        "wall_x.inference.dual_head.engine.inference_options",
+        lambda path: dict(
+            action_horizon=32, norm_key="ex_normal", end_effector_type="gripper-G"
+        ),
+    )
+    monkeypatch.setattr(module, "model_directory", lambda path: path)
 
     class Config:
         def __init__(self, robot_type, robot_id, **kw):
@@ -278,3 +289,27 @@ def test_alternating_contexts(quanta):
     actions = [engine.infer(p)["actions"] for p in (arms, body, arms, body)]
     assert calls == ["14574", "10231"] * 2
     assert actions[:2] == actions[2:]
+
+
+def test_local_environment_and_metadata(quanta, monkeypatch):
+    import os
+
+    for key in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "SERVE_PER_TURN_THINK"):
+        monkeypatch.delenv(key, raising=False)
+
+    def protected():
+        return {
+            k: v
+            for k, v in os.environ.items()
+            if k.startswith("SERVE_") or k in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
+        }
+
+    before = protected()
+    engine, _ = quanta("auto")
+    assert protected() == before
+    assert engine.metadata["model_id"] == "custom"
+    assert engine.metadata["checkpoint_step"] == 15
+    req = dict(payload(), num_flow_steps=6, action_horizon=16)
+    protocol.normalize(req, nfe=6, horizon=16)
+    with pytest.raises(protocol.RequestError):
+        protocol.normalize(req, nfe=5, horizon=16)

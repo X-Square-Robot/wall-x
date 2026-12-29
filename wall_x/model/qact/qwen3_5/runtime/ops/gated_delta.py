@@ -77,7 +77,7 @@ def _resolve_chunk_gated_delta_rule():
         )
     except Exception:  # noqa: BLE001 -- fla optional
         return None
-    if os.environ.get("WALLX_DISABLE_FLASH_QLA", "0") == "1":
+    if os.environ.get("WALLX_DISABLE_FLASH_QLA", "1") == "1":
         return fla_chunk_fn
     try:
         from flash_qla import chunk_gated_delta_rule as qla_chunk_fn

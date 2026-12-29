@@ -64,15 +64,15 @@ class ServingSettings:
     grip_max: Optional[float] = None
     follow_gripper_zero_left: Optional[float] = None
     follow_gripper_zero_right: Optional[float] = None
-    follow_gripper_zero_client: bool = False
+    follow_gripper_zero_client: bool = True
     control_context_file: Optional[str] = None
     control_context_sha256: Optional[str] = None
-    control_context_client: bool = False
+    control_context_client: bool = True
     control_context_kept_params: Optional[str] = None
     noise_policy: Optional[str] = None
     service_id: Optional[str] = None
     record_dir: Optional[str] = None
-    per_turn_think: Optional[bool] = None
+    per_turn_think: Optional[bool] = False
     auto_capitalize_instruction: Optional[bool] = None
     wire_compat_legacy_cb: bool = True
     max_concurrent_robots: int = 4
@@ -192,15 +192,15 @@ class ServingSettings:
             follow_gripper_zero_right=_opt_float(
                 _first_env("SERVE_FOLLOW_GRIPPER_ZERO_RIGHT")
             ),
-            follow_gripper_zero_client=bool(gz_cli) if gz_cli is not None else False,
+            follow_gripper_zero_client=bool(gz_cli) if gz_cli is not None else True,
             control_context_file=_first_env("SERVE_CONTROL_CONTEXT_FILE"),
             control_context_sha256=_first_env("SERVE_CONTROL_CONTEXT_SHA256"),
-            control_context_client=bool(cc_cli) if cc_cli is not None else False,
+            control_context_client=bool(cc_cli) if cc_cli is not None else True,
             control_context_kept_params=_first_env("SERVE_CONTROL_CONTEXT_KEPT_PARAMS"),
             noise_policy=_first_env("SERVE_NOISE_POLICY"),
             service_id=_first_env("SERVE_NOISE_SERVICE_ID"),
             record_dir=_first_env("SERVE_RECORD_DIR"),
-            per_turn_think=_opt_bool(_first_env("SERVE_PER_TURN_THINK")),
+            per_turn_think=bool(_opt_bool(_first_env("SERVE_PER_TURN_THINK"))),
             auto_capitalize_instruction=_opt_bool(
                 _first_env("SERVE_AUTO_CAPITALIZE_INSTRUCTION")
             ),

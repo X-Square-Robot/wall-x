@@ -31,7 +31,11 @@ from wall_x.trainer.dual_head.data import (
 )
 from wall_x.trainer.dual_head.lerobot import read_config, training_recipe
 from wall_x.trainer.dual_head.metrics import LossBreakdown
-from wall_x.trainer.dual_head.normalization import load_normalizer, snapshot
+from wall_x.trainer.dual_head.normalization import (
+    load_normalizer,
+    same_scales,
+    snapshot,
+)
 from wall_x.trainer.dual_head.samples import CAMERA_VIEWS, move_to_device
 from wall_x.trainer.dual_head.validation import evaluate
 
@@ -162,7 +166,10 @@ def run(cfg, args, rank, local_rank, stack):
     stats_path = data.root / "pd_stats.json"
     stats = json.loads(stats_path.read_text())
     norm = load_normalizer(cfg["checkpoint_path"])
-    if stats != snapshot(norm) or fingerprint(stats) != signature["normalizer_sha256"]:
+    if (
+        not same_scales(stats, snapshot(norm))
+        or fingerprint(stats) != signature["normalizer_sha256"]
+    ):
         raise ValueError("Normalizer/cache fingerprint mismatch")
     from wall_x.inference.dual_head._reference.infer.infer_config import InferConfig
     from wall_x.inference.dual_head._reference.infer.model_wrapper import (
@@ -202,7 +209,7 @@ def run(cfg, args, rank, local_rank, stack):
     loader = make_loader(dataset, sampler, cfg.get("dataloader", {}))
     wrapper = WallxModelWrapper(infer_cfg, training=True)
     serving_norm = wrapper.pd.hook.normalizer_for(EMBODIMENT, END_EFFECTOR)
-    if serving_norm is None or snapshot(serving_norm) != stats:
+    if serving_norm is None or not same_scales(snapshot(serving_norm), stats):
         raise ValueError("Training and serving PD normalizers differ")
 
     def make_batch(sample):

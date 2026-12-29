@@ -3,9 +3,8 @@
 import argparse
 import logging
 import os
-from pathlib import Path
 
-from wall_x.inference.mot2612.bundle import read_manifest, verify_release
+from wall_x.inference.mot2612.bundle import verify_release
 from wall_x.trainer.mot2612.tracking import options
 
 
@@ -84,10 +83,6 @@ def main():
 
     if not cfg.get("checkpoint_path"):
         parser.error("Provide checkpoint_path in YAML or --checkpoint-path")
-    if "finetune_step" in read_manifest(Path(cfg["checkpoint_path"])):
-        parser.error(
-            "Use the original release and --resume-from for training checkpoints"
-        )
     if args.prepare_only:
         if int(os.getenv("NODE_RANK", "0")) != 0:
             return

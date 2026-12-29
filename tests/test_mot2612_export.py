@@ -117,9 +117,11 @@ def test_verified_training_step_bound_to_run(tmp_path):
     step.mkdir()
     (step / "_SUCCESS").touch()
     stats = tmp_path / "pd_stats.json"
-    stats.write_text("{}")
+    norm = dict(state={"scale": 1}, embodiment="ex_normal", end_effector="gripper-G")
+    legacy = dict(norm, sha256={"legacy": "old"})
+    stats.write_text(json.dumps(legacy))
     sig = dict(
-        normalizer_sha256=fingerprint({}),
+        normalizer_sha256=fingerprint(legacy),
         model_dt_sec=0.0337,
         conditioning={"gripper_policy": "disabled"},
     )
@@ -145,13 +147,13 @@ def test_verified_training_step_bound_to_run(tmp_path):
         )
 
     save()
-    assert verified_training_step(step, {})[1] == episodes
+    assert verified_training_step(step, norm)[1] == episodes
     with pytest.raises(ValueError, match="normalizer"):
         verified_training_step(step, {"invalid": True})
     sig["model_dt_sec"] = 0.05
     save()
     with pytest.raises(ValueError, match="manifest"):
-        verified_training_step(step, {})
+        verified_training_step(step, norm)
 
 
 def test_only_desktop_scopes_survive():

@@ -7,9 +7,8 @@ from pathlib import Path
 
 from safetensors import safe_open
 
-from wall_x.inference.dual_head.bundle import WEIGHTS
+from wall_x.inference.dual_head.bundle import WEIGHTS, sha256
 from wall_x.inference.mot2612.bundle import (
-    base_digest,
     encoded,
     model_directory,
     read_manifest,
@@ -25,7 +24,13 @@ from wall_x.trainer.dual_head.export import (
 )
 from wall_x.trainer.dual_head.normalization import load_normalizer, snapshot
 
-from .release import asset_hashes, write_assets
+
+def asset_hashes(root):
+    return {
+        p.relative_to(root).as_posix(): sha256(p)
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
 
 
 def export(base, step, out):
@@ -33,13 +38,11 @@ def export(base, step, out):
         raise FileExistsError(out)
     base = model_directory(base)
     manifest = read_manifest(base)
-    if "finetune_step" in manifest:
-        raise ValueError("Use the original WALL-OSS-1.0 release as the asset source")
     verify_release(base)
     trainer, _, _ = verified_training_step(step, snapshot(load_normalizer(base)))
 
-    if trainer["contract"]["config"].get("base_manifest_sha256") != base_digest(
-        manifest
+    if trainer["contract"]["config"].get("base_manifest_sha256") != sha256(
+        base / "mot.json"
     ):
         raise ValueError("Checkpoint was not trained from the expected release")
     with safe_open(base / WEIGHTS, framework="pt") as file:
@@ -51,16 +54,10 @@ def export(base, step, out):
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=".mot-export-") as tmp:
         root = Path(tmp) / "model"
         root.mkdir()
-        if manifest["format"] == 1:
-            # Restore old DCP files against their full original schema first.
-            # Rebuild the public assets, never copy unrelated source scopes.
-            counts = write_assets(base, root)
-            manifest.update(format=2, normalizers=counts)
-        else:
-            for name in manifest["files"]:
-                if name != WEIGHTS:
-                    (root / name).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(base / name, root / name)
+        for name in manifest["files"]:
+            if name != WEIGHTS:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(base / name, root / name)
         write_desktop_weights(state, root, desktop_shapes(shapes))
         manifest["files"] = asset_hashes(root)
         manifest["finetune_step"] = trainer["step"]
@@ -77,7 +74,7 @@ def main():
         "--checkpoint-path",
         required=True,
         type=Path,
-        help="Original Hub root or model directory",
+        help="Base or fine-tuned Hub root or model directory",
     )
     for key in ("step", "out"):
         parser.add_argument("--" + key, type=Path, required=True)

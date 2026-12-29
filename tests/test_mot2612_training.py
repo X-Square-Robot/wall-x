@@ -146,15 +146,16 @@ def test_compact_supervision(history, mobile):
 
 def test_export_keeps_assets_pinned(tmp_path, monkeypatch):
     weights = tmp_path / "model.safetensors"
-    weights.write_bytes(b"trained")
+    from safetensors.torch import save_file
+
+    save_file({"a": torch.zeros(2)}, weights)
     (tmp_path / "config.yml").write_bytes(b"config")
     files = {
-        weights.name: bundle.BASE_WEIGHTS_SHA256,
+        weights.name: "a" * 64,
         "config.yml": hashlib.sha256(b"config").hexdigest(),
     }
-    data = dict(format=1, model_id=bundle.MODEL_ID, step=bundle.STEP, files=files)
+    data = dict(format=2, model_id=bundle.MODEL_ID, step=24, files=files)
     base = hashlib.sha256(bundle.encoded(data)).hexdigest()
-    monkeypatch.setattr(bundle, "MANIFEST_SHA256", base)
     data["finetune_step"] = 1
     files[weights.name] = hashlib.sha256(weights.read_bytes()).hexdigest()
     path = tmp_path / "mot.json"
@@ -166,8 +167,8 @@ def test_export_keeps_assets_pinned(tmp_path, monkeypatch):
         bundle.verify_release(tmp_path)
     files["config.yml"] = "a" * 64
     path.write_bytes(bundle.encoded(data))
-    with pytest.raises(ValueError, match="Unrecognized"):
-        bundle.read_manifest(tmp_path)
+    with pytest.raises(ValueError, match="checksum"):
+        bundle.verify_release(tmp_path)
 
 
 @pytest.mark.parametrize("rotation,width", [("row6d", 20), ("rpy", 14)])

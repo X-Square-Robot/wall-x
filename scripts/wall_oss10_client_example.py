@@ -10,10 +10,11 @@ import re
 QUANTA = "quanta_x1_pro/gripper-g"
 TELETWIN = "teletwin_desktop/gripper-g"
 ARMS = ("left_ee", "right_ee")
-BASE = "9da8d7d925818636a9f327464e319b480e14fd4264f85711baed08b4792656af"
 
 
-def check_handshake(meta, robot, embodiment, manifest=None, *, strict=False):
+def check_handshake(
+    meta, robot, embodiment, manifest=None, *, strict=False, expected_step=None
+):
     profile = meta.get("response_profile", "standard")
     if profile not in ("standard", "x2robot_sync"):
         raise ValueError("Unknown response_profile")
@@ -21,8 +22,6 @@ def check_handshake(meta, robot, embodiment, manifest=None, *, strict=False):
     expected = dict(
         api_schema="public_v2",
         protocol_version="2610-dualhead-v2",
-        model_id="2612-mot-2b-api",
-        checkpoint_step=100000,
         task="B",
         robot_type=robot,
         infer_type="sync",
@@ -35,17 +34,13 @@ def check_handshake(meta, robot, embodiment, manifest=None, *, strict=False):
         anchor_rows=0,
         terminal_repeat_rows=length - 31,
         gripper_unit="radians",
-        num_inference_timesteps=10,
         explicit_history_max_rows=4,
     )
     for key, value in expected.items():
         if not strict and key in (
-            "model_id",
-            "checkpoint_step",
             "protocol_version",
             "task",
             "explicit_history_max_rows",
-            "num_inference_timesteps",
         ):
             continue
         if meta.get(key) != value:
@@ -57,21 +52,28 @@ def check_handshake(meta, robot, embodiment, manifest=None, *, strict=False):
     digest = meta.get("manifest_sha256")
     if manifest is not None and digest != manifest:
         raise ValueError("Server does not match the requested manifest")
-    if not strict:
+    if not strict and expected_step is None:
         return
+    if not isinstance(meta.get("model_id"), str) or not meta["model_id"].strip():
+        raise ValueError("Missing model_id")
+    nfe = meta.get("num_inference_timesteps")
+    if not isinstance(nfe, int) or isinstance(nfe, bool) or nfe < 1:
+        raise ValueError("Invalid denoising steps")
     if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
         raise ValueError("Invalid manifest digest")
     step = meta.get("finetune_step")
-    if step is None:
-        if digest != BASE:
-            raise ValueError("Unexpected base release")
-    elif (
-        not isinstance(step, int)
-        or isinstance(step, bool)
-        or step <= 0
-        or digest == BASE
+    if step is not None and (
+        not isinstance(step, int) or isinstance(step, bool) or step <= 0
     ):
         raise ValueError("Invalid fine-tuning identity")
+    actual = meta.get("checkpoint_step")
+    if (
+        not isinstance(actual, int)
+        or isinstance(actual, bool)
+        or actual < 0
+        or (expected_step is not None and actual != expected_step)
+    ):
+        raise ValueError("Unexpected checkpoint_step")
 
 
 def make_request(robot, embodiment, history, instruction):
@@ -190,7 +192,9 @@ def main():
     )
     parser.add_argument("--instruction", default="Pick up the orange ball.")
     parser.add_argument(
-        "--manifest-sha256", help="Pin a particular export's mot.json digest"
+        "--manifest-sha256",
+        "--expected-manifest-sha256",
+        help="Pin a particular export's mot.json digest",
     )
     parser.add_argument(
         "--strict",
@@ -201,6 +205,9 @@ def main():
         "--arms-only",
         action="store_true",
         help="Send only arm observations, including to a Quanta auto endpoint.",
+    )
+    parser.add_argument(
+        "--expected-step", type=int, help="Expected checkpoint step in strict mode"
     )
     args = parser.parse_args()
     if args.embodiment is None:
@@ -224,6 +231,7 @@ def main():
             args.embodiment,
             args.manifest_sha256,
             strict=args.strict,
+            expected_step=args.expected_step,
         )
         print(
             "Connected to WALL-OSS-1.0",

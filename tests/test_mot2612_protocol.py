@@ -9,14 +9,12 @@ import cv2
 import numpy as np
 import pytest
 
-from wall_x.inference.dual_head.engine import SEMANTIC_ENV, DualHeadEngine
+from wall_x.inference.dual_head.engine import DualHeadEngine
 from wall_x.inference.dual_head.wire import finalize
 
 
 @pytest.fixture
 def engine(monkeypatch):
-    for key, value in SEMANTIC_ENV.items():
-        monkeypatch.setenv(key, value)
     item = DualHeadEngine.__new__(DualHeadEngine)
     item.model_id = "test-model"
     item.wrapper = SimpleNamespace(pd=SimpleNamespace(control_context=None))
@@ -211,13 +209,19 @@ def test_dual_head_fla_profile(monkeypatch, tmp_path):
 
     from wall_x.inference.dual_head.engine import configure_runtime
 
-    for key in SEMANTIC_ENV:
+    for key in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "SERVE_PER_TURN_THINK"):
         monkeypatch.setenv(key, "before")
     monkeypatch.delenv("FLA_CONFIG_DIR", raising=False)
     monkeypatch.delenv("FLA_CACHE_MODE", raising=False)
     with monkeypatch.context() as patch:
         patch.setattr(os, "environ", os.environ.copy())
+        before = dict(os.environ)
         configure_runtime()
+        assert {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("FLA_CONFIG_DIR", "FLA_CACHE_MODE")
+        } == before
         assert os.environ["FLA_CACHE_MODE"] == "strict"
         path = Path(os.environ["FLA_CONFIG_DIR"]) / "l2norm_fwd_kernel.json"
         entries = json.loads(path.read_text())["autotune_entries"]

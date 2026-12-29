@@ -22,16 +22,17 @@ from wall_x.model.physical_dynamics.rows import output_heads
 
 def test_verify_files_and_detect_modified_asset(tmp_path, monkeypatch):
     asset = tmp_path / "model.safetensors"
-    asset.write_bytes(b"original")
+    from safetensors.torch import save_file
+
+    save_file({"a": torch.zeros(2)}, asset)
     manifest = {
-        "format": 1,
+        "format": 2,
         "model_id": bundle.MODEL_ID,
-        "step": bundle.STEP,
+        "step": 24,
         "files": {asset.name: hashlib.sha256(asset.read_bytes()).hexdigest()},
     }
     raw = json.dumps(manifest).encode()
     (tmp_path / "mot.json").write_bytes(raw)
-    monkeypatch.setattr(bundle, "MANIFEST_SHA256", hashlib.sha256(raw).hexdigest())
     bundle.verify_release(tmp_path)
     asset.write_bytes(b"changed")
     with pytest.raises(ValueError, match="checksum mismatch"):
@@ -49,7 +50,14 @@ def test_wrong_golden_rejected_before_inference(tmp_path):
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="different checkpoint"):
-        run_selfcheck(None, tmp_path)
+        from types import SimpleNamespace
+
+        run_selfcheck(
+            SimpleNamespace(
+                model_id=bundle.MODEL_ID, package_identity={"manifest_sha256": "a" * 64}
+            ),
+            tmp_path,
+        )
 
 
 @pytest.mark.parametrize(

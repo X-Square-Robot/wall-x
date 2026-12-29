@@ -16,27 +16,6 @@ import numpy as np
 from wall_x.robot_types import public_robot_type
 
 LOG = logging.getLogger(__name__)
-SEMANTIC_ENV = {
-    "WALLX_DISABLE_FLASH_QLA": "1",
-    "ENABLE_FAST_PREPROCESS": "false",
-    "ENABLE_GPU_RESIZE": "false",
-    "SERVE_PER_TURN_THINK": "0",
-    "PD_THINK_AR_MASK": "1",
-    "PD_NATIVE": "0",
-    "PD_KV_REUSE": "0",
-    "PD_POST_HOST": "0",
-    "SERVE_EX_FLANGE_V1": "0",
-    "SERVE_DOWNUP_RESIZE": "0",
-    "SERVE_GRIPPER_G_CLAMP_GUARD": "1",
-    "SERVE_GRIPPER_G_189_RAMP_GUARD": "0",
-    "SERVE_TAIL_ANTI_WINDUP": "1",
-    "SERVE_BASE_ONSET_GUARD": "1",
-    "SERVE_TRANSLATE_CJK_PROMPT": "0",
-    "SERVE_CONTROL_CONTEXT_CLIENT": "1",
-    "SERVE_FOLLOW_GRIPPER_ZERO_CLIENT": "1",
-    "HF_HUB_OFFLINE": "1",
-    "TRANSFORMERS_OFFLINE": "1",
-}
 CAMERAS = {
     "camera_front": "face_view",
     "camera_left": "left_wrist_view",
@@ -46,24 +25,63 @@ CAMERAS = {
 
 def configure_runtime():
     """Select the reference BF16 L2 reduction before importing FLA."""
-    os.environ.update(SEMANTIC_ENV)
-    # Different warp counts change rounding across the ten denoising steps.
-    # Strict matching leaves other shapes and all other kernels autotuned.
-    if "FLA_CONFIG_DIR" not in os.environ and "FLA_CACHE_MODE" not in os.environ:
-        os.environ["FLA_CONFIG_DIR"] = str(
-            Path(__file__).resolve().parent / "fla_configs"
-        )
-        os.environ["FLA_CACHE_MODE"] = "strict"
+    os.environ.setdefault(
+        "FLA_CONFIG_DIR", str(Path(__file__).resolve().parent / "fla_configs")
+    )
+    os.environ.setdefault("FLA_CACHE_MODE", "strict")
+
+
+def inference_options(checkpoint):
+    import yaml
+
+    root = Path(checkpoint)
+    config = yaml.safe_load((root / "config.yml").read_text())
+    task = config.get("task", {})
+    data = yaml.safe_load((root / "data_config.yml").read_text())["dataset"]
+    horizon = task.get(
+        "action_horizon_flow",
+        task.get("action_horizon", data.get("window", {}).get("action_horizon", 32)),
+    )
+    if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < 2:
+        raise ValueError("Expected at least two action rows")
+
+    def option(key, default):
+        return task.get(key, config.get(key, data.get("globals", {}).get(key, default)))
+
+    return dict(
+        action_horizon=horizon,
+        norm_key=option("norm_key", "ex_normal"),
+        end_effector_type=option("end_effector_type", "gripper-G"),
+    )
 
 
 class DualHeadEngine:
+    horizon = 32
+    nfe = 10
+    wire_norm = "ex_normal/gripper-G"
     default_ctrl_id = 1
     model_id: str
     robot_type = "desktop"
 
     def __init__(
-        self, checkpoint_path, device="cuda:0", robot_id=None, *, shared_engine=None
+        self,
+        checkpoint_path,
+        device="cuda:0",
+        robot_id=None,
+        *,
+        shared_engine=None,
+        num_inference_timesteps=10,
     ):
+        if (
+            not isinstance(num_inference_timesteps, int)
+            or isinstance(num_inference_timesteps, bool)
+            or num_inference_timesteps < 1
+        ):
+            raise ValueError("num_inference_timesteps must be positive")
+        self.nfe = num_inference_timesteps
+        options = inference_options(checkpoint_path)
+        self.horizon = options["action_horizon"]
+        self.wire_norm = options["norm_key"] + "/" + options["end_effector_type"]
         configure_runtime()
         from ._reference.infer.infer_config import InferConfig
         from ._reference.infer.model_wrapper import WallxModelWrapper
@@ -77,11 +95,9 @@ class DualHeadEngine:
             checkpoint_path=str(Path(checkpoint_path).resolve()),
             model_device=device,
             robot_type=self.robot_type,
-            norm_key="ex_normal",
-            end_effector_type="gripper-G",
+            **options,
             robot_id=robot_id,
-            action_horizon=32,
-            num_inference_timesteps=10,
+            num_inference_timesteps=self.nfe,
             robot_action_start_ratio=0.0,
             robot_action_end_ratio=1.0,
             robot_action_interpolate_multiplier=1,
@@ -98,9 +114,11 @@ class DualHeadEngine:
         self.robot = robot_cls(self.config)
         self.calls = 0
         LOG.info(
-            "%s engine ready: %s, sync, horizon=32, nfe=10",
+            "%s engine ready: %s, sync, horizon=%d, nfe=%d",
             self.model_id,
             public_robot_type(self.robot_type),
+            self.horizon,
+            self.nfe,
         )
 
     @property
@@ -110,20 +128,20 @@ class DualHeadEngine:
             "api_schema": "internal",
             "default_ctrl_id": self.default_ctrl_id,
             "infer_type": "sync",
-            "action_horizon": 32,
-            "model_valid_rows": 31,
-            "serialized_horizon": 33,
+            "action_horizon": self.horizon,
+            "model_valid_rows": self.horizon - 1,
+            "serialized_horizon": self.horizon + 1,
             "anchor_rows": 1,
             "terminal_repeat_rows": 1,
             "action_dim": 26,
             "robot_type": public_robot_type(self.robot_type),
-            "norm_key": "ex_normal/gripper-G",
+            "norm_key": self.wire_norm,
             "image_wire_format": "base64",
             "use_history": False,
             "explicit_history_max_rows": 4,
             "rtc_enabled": False,
             "gripper_unit": "radians",
-            "num_inference_timesteps": 10,
+            "num_inference_timesteps": self.nfe,
         }
 
     def _prepare(self, request):
@@ -274,11 +292,6 @@ class DualHeadEngine:
 
     def infer(self, request):
         with self._lock:
-            changed = [k for k, v in SEMANTIC_ENV.items() if os.environ.get(k) != v]
-            if changed:
-                raise RuntimeError(
-                    f"Semantic environment changed after loading: {changed}"
-                )
             obs, instruction, kwargs = self._prepare(request)
             self.calls += 1
             start = time.perf_counter()
@@ -289,10 +302,12 @@ class DualHeadEngine:
             )
             from .wire import finalize
 
-            serialized = finalize(serialized, request, self.config.norm_key)
+            serialized = finalize(
+                serialized, request, self.config.norm_key, self.horizon
+            )
             serialized["model_valid_rows"] = int(output["valid_rows"][0])
             serialized["action_horizon"] = len(serialized["follow1_pos"])
-            serialized["native_horizon"] = 32
+            serialized["native_horizon"] = self.horizon
             serialized["pd_prediction"] = output["pd_prediction"]
             serialized["server_timing"] = {
                 "infer_ms": (time.perf_counter() - start) * 1000

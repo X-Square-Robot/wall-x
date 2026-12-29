@@ -249,7 +249,6 @@ def test_failure_never_publishes_partial_cache(tmp_path, config, monkeypatch):
 def test_launch_prepares_once_and_forwards_resume(tmp_path, config, monkeypatch):
     from wall_x.trainer.mot2612 import launch
 
-    monkeypatch.setattr(launch, "read_manifest", lambda root: {"format": 2})
     verified = []
     monkeypatch.setattr(launch, "verify_release", verified.append)
     from wall_x.trainer.dual_head.lerobot import training_recipe
@@ -388,7 +387,6 @@ def test_multinode_command(tmp_path, monkeypatch):
     monkeypatch.setattr(
         lerobot, "read_config", lambda *args: {"checkpoint_path": str(tmp_path)}
     )
-    monkeypatch.setattr(launch, "read_manifest", lambda root: {})
     monkeypatch.setattr(
         prep,
         "prepare",

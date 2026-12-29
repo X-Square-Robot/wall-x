@@ -48,14 +48,13 @@ def get_wallx_policy(
     if dual:
         if not serialize_actions:
             raise ValueError("WALL-OSS-1.0 requires serialized commands")
-        if model_config.model_device not in ("cuda", "cuda:0"):
-            raise ValueError("Use --cuda-id to select the GPU for WALL-OSS-1.0")
         defaults = ServerModelConfig()
         if model_config.robot_type == "turtle":
             raise ValueError("WALL-OSS-1.0 expects teletwin_desktop or quanta_x1_pro")
         allowed = {
             "checkpoint_path",
             "model_device",
+            "num_inference_timesteps",
             "control_mode",
             "response_profile",
             "selfcheck",
@@ -76,11 +75,12 @@ def get_wallx_policy(
 
         engine = MoT2612Engine(
             model_config.checkpoint_path,
-            "cuda:0",
+            model_config.model_device,
             model_config.robot_id,
             internal_robot_type(model_config.robot_type),
             model_config.response_profile,
             model_config.control_mode,
+            num_inference_timesteps=model_config.num_inference_timesteps,
         )
         if model_config.selfcheck:
             from wall_x.inference.mot2612.engine import run_selfcheck

@@ -39,11 +39,14 @@ def verified_training_step(step, norm):
         or not episodes
     ):
         raise ValueError("Training data manifest mismatch")
+    from .normalization import same_scales
+
     stats = step.parent / "pd_stats.json"
+    saved = json.loads(stats.read_text())
     if (
         sha256(stats) != contract["stats_sha256"]
-        or json.loads(stats.read_text()) != norm
-        or fingerprint(norm) != sig["normalizer_sha256"]
+        or not same_scales(saved, norm)
+        or fingerprint(saved) != sig["normalizer_sha256"]
         or sig["model_dt_sec"] != MODEL_DT_SEC
     ):
         raise ValueError("Training normalizer or timing mismatch")

@@ -22,6 +22,12 @@ _FORBIDDEN = re.compile(
 
 def _check_public_file(name, data):
     # Do not include a potentially sensitive match in CI output.
+    if (
+        name.startswith("wall_x/")
+        and name.endswith(".py")
+        and re.search(rb"(?i)(?<![a-f0-9])[a-f0-9]{64}(?![a-f0-9])", data)
+    ):
+        pytest.fail(f"Embedded SHA-256 in {name}", pytrace=False)
     if _FORBIDDEN.search(name.encode()) or _FORBIDDEN.search(data):
         pytest.fail(f"Disallowed release content in {name}", pytrace=False)
 
@@ -90,7 +96,6 @@ def test_distribution_contains_public_assets_only(tmp_path):
             "wall_x/robot_types.py",
             "wall_x/inference/routing.py",
             "wall_x/inference/mot2612/bundle.py",
-            "wall_x/trainer/mot2612/release.py",
             "wall_x/inference/mot2612/engine.py",
             "wall_x/inference/mot2612/form2.py",
             "wall_x/inference/mot2612/openloop.py",

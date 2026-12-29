@@ -16,6 +16,8 @@ Common options:
   --env X2ROBOT|LIBERO           Serving environment. Default: X2ROBOT.
   --cuda-id ID                   Sets CUDA_VISIBLE_DEVICES. Default: 0.
   --image-passing-mode MODE      base64 or numpy. Default: base64.
+  --num-inference-timesteps N   Denoising steps (default 10).
+  --model-device DEVICE          Model device (default cuda).
   --action-horizon N             Model action horizon. Default: 32.
   --robot-type TYPE              teletwin_desktop (default), quanta_x1_pro, or turtle (Wall-OSS-0.5 only).
   --raw-actions                  Alias for --no-serialize-actions.
@@ -63,6 +65,7 @@ ACTION_HORIZON="${ACTION_HORIZON:-32}"
 ROBOT_TYPE="${ROBOT_TYPE:-teletwin_desktop}"
 ROBOT_ACTION_INTERPOLATE_MULTIPLIER="${ROBOT_ACTION_INTERPOLATE_MULTIPLIER:-1}"
 ROBOT_ACTION_END_RATIO="${ROBOT_ACTION_END_RATIO:-1.0}"
+NFE=10
 MODEL_DEVICE="${MODEL_DEVICE:-cuda}"
 MAX_BATCH_SIZE="${MAX_BATCH_SIZE:-}"
 DEFAULT_PROMPT="${DEFAULT_PROMPT:-}"
@@ -167,12 +170,16 @@ while [[ $# -gt 0 ]]; do
             ROBOT_ACTION_END_RATIO="${1#*=}"
             shift
             ;;
+        --num-inference-timesteps) NFE="$2"; shift 2 ;;
+        --num-inference-timesteps=*) NFE="${1#*=}"; shift ;;
         --model-device)
-            MODEL_DEVICE="${2:?missing value for --model-device}"
+            NFE=10
+MODEL_DEVICE="${2:?missing value for --model-device}"
             shift 2
             ;;
         --model-device=*)
-            MODEL_DEVICE="${1#*=}"
+            NFE=10
+MODEL_DEVICE="${1#*=}"
             shift
             ;;
         --max-batch-size)
@@ -301,6 +308,7 @@ CMD+=(
     --model-config.robot-type "${ROBOT_TYPE}"
     --model-config.robot-action-interpolate-multiplier "${ROBOT_ACTION_INTERPOLATE_MULTIPLIER}"
     --model-config.robot-action-end-ratio "${ROBOT_ACTION_END_RATIO}"
+    --model-config.num-inference-timesteps "$NFE"
     --model-config.model-device "${MODEL_DEVICE}"
 )
 

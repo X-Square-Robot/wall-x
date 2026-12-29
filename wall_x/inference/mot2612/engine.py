@@ -6,7 +6,7 @@ from wall_x.inference.routing import is_mot2612_checkpoint
 from wall_x.robot_types import TELETWIN, internal_robot_type
 
 from . import form2, protocol
-from .bundle import MANIFEST_SHA256, MODEL_ID, identity, model_directory
+from .bundle import MODEL_ID, identity, model_directory
 
 
 class _ArmContext(DualHeadEngine):
@@ -28,6 +28,7 @@ class MoT2612Engine(DualHeadEngine):
         robot_type=TELETWIN,
         response_profile="x2robot_sync",
         control_mode="auto",
+        num_inference_timesteps=10,
     ):
         form2.check_mode(robot_type, control_mode)
         self.control_mode = control_mode
@@ -38,17 +39,32 @@ class MoT2612Engine(DualHeadEngine):
         if not is_mot2612_checkpoint(checkpoint_path):
             raise ValueError("Expected a complete WALL-OSS-1.0 directory")
         self.package_identity = identity(checkpoint_path)
-        super().__init__(checkpoint_path, device, robot_id)
+        self.model_id = self.package_identity["model_id"]
+        super().__init__(
+            checkpoint_path,
+            device,
+            robot_id,
+            num_inference_timesteps=num_inference_timesteps,
+        )
         if self.robot_type == "ex001" and self.control_mode != "full_body":
-            self._arms = _ArmContext(checkpoint_path, device, shared_engine=self)
+            self._arms = _ArmContext(
+                checkpoint_path,
+                device,
+                shared_engine=self,
+                num_inference_timesteps=self.nfe,
+            )
 
     @property
     def metadata(self):
         return {
             **super().metadata,
             "control_mode": self.control_mode,
-            **form2.metadata(self.robot_type, self.response_profile),
-            **getattr(self, "package_identity", {}),
+            **form2.metadata(
+                self.robot_type,
+                self.response_profile,
+                horizon=self.horizon,
+                package=getattr(self, "package_identity", None),
+            ),
         }
 
     def standard_response(self, request):
@@ -58,13 +74,18 @@ class MoT2612Engine(DualHeadEngine):
             body = form2.needs_body(request, self.robot_type, self.control_mode)
             context = self._arms if self.robot_type == "ex001" and not body else self
             obs = form2.to_internal(
-                request, context.robot, robot_type=context.robot_type
+                request,
+                context.robot,
+                robot_type=context.robot_type,
+                horizon=self.horizon,
+                nfe=self.nfe,
             )
             form2.decode_views(obs)
         return form2.response(
             request["embodiment"],
             DualHeadEngine.infer(context, obs),
             robot_type=context.robot_type,
+            horizon=self.horizon,
             return_body=request.get("return_body"),
         )
 
@@ -76,7 +97,9 @@ class MoT2612Engine(DualHeadEngine):
                     standard["actions"] = {
                         key: standard["actions"][key] for key in form2.ARMS
                     }
-                return form2.profiled_reply(standard, self.response_profile)
+                return form2.profiled_reply(
+                    standard, self.response_profile, self.horizon
+                )
         if self.robot_type == "ex001":
             raise ValueError("quanta_x1_pro expects public_v2 Form 2 observations")
         return super().infer(request)
@@ -86,8 +109,6 @@ def run_selfcheck(engine, fixture_path):
     return check_reference(
         engine,
         fixture_path,
-        model_id=MODEL_ID,
-        bundle_sha256=getattr(engine, "package_identity", {}).get(
-            "manifest_sha256", MANIFEST_SHA256
-        ),
+        model_id=engine.model_id,
+        bundle_sha256=engine.package_identity["manifest_sha256"],
     )
