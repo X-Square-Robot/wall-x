@@ -9,12 +9,14 @@ from wall_x.trainer.mot2612.tracking import options
 
 
 def check_capacity(data, cfg, workers):
-    # Each eligible anchor needs at least eight future frames.
+    from wall_x.trainer.dual_head.lerobot import sampling_options
+
+    reserve = min(sampling_options(cfg.get("sampling"))["horizons"])
     for split, ids, option, default in (
         ("train", data.train_ids, "gradient_accumulation_steps", 1),
         ("validation", data.val_ids, "eval_samples_per_rank", 16),
     ):
-        available = sum(data.episodes[i]["length"] - 8 for i in ids)
+        available = sum(max(0, data.episodes[i]["length"] - reserve) for i in ids)
         needed = workers * int(cfg.get(option, default))
         if split == "train":
             needed *= cfg.get("micro_batch_size", 1)
@@ -47,7 +49,7 @@ def prepare_shared(cfg, *, resume_from=None, max_steps=None):
         outputs = [None, None, None]
         if dist.get_rank() == 0:
             try:
-                data = prepare(cfg, automatic=True)
+                data = prepare(cfg, automatic=True, resume_from=resume_from)
                 check_capacity(data, cfg, dist.get_world_size())
                 outputs[:2] = [str(data.root.resolve()), data.fingerprint]
             except Exception as exc:
@@ -123,7 +125,7 @@ def main():
         args.config,
     ]
     if nodes == 1:
-        data = prepare(cfg, automatic=True)
+        data = prepare(cfg, automatic=True, resume_from=args.resume_from)
         try:
             check_capacity(data, cfg, workers)
         except ValueError as exc:

@@ -2,7 +2,9 @@
 
 import argparse
 import hashlib
+import platform
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from urllib.request import urlopen
@@ -33,7 +35,34 @@ def fetch(directory):
     return target
 
 
+def compatible():
+    """Only reuse the verified binary on the ABI it was built for."""
+    import torch
+
+    return (
+        sys.implementation.name == "cpython"
+        and sys.version_info[:2] == (3, 10)
+        and sys.platform == "linux"
+        and platform.machine() == "x86_64"
+        and torch.__version__ == "2.10.0+cu128"
+        and torch.version.cuda == "12.8"
+        and torch._C._GLIBCXX_USE_CXX11_ABI
+    )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    print(fetch(parser.parse_args().directory))
+    parser.add_argument(
+        "--compatible",
+        action="store_true",
+        help="Check binary compatibility without downloading",
+    )
+    parser.add_argument("directory", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.compatible:
+        sys.exit(0 if compatible() else 1)
+    if not args.directory:
+        parser.error("Specify the output directory")
+    if not compatible():
+        parser.error("Incompatible binary. Install causal-conv1d from PyPI or source.")
+    print(fetch(args.directory))

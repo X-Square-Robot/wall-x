@@ -8,41 +8,57 @@ case "${1:-}" in
   *) echo "Usage: bash scripts/install_gpu.sh {oss05|oss10|mot2612}" >&2; exit 2 ;;
 esac
 
-if [[ -z "${CUDA_HOME:-}" ]]; then
-  command -v nvcc >/dev/null || { echo "Set CUDA_HOME to a CUDA 12.8 toolkit." >&2; exit 1; }
+TORCH_VERSION="${TORCH_VERSION:-2.10.0+cu128}"
+TORCHVISION_VERSION="${TORCHVISION_VERSION:-0.25.0+cu128}"
+TORCHAUDIO_VERSION="${TORCHAUDIO_VERSION:-2.10.0+cu128}"
+TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu128}"
+CUDA_EXPECTED_VERSION="${CUDA_EXPECTED_VERSION:-12.8}"
+skip="${WALLX_SKIP_ENV_CHECK:-0}"
+if [[ -z "${CUDA_HOME:-}" ]] && command -v nvcc >/dev/null; then
   export CUDA_HOME="$(dirname "$(dirname "$(command -v nvcc)")")"
 fi
-export PATH="$CUDA_HOME/bin:$PATH"
-if ! "$CUDA_HOME/bin/nvcc" --version | grep -q 'release 12\.8,'; then
-  echo "Expected CUDA 12.8 nvcc in $CUDA_HOME/bin for the cu128 wheels." >&2
-  exit 1
+if [[ -n "${CUDA_HOME:-}" ]]; then export PATH="$CUDA_HOME/bin:$PATH"; fi
+if [[ "$skip" != 1 ]]; then
+  if ! nvcc --version | grep -Fq "release $CUDA_EXPECTED_VERSION,"; then
+    echo "Expected CUDA $CUDA_EXPECTED_VERSION nvcc. Set CUDA_HOME or CUDA_EXPECTED_VERSION." >&2
+    exit 1
+  fi
+  python -c 'import sys; sys.version_info[:2] == (3, 10) or sys.exit("Use Python 3.10 or set WALLX_SKIP_ENV_CHECK=1 for an untested environment.")'
 fi
-python -c 'import sys; sys.version_info[:2] == (3, 10) or sys.exit("Activate a fresh Python 3.10 environment.")'
-export MAX_JOBS="${MAX_JOBS:-4}"
+
 python -m pip install "setuptools==80.9.0" wheel "packaging>=24,<26" ninja psutil
-torch_packages=("torch==2.10.0+cu128" "torchvision==0.25.0+cu128")
-if [[ "$1" == oss05 ]]; then torch_packages+=("torchaudio==2.10.0+cu128"); fi
-python -m pip install --index-url https://download.pytorch.org/whl/cu128 "${torch_packages[@]}"
+torch_packages=("torch==$TORCH_VERSION" "torchvision==$TORCHVISION_VERSION")
+if [[ "$1" == oss05 ]]; then torch_packages+=("torchaudio==$TORCHAUDIO_VERSION"); fi
+python -m pip install --index-url "$TORCH_INDEX_URL" "${torch_packages[@]}"
+
+# Preserve overrides through pip's second resolver pass and nested -r files.
+tmp_wheels=$(mktemp -d)
+trap 'rm -rf -- "$tmp_wheels"' EXIT
+if [[ "$TORCH_VERSION" != 2.10.0+cu128 || "$TORCHVISION_VERSION" != 0.25.0+cu128 || "$TORCHAUDIO_VERSION" != 2.10.0+cu128 ]]; then
+  if [[ "$1" == oss05 ]]; then base=requirements.txt; else base=requirements-mot2612.txt; fi
+  grep -Ev '^(torch|torchvision|torchaudio)==' "$base" > "$tmp_wheels/$base"
+  printf '%s\n' "${torch_packages[@]}" >> "$tmp_wheels/$base"
+  cp "$requirements" "$tmp_wheels/"
+  requirements="$tmp_wheels/$requirements"
+fi
 
 # Conda toolkits put headers under targets/. CUDA library wheels ship their
 # headers separately. Include both for extensions that use ATen CUDA headers.
 site_dir=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
-for path in "$CUDA_HOME/targets/$(uname -m)-linux/include" "$site_dir"/nvidia/*/include; do
+for path in "${CUDA_HOME:-/usr/local/cuda}/targets/$(uname -m)-linux/include" "$site_dir"/nvidia/*/include; do
   if [[ -d "$path" ]]; then export CPATH="$path${CPATH:+:$CPATH}"; fi
 done
 if [[ -z "${TORCH_CUDA_ARCH_LIST:-}" ]]; then
   TORCH_CUDA_ARCH_LIST=$(python -c 'import torch; print(";".join(sorted({"%d.%d" % torch.cuda.get_device_capability(i) for i in range(torch.cuda.device_count())})))')
-  [[ -n "$TORCH_CUDA_ARCH_LIST" ]] || { echo "No visible GPU. Set TORCH_CUDA_ARCH_LIST for the deployment GPU." >&2; exit 1; }
+  [[ "$skip" == 1 || -n "$TORCH_CUDA_ARCH_LIST" ]] || { echo "No visible GPU. Set TORCH_CUDA_ARCH_LIST for the deployment GPU." >&2; exit 1; }
   export TORCH_CUDA_ARCH_LIST
 fi
 export FLASH_ATTN_CUDA_ARCHS="${FLASH_ATTN_CUDA_ARCHS:-${TORCH_CUDA_ARCH_LIST//./}}"
 # The upstream causal-conv1d release names the ABI in its download URL,
 # but its wheel metadata uses the plain version. Verify before renaming.
 if [[ "$1" != oss05 && -z "${PIP_NO_INDEX:-}" && "${WALLX_CAUSAL_SOURCE:-0}" != 1 ]] &&
-   python -c 'import platform, sys, torch; sys.exit(not (platform.machine() == "x86_64" and torch._C._GLIBCXX_USE_CXX11_ABI))' &&
+   python scripts/fetch_causal_wheel.py --compatible &&
    ! python -c 'import causal_conv1d' 2>/dev/null; then
-  tmp_wheels=$(mktemp -d)
-  trap 'rm -rf -- "$tmp_wheels"' EXIT
   python scripts/fetch_causal_wheel.py "$tmp_wheels"
   python -m pip install --no-build-isolation "$tmp_wheels/"*.whl
 fi

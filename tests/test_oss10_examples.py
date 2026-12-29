@@ -105,3 +105,18 @@ def test_example_lerobot_prepare(tmp_path, monkeypatch, robot):
             synthetic.SIZE,
             3,
         )
+
+
+def test_strict_pins_are_optional():
+    item = MoT2612Engine.__new__(MoT2612Engine)
+    item.package_identity = dict(
+        model_id="variant", manifest_sha256="3" * 64, checkpoint_step=19
+    )
+    meta = item.metadata
+    args = (meta, "teletwin_desktop", client.TELETWIN)
+    client.check_handshake(*args, strict=True)
+    client.check_handshake(*args, strict=True, manifest="3" * 64, expected_step=19)
+    with pytest.raises(ValueError, match="checkpoint_step"):
+        client.check_handshake(*args, strict=True, expected_step=18)
+    with pytest.raises(ValueError, match="manifest"):
+        client.check_handshake(*args, strict=True, manifest="1" * 64)

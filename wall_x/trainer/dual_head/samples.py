@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -10,6 +11,8 @@ from torch.utils.data import Dataset
 
 from wall_x.inference.dual_head._dataset.physical_dynamics.blocks import (
     PhysicalDynamicsBlockConfig,
+    sample_blocks,
+    sample_tau,
 )
 from wall_x.inference.dual_head._dataset.physical_dynamics.collate import (
     collate_physical_dynamics,
@@ -19,6 +22,7 @@ from wall_x.inference.dual_head._dataset.physical_dynamics.pipeline import (
 )
 
 from .data import CAMERAS, EX001_BODY_MASK
+from .lerobot import sampling_options
 
 CAMERA_VIEWS = dict(
     zip(CAMERAS, ("face_view", "left_wrist_view", "right_wrist_view"), strict=True)
@@ -28,25 +32,25 @@ CAMERA_VIEWS = dict(
 class DualArmDataset(Dataset, ABC):
     """Frame-uniform sampling over both sources; IDs are globally namespaced."""
 
-    def __init__(self, data, norm, vision, seed=20261208, split="train"):
+    def __init__(self, data, norm, vision, seed=42, split="train", sampling=None):
         self.data, self.norm, self.seed = data, norm, seed
         self.vision = vision
         self.epoch = 0
         self.ids = data.train_ids if split == "train" else data.val_ids
+        options = sampling_options(sampling)
         self.ends = np.cumsum(
-            [max(0, data.episodes[i]["length"] - 8) for i in self.ids]
+            [
+                max(0, data.episodes[i]["length"] - min(options["horizons"]))
+                for i in self.ids
+            ]
         )
         self.cfg = PhysicalDynamicsBlockConfig(
             n_b_blocks=1,
             n_aux_blocks=0,
-            horizons=(8, 16, 32),
-            hist_lens=(0, 2, 4),
-            hist_probs=(0.35, 0.25, 0.40),
-            # Use recorded identity on every synchronous block, including validation.
             ctrl_unknown_prob=0.0,
-            H_max=32,
-            L_max=4,
-            rtc_prob=0.0,
+            H_max=max(options["horizons"]),
+            L_max=max(options["hist_lens"]),
+            **options,
         )
 
     def __len__(self):
@@ -74,9 +78,7 @@ class DualArmDataset(Dataset, ABC):
         )
         cfg = self.cfg
         if layout:
-            from dataclasses import replace
-
-            horizon, history = layout
+            horizon, history = layout[:2]
             cfg = replace(
                 cfg,
                 horizons=(horizon,),
@@ -96,11 +98,18 @@ class DualArmDataset(Dataset, ABC):
             r_repr="master",
             master_rows="per_arm",
         )
+        rng = np.random.default_rng(self.seed + index + epoch * len(self))
+        fixed = None
+        if len(layout) == 3:
+            # All items in the microbatch share the RTC delay, pin and prefix
+            # layout, but each sample keeps an independent flow time.
+            tau = float(sample_tau(rng, cfg, 1)[0])
+            rng = np.random.default_rng([self.seed, epoch, layout[2], 2])
+            n_r = int(payload["r_ok"][cfg.L_max :].cumprod().sum())
+            specs = sample_blocks(rng, cfg, payload["n_hist"], payload["n_fut"], n_r)
+            fixed = [[replace(spec, tau=tau) for spec in specs]]
         pd = collate_physical_dynamics(
-            [payload],
-            self.norm,
-            cfg,
-            np.random.default_rng(self.seed + index + epoch * len(self)),
+            [payload], self.norm, cfg, rng, fixed_specs=fixed, specs_are_eval=False
         )
         if not pd["pd_block_task"].eq(1).all():
             raise AssertionError("Expected Task B with real master supervision")

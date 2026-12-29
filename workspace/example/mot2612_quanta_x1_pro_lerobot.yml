@@ -21,7 +21,13 @@ dataset:
   gripper_calibration: {enabled: false}
   cache:
     auto_prepare: true  # Defaults to .wallx-cache beside the run directory.
-seed: 20261208
+seed: 42
+sampling:
+  horizons: [8, 16, 32]
+  horizon_probs: [0.3333333333333333, 0.3333333333333333, 0.3333333333333333]
+  hist_lens: [0, 2, 4]
+  hist_probs: [0.35, 0.25, 0.40]
+  rtc_prob: 0.0
 train_fraction: 0.95
 num_training_steps: 10000
 warmup_steps: 200

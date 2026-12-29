@@ -53,7 +53,7 @@ class LayoutSampler(EpochSampler):
         anchors = np.arange(len(ds))
         episodes = np.searchsorted(ds.ends, anchors, side="right")
         frame = anchors - np.r_[0, ds.ends[:-1]][episodes]
-        remaining = ds.ends[episodes] - anchors + 7
+        remaining = ds.ends[episodes] - anchors + min(cfg.horizons) - 1
         dt = MODEL_DT_SEC * ds.data.fps
         h = np.asarray(cfg.horizons)
         cdf = np.cumsum(cfg.horizon_probs)
@@ -97,8 +97,11 @@ class LayoutSampler(EpochSampler):
     def __iter__(self):
         if self.plan is None:
             self.resume(self.epoch, 0)
-        for index, h, l_hist in self.plan[self.cursor :]:
-            yield self.epoch, int(index), int(h), int(l_hist)
+        for pos, (index, h, l_hist) in enumerate(self.plan[self.cursor :], self.cursor):
+            key = (self.epoch, int(index), int(h), int(l_hist))
+            if getattr(self.dataset.cfg, "rtc_prob", 0) > 0:
+                key += (int(self.plan[pos - pos % self.batch_size, 0]),)
+            yield key
 
 
 def _keep_samples(samples):

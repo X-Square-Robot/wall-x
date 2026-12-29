@@ -31,7 +31,9 @@ def evaluate(model, make_batch, dataset, config, output, step):
     try:
         model.eval()
         with torch.random.fork_rng(devices=[device]):
-            torch.manual_seed(int(config.get("seed", 20261208)) + rank)
+            torch.manual_seed(
+                int(config.get("seed", getattr(dataset, "seed", 42))) + rank
+            )
             for index in indices:
                 sample = dataset[int(index)]
                 batch = move_to_device(make_batch(sample), torch.device("cuda", device))
@@ -49,7 +51,7 @@ def evaluate(model, make_batch, dataset, config, output, step):
             "samples": int(losses[1].item()),
             "task": "B",
             "metric": "native_weighted_PD_x_prediction_loss",
-            "noise_seed": int(config.get("seed", 20261208)),
+            "noise_seed": int(config.get("seed", getattr(dataset, "seed", 42))),
         }
         if rank == 0:
             with (output / "validation.jsonl").open("a") as stream:

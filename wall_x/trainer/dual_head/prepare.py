@@ -203,7 +203,24 @@ def write_cache(cache, sources, conditions, signature, digest, stats):
     (cache / "_SUCCESS").write_text("complete\n")
 
 
-def prepare(config, *, automatic=False):
+def resume_statistics(resume_from, stats):
+    """Preserve the original cache key only for a matching, intact run snapshot."""
+    if not resume_from:
+        return stats
+    step = Path(resume_from)
+    path = step.parent / "pd_stats.json"
+    if not path.is_file():
+        return stats
+    from .normalization import same_scales
+
+    saved = json.loads(path.read_text())
+    contract = json.loads((step / "trainer.json").read_text())["contract"]
+    if not same_scales(stats, saved) or sha256(path) != contract["stats_sha256"]:
+        raise ValueError("Incompatible resume statistics")
+    return saved
+
+
+def prepare(config, *, automatic=False, resume_from=None):
     if "dataset_roots" not in config:
         config = normalize_config(config)
     roots = [str(Path(p).resolve()) for p in config["dataset_roots"]]
@@ -212,7 +229,11 @@ def prepare(config, *, automatic=False):
     fraction = float(config.get("train_fraction", 0.95))
     if not 0 < fraction < 1:
         raise ValueError("train_fraction must be between zero and one")
-    seed = int(config.get("seed", 20261208))
+    seed = int(config.get("seed", 42))
+    if resume_from and "seed" not in config:
+        previous = Path(resume_from).parent / "data_manifest.json"
+        if previous.is_file():
+            seed = int(json.loads(previous.read_text())["signature"]["seed"])
     robot = config.get("dataset", {}).get("embodiment", "desktop")
     if (
         robot == "ex001"
@@ -232,7 +253,9 @@ def prepare(config, *, automatic=False):
         train_ids = [s.signature["train_ids"] for s in sources]
         if fingerprint(train_ids) != conditioning["train_ids_sha256"]:
             raise ValueError("Training split differs from trajectory calibration")
-    stats = snapshot(load_normalizer(config["checkpoint_path"]))
+    stats = resume_statistics(
+        resume_from, snapshot(load_normalizer(config["checkpoint_path"]))
+    )
     signature = {
         "version": CACHE_VERSION,
         "sources": [s.signature for s in sources],

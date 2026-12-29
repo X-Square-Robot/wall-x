@@ -158,6 +158,13 @@ with the version in its metadata. If GitHub assets are unavailable, use
 For a public PyPI mirror, set `PIP_INDEX_URL` and verify downloaded packages
 against PyPI hashes. The Torch step uses its own index.
 
+The tested stack is the default. See [installation overrides](docs/CLUSTER.md#installation-overrides)
+for other toolchains. WALL-OSS-1.0 reads its identity and statistics from
+the model directory. Verify the download independently before use. You can
+start a new run from an exported package. Keep that same parent for export.
+See [sampling options](docs/MOT2612.md#sampling-options) for window choices
+and seed 42. Serving defaults to `--num-inference-timesteps 10`.
+
 For the dual-head model follow the [WALL-OSS-1.0 guide](docs/MOT2612.md)
 for the package layout, numerical check and local replay.
 

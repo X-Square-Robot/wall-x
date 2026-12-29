@@ -400,3 +400,47 @@ def test_weighted_batch_loss_and_gradient():
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(123)
         _fixed_head_comparison("cpu")
+
+
+def test_yaml_sampling_and_rtc_batches(tmp_path):
+    from wall_x.trainer.dual_head.lerobot import read_config, sampling_options
+    from wall_x.trainer.mot2612.loader import LayoutSampler
+
+    path = tmp_path / "train.yml"
+    path.write_text(
+        "seed: 123\nsampling: {horizons: [8,16], horizon_probs: [0,1], hist_lens: [0,2], hist_probs: [0.6,0.4], rtc_prob: 1.0}"
+    )
+    cfg = read_config(path)
+    ds = CompactDataset(
+        recording(0).data, IdentityNorm(), None, cfg["seed"], sampling=cfg["sampling"]
+    )
+    assert (ds.cfg.H_max, ds.cfg.L_max, ds.seed) == (16, 2, 123)
+    assert sampling_options()["hist_probs"] == (0.35, 0.25, 0.4)
+    sampler = LayoutSampler(ds, 123, 1, 4, num_replicas=1, rank=0)
+    indices = list(sampler)
+    batch = [ds[ix]["pd"] for ix in indices[:4]]
+    assert len({item["pd_block_tau"].item() for item in batch}) == 4
+    for item in batch:
+        assert item["pd_block_H"].item() == 16
+        assert torch.equal(item["pd_role"], batch[0]["pd_role"])
+    sampler.resume(0, 4)
+    assert list(sampler) == indices[4:]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"rtc_prob": True},
+        {"hist_lens": [5]},
+        {"hist_probs": [1]},
+        {"horizons": [16, 8]},
+        {"horizon_probs": [0.1, 0.2, 0.5]},
+        {"horizons": [33]},
+        {"rtc_prob": float("nan")},
+    ],
+)
+def test_bad_sampling_config(options):
+    from wall_x.trainer.dual_head.lerobot import normalize_config
+
+    with pytest.raises(ValueError, match="sampling"):
+        normalize_config({"sampling": options})

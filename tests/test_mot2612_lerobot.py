@@ -430,7 +430,7 @@ def _shared_worker(rank, root):
 
     from wall_x.trainer.mot2612.launch import prepare_shared
 
-    def build(cfg, automatic):
+    def build(cfg, automatic, resume_from=None):
         assert automatic and rank == 0
         with (root / "writer").open("x") as f:
             f.write(str(rank))

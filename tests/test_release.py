@@ -246,3 +246,36 @@ def test_oss10_and_mot2612_use_same_installer(tmp_path):
         "1 -m pip install --no-build-isolation -r requirements-oss05-training.txt"
         in commands("oss05")
     )
+
+
+def test_install_overrides_and_source_fallback(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "scripts/install_gpu.sh"
+    tool = tmp_path / "python"
+    tool.write_text(
+        """#!/bin/bash
+echo "$*"
+if [[ "$1" == scripts/fetch_causal_wheel.py ]]; then
+  [[ "$2" == --compatible ]] && exit 1
+  exit 2
+fi
+if [[ "$4" == --no-build-isolation && "$5" == -r ]]; then
+  cat "$(dirname "$6")"/requirements*.txt
+fi
+"""
+    )
+    tool.chmod(0o755)
+    env = dict(
+        PATH=f"{tmp_path}:/usr/bin:/bin",
+        WALLX_SKIP_ENV_CHECK="1",
+        TORCH_CUDA_ARCH_LIST="8.0",
+        TORCH_INDEX_URL="https://example.org/pytorch",
+        TORCH_VERSION="2.9.0",
+        TORCHVISION_VERSION="0.24.0",
+        TORCHAUDIO_VERSION="2.9.0",
+    )
+    output = subprocess.check_output(["bash", str(script), "oss10"], env=env, text=True)
+    assert "https://example.org/pytorch torch==2.9.0 torchvision==0.24.0" in output
+    assert "causal-conv1d==" in output and "torch==2.10.0" not in output
+    assert "torchaudio==2.9.0" in subprocess.check_output(
+        ["bash", str(script), "oss05"], env=env, text=True
+    )

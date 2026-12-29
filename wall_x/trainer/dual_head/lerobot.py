@@ -36,9 +36,62 @@ def read_config(path, checkpoint_path=None):
     return normalize_config(config)
 
 
+def sampling_options(options=None):
+    """Normalize the sampling distribution without rewriting a resume contract."""
+    options = {} if options is None else options
+    check_keys(
+        options,
+        {"horizons", "horizon_probs", "hist_lens", "hist_probs", "rtc_prob"},
+        "sampling",
+    )
+
+    def probability(p):
+        return isinstance(p, (int, float)) and not isinstance(p, bool) and 0 <= p <= 1
+
+    rtc = options.get("rtc_prob", 0.0)
+    if not probability(rtc):
+        raise ValueError("sampling.rtc_prob must be in [0, 1]")
+    result = dict(rtc_prob=rtc)
+    for lengths, probs, default, low, high in (
+        ("horizons", "horizon_probs", (8, 16, 32), 2, 32),
+        ("hist_lens", "hist_probs", (0, 2, 4), 0, 4),
+    ):
+        values = options.get(lengths, default)
+        if (
+            not isinstance(values, (list, tuple))
+            or not values
+            or any(
+                isinstance(n, bool) or not isinstance(n, int) or not low <= n <= high
+                for n in values
+            )
+            or sorted(set(values)) != list(values)
+        ):
+            raise ValueError(
+                f"sampling.{lengths} must increase strictly within [{low}, {high}]"
+            )
+        weights = options.get(probs)
+        if probs not in options:
+            weights = (
+                (0.35, 0.25, 0.40)
+                if lengths == "hist_lens" and tuple(values) == default
+                else (1 / len(values),) * len(values)
+            )
+        if (
+            not isinstance(weights, (list, tuple))
+            or len(weights) != len(values)
+            or not all(map(probability, weights))
+            or not np.isclose(sum(weights), 1, rtol=0, atol=1e-9)
+        ):
+            raise ValueError(f"sampling.{probs} must match {lengths} and sum to one")
+        active = [(v, w) for v, w in zip(values, weights) if w > 0]
+        result[lengths], result[probs] = map(tuple, zip(*active))
+    return result
+
+
 def normalize_config(config):
     """Resolve public options to the worker contract without changing the input."""
     cfg = dict(config)
+    sampling_options(cfg.get("sampling"))
     if not isinstance(cfg.get("cpu_offload", False), bool):
         raise ValueError("cpu_offload must be a boolean")
     for key in ("gradient_checkpointing", "foreach", "sync_each_micro_step"):

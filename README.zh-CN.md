@@ -28,6 +28,12 @@ Wall-OSS-0.5 默认禁止执行 FAST 动作分词器的自定义代码。如需�
 
 ## 环境安装
 
+下方命令默认使用已验证的环境。其他工具链可参考[安装参数](docs/CLUSTER.md#installation-overrides)。
+WALL-OSS-1.0 从模型目录读取版本信息和归一化统计量。加载前请从可信渠道核对清单摘要。
+可用已导出的微调包开始下一轮训练，导出时仍需指定这一轮使用的基座。
+新训练和开环回放的默认种子为 42，窗口分布可通过 [sampling 配置](docs/MOT2612.md#sampling-options) 调整。
+服务默认使用 `--num-inference-timesteps 10`，修改步数后需重新评估推理效果。
+
 请按[安装指南](README.md#environment-setup)为两个模型分别创建 Python 3.10 环境。安装前准备好 CUDA 12.8 工具链，在仓库根目录运行对应命令。脚本会安装训练和推理依赖，并检查 CUDA 扩展。
 
 ~~~bash

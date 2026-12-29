@@ -1224,7 +1224,7 @@ def parse_args() -> argparse.Namespace:
         help="Prepared teletwin_desktop or quanta_x1_pro LeRobot cache for WALL-OSS-1.0 Form 2 replay.",
     )
     parser.add_argument(
-        "--seed", type=int, default=20261221, help="Dual-arm flow noise seed."
+        "--seed", type=int, default=42, help="Dual-arm flow noise seed."
     )
     source.add_argument(
         "--dataset-root",

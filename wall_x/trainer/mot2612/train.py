@@ -133,7 +133,9 @@ def run(cfg, args, rank, local_rank, stack):
 
     configure_runtime()
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
-    seed = int(cfg.get("seed", 20261208))
+    data = PreparedEpisodes(cfg["data_cache"])
+    signature = data.manifest["signature"]
+    seed = int(cfg.get("seed", signature["seed"] if args.resume_from else 42))
     torch.manual_seed(seed)
     np.random.seed(seed)
     random.seed(seed)
@@ -147,10 +149,8 @@ def run(cfg, args, rank, local_rank, stack):
         )
     if int(cfg["num_training_steps"]) <= 0 or int(cfg.get("save_interval", 100)) <= 0:
         raise ValueError("num_training_steps and save_interval must be positive")
-    data = PreparedEpisodes(cfg["data_cache"])
     if args.expected_fingerprint and data.fingerprint != args.expected_fingerprint:
         raise ValueError("Cache changed after preparation")
-    signature = data.manifest["signature"]
     _, conditioning = load_conditions(cfg)
     if (
         [str(Path(p).resolve()) for p in cfg["dataset_roots"]]
@@ -175,6 +175,7 @@ def run(cfg, args, rank, local_rank, stack):
     from wall_x.inference.dual_head._reference.infer.model_wrapper import (
         WallxModelWrapper,
     )
+    from wall_x.inference.dual_head.engine import inference_options
 
     infer_cfg = InferConfig(
         checkpoint_path=cfg["checkpoint_path"],
@@ -184,7 +185,7 @@ def run(cfg, args, rank, local_rank, stack):
         end_effector_type=END_EFFECTOR,
         # Prompt identity only. Recording metadata drives controller and calibration.
         robot_id=cfg["prompt_robot_id"],
-        action_horizon=32,
+        action_horizon=inference_options(cfg["checkpoint_path"])["action_horizon"],
         robot_action_end_ratio=1.0,
     )
     vision = infer_cfg.data_config
@@ -195,8 +196,13 @@ def run(cfg, args, rank, local_rank, stack):
         raise ValueError(
             "Training resolution must match the checkpoint camera long edges"
         )
-    dataset = CompactDataset(data, norm, vision, seed)
-    validation = CompactDataset(data, norm, vision, seed, split="validation")
+    sampling = cfg.get("sampling")
+    dataset = CompactDataset(data, norm, vision, seed, sampling=sampling)
+    if dataset.cfg.H_max > infer_cfg.action_horizon:
+        raise ValueError("sampling.horizons exceeds the model action horizon")
+    validation = CompactDataset(
+        data, norm, vision, seed, split="validation", sampling=sampling
+    )
     accumulation = int(cfg.get("gradient_accumulation_steps", 1))
     if accumulation < 1:
         raise ValueError("gradient_accumulation_steps must be positive")

@@ -92,7 +92,11 @@ The two fixture directories each contain `manifest.json`, `requests.json` and
 `reference.npz`. Keep Hub metadata, caches and reports outside `model/`.
 A Hub root and its `model/` subdirectory are interchangeable as checkpoint
 arguments. The loader validates the manifest, exact inventory, file digests
-and tensor schema. Use only trusted downloads.
+and safetensors container. The model loader checks tensor compatibility.
+Verify the expected manifest digest independently. The client supports
+`--strict --expected-manifest-sha256 DIGEST --expected-step STEP` with
+values from a trusted source. Keep `--num-inference-timesteps 10` for the
+reference results.
 
 ## Numerical check and local replay
 
@@ -155,6 +159,12 @@ Check rotation conventions, units, follower gripper calibration and timestamp
 alignment. Keep the frozen model statistics. Resume from a complete DCP step
 and export an inference directory before serving. Synthetic examples exercise
 the pipeline only.
+
+A format-2 export can serve as the parent of a new fine-tune. Use that
+same parent with `--base` when exporting the new run. Training uses the
+package statistics and defaults to seed 42. The optional `sampling` section
+controls horizon and history distributions and training-only RTC prefixes.
+See the [sampling guide](https://github.com/X-Square-Robot/wall-x/blob/main/docs/MOT2612.md#sampling-options).
 
 For larger datasets start with `micro_batch_size: 4`, one accumulation step,
 four DataLoader workers per rank and gradient checkpointing enabled.

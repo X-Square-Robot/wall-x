@@ -71,8 +71,8 @@ def arm_scales(norm, cfg):
 
 
 class CompactDataset(DualArmDataset):
-    def __init__(self, data, norm, vision, seed, split="train"):
-        super().__init__(data, norm, vision, seed, split)
+    def __init__(self, data, norm, vision, seed, split="train", sampling=None):
+        super().__init__(data, norm, vision, seed, split, sampling)
         self.cfg.use_g_row = False
         self.cfg.compact_sr_tokens = True
         self.lo, self.span = arm_scales(norm, self.cfg)

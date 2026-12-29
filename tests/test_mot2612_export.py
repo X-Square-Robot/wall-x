@@ -180,3 +180,23 @@ def test_only_desktop_scopes_survive():
     for k, v in compact.items():
         assert torch.equal(v, ref[k])
         assert v.untyped_storage().nbytes() == v.numel() * v.element_size()
+
+
+def test_resume_keeps_legacy_snapshot_only_for_matching_scales(tmp_path):
+    from wall_x.trainer.dual_head.prepare import resume_statistics
+
+    step = tmp_path / "step_000001"
+    step.mkdir()
+    norm = dict(state={"scale": 1}, embodiment="ex_normal", end_effector="gripper-G")
+    legacy = dict(norm, version="legacy", sha256={"old": "stored"})
+    path = tmp_path / "pd_stats.json"
+    path.write_text(json.dumps(legacy))
+    (step / "trainer.json").write_text(
+        json.dumps({"contract": {"stats_sha256": sha256(path)}})
+    )
+    assert resume_statistics(step, norm) == legacy
+    with pytest.raises(ValueError, match="resume statistics"):
+        resume_statistics(step, dict(norm, state={"scale": 2}))
+    path.write_text(json.dumps(norm))
+    with pytest.raises(ValueError, match="resume statistics"):
+        resume_statistics(step, norm)

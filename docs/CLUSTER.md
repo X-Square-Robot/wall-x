@@ -172,3 +172,26 @@ processed 0.365 samples/s versus 0.154 for four single-sample microsteps.
 Compare global `samples_per_sec` divided by world size after warm-up on your
 own hosts. Compare `t_data` and `t_step` across configurations before adding
 more workers. See the [measurement conditions](MOT2612.md#batching-and-throughput).
+
+## Installation overrides
+
+The validated stack uses Python 3.10, CUDA 12.8 and PyTorch 2.10.0+cu128.
+The following Bash example makes the installer defaults explicit.
+
+~~~bash
+export TORCH_VERSION=2.10.0+cu128 TORCHVISION_VERSION=0.25.0+cu128
+export TORCHAUDIO_VERSION=2.10.0+cu128
+export TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+export CUDA_EXPECTED_VERSION=12.8
+bash scripts/install_gpu.sh oss10
+~~~
+
+Wall-OSS-0.5 also installs torchaudio. Match all version pins to the wheel
+index and toolkit. `WALLX_SKIP_ENV_CHECK=1` bypasses the Python, nvcc and
+visible GPU preflight checks. It leaves dependency resolution, wheel integrity
+checks and the final import tests enabled. Use `TORCH_CUDA_ARCH_LIST` when
+building without visible GPUs. Only the matching Linux x86-64 CPython 3.10,
+CUDA 12.8, Torch 2.10.0+cu128 C++11 ABI uses the verified causal-conv1d wheel.
+Other environments resolve causal-conv1d through pip and may need a compiler.
+Custom environments need their own compatibility and numerical checks.
+Keep the same [sampling configuration](MOT2612.md#sampling-options) on all ranks.
