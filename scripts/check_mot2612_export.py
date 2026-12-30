@@ -53,6 +53,12 @@ def replay(engine, requests):
             raise ValueError("Fixed sampling seed required")
         return capture_fixture(engine, requests)
     values = {}
+    if getattr(engine, "robot_type", None) == "libero_panda":
+        for i, request in enumerate(requests):
+            with capture(engine.wrapper, values, i):
+                out = engine.infer(request)
+            values[f"case{i}.right_ee"] = out["actions"]["right_ee"]
+        return values
     for i, request in enumerate(requests):
         block = request["cerebellum"]
         block.pop("ctrl_id", None)
@@ -96,6 +102,15 @@ def main():
     from wall_x.inference.mot2612.bundle import read_manifest
     from wall_x.inference.mot2612.engine import MoT2612Engine, run_selfcheck
 
+    if robot == "libero_panda":
+        from wall_x.inference.mot2612.panda import PandaEngine
+
+        engine_cls = PandaEngine
+        SCOPES = (robot, robot + "/gripper")
+        engine_options = {}
+    else:
+        engine_cls = MoT2612Engine
+        engine_options["robot_id"] = cfg["prompt_robot_id"]
     prefixes = tuple(f"model.action_processor.{key}." for key in NORMALIZERS)
     with safe_open(args.base / "model.safetensors", framework="pt") as base:
         expected_keys = {
@@ -107,12 +122,10 @@ def main():
         if set(package.keys()) != expected_keys:
             raise AssertionError("Exported model keys differ from expected projection")
     tensor_count = len(expected_keys)
-    reference = MoT2612Engine(
-        args.base, device, cfg["prompt_robot_id"], **engine_options
-    )
+    reference = engine_cls(args.base, device, **engine_options)
     golden = (
         run_selfcheck(reference, args.fixture)
-        if "finetune_step" not in read_manifest(args.base)
+        if robot != "libero_panda" and "finetune_step" not in read_manifest(args.base)
         else None
     )
     keys = restore(reference, args.step, args.package, tensor_count)
@@ -120,7 +133,7 @@ def main():
     del reference
     gc.collect()
     torch.cuda.empty_cache()
-    candidate = MoT2612Engine(args.package, device, **engine_options)
+    candidate = engine_cls(args.package, device, **engine_options)
     trainer = json.loads((args.step / "trainer.json").read_text())
     if candidate.metadata.get("finetune_step") != trainer["step"]:
         raise AssertionError("Exported training step differs")

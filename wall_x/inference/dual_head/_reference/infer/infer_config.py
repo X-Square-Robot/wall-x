@@ -90,6 +90,10 @@ def validate_robot_identity(
     External datasets derive embodiment metadata from their dataset name, so
     they neither default nor retain an internal X2 robot ID.
     """
+    if robot_type == "libero_panda":
+        if norm_key != robot_type or robot_id not in (None, robot_type):
+            raise ValueError("Invalid LIBERO scope or prompt ID")
+        return None
     if robot_type not in _NATIVE_ROBOTS:
         supported = ", ".join(sorted(_NATIVE_ROBOTS))
         raise ValueError(
@@ -226,7 +230,11 @@ class InferConfig:
         self.end_effector_type = end_effector_type
         self.normalizer_stats_path = normalizer_stats_path
         self.state_drop = bool(state_drop)
-        self.cam_names = list(cam_names)
+        self.cam_names = (
+            ["face_view", "right_wrist_view"]
+            if robot_type == "libero_panda"
+            else list(cam_names)
+        )
         self.robot_id = validate_robot_identity(
             self.robot_type, self.robot_id, self.norm_key
         )

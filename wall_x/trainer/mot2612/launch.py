@@ -12,6 +12,7 @@ def check_capacity(data, cfg, workers):
     from wall_x.trainer.dual_head.lerobot import sampling_options
 
     reserve = min(sampling_options(cfg.get("sampling"))["horizons"])
+    reserve += int(getattr(data, "robot_type", None) == "libero_panda")
     for split, ids, option, default in (
         ("train", data.train_ids, "gradient_accumulation_steps", 1),
         ("validation", data.val_ids, "eval_samples_per_rank", 16),

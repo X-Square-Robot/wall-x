@@ -104,7 +104,11 @@ class PreparedEpisodes:
         signature = self.manifest["signature"]
         mapping = signature.get("conditioning", {}).get("mapping", {})
         self.robot_type = internal_robot_type(mapping.get("embodiment", "desktop"))
-        expected_tail = {"desktop": "masked", "ex001": "ex001_state_v1"}
+        expected_tail = {
+            "libero_panda": "masked",
+            "desktop": "masked",
+            "ex001": "ex001_state_v1",
+        }
         if (
             self.robot_type not in expected_tail
             or signature.get("tail", "masked") != expected_tail[self.robot_type]
@@ -140,6 +144,8 @@ class PreparedEpisodes:
         ep = self.episodes[episode]
         fps = ep.get("source_fps", self.fps)
         frame = int(source_frame(aligned_frame, fps, ep.get("image_offset", 1)))
+        if self.robot_type == "libero_panda":
+            frame = aligned_frame
         stamp = info["start"] + frame / fps
         with av.open(info["path"]) as container:
             stream = container.streams.video[0]

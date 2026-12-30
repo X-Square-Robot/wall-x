@@ -158,6 +158,9 @@ def run(cfg, args, rank, local_rank, stack):
         raise ValueError("Cache changed after preparation")
     if not cfg.get("dataset_roots") and cfg.get("dataset", {}).get("repo_id"):
         cfg["dataset_roots"] = [s["root"] for s in signature["sources"]]
+    source_checkpoint = cfg["checkpoint_path"]
+    if data.robot_type == "libero_panda":
+        cfg["checkpoint_path"] = str(output / "libero_base")
     _, conditioning = load_conditions(cfg)
     if (
         [str(Path(p).resolve()) for p in cfg["dataset_roots"]]
@@ -165,7 +168,8 @@ def run(cfg, args, rank, local_rank, stack):
         or signature["seed"] != seed
         or signature["train_fraction"] != cfg.get("train_fraction", 0.95)
         or signature["conditioning"] != conditioning
-        or signature["model_dt_sec"] != MODEL_DT_SEC
+        or signature["model_dt_sec"]
+        != (0.05 if data.robot_type == "libero_panda" else MODEL_DT_SEC)
     ):
         raise ValueError(
             "Prepared data does not match the training config; run prepare"
@@ -299,7 +303,10 @@ def run(cfg, args, rank, local_rank, stack):
             json.dumps(data.manifest, indent=2) + "\n"
         )
         (output / "train_config.yml").write_text(
-            yaml.safe_dump(training_recipe(cfg), sort_keys=False)
+            yaml.safe_dump(
+                training_recipe(dict(cfg, checkpoint_path=source_checkpoint)),
+                sort_keys=False,
+            )
         )
 
     LOG.info(

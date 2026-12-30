@@ -110,6 +110,8 @@ class DualHeadEngine:
             self.config,
             shared_model=None if shared_engine is None else shared_engine.wrapper.model,
         )
+        if self.robot_type == "libero_panda":
+            return
         robot_cls = (
             EX001RobotPreprocessor
             if self.robot_type == "ex001"

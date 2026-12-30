@@ -77,3 +77,20 @@ def decode(state, target):
         ],
         -1,
     )
+
+
+def mask_payload(payload, norm):
+    """Apply the same control clock and active channels before train/serve collation."""
+    # The simulator has no left arm. Carry the same finite neutral transform as
+    # the cache under the inactive mask, including during inference.
+    payload["anchor"][0] = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0]
+    payload["G"][38] = 0.05
+    payload["G"][:10] = 0
+    payload["G_mask"][:10] = False
+    payload["G_n"] = np.where(payload["G_mask"], norm.normalize_G(payload["G"]), 0.0)
+    for k in ("r_dim_ok", "s_dim_ok"):
+        payload[k][:, :10] = False
+        payload[k][:, 20:] = False
+    for k in ("S", "R", "S_n", "R_n"):
+        payload[k][:, :10] = 0
+        payload[k][:, 20:] = 0

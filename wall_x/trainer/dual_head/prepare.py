@@ -71,6 +71,13 @@ def read_source(root, fraction, seed, data=None):
         raise ValueError("Each source needs nonempty train and validation splits")
     train = set(ids[:cut].tolist())
     files = sorted({file_path(info, m) for m in metadata.values()})
+    if layout and layout.panda and info["codebase_version"] == "v3.0":
+        # Re-sharded releases can retain stale data/file_index entries. Resolve
+        # actual parquet shards, retaining the full per-episode checks below.
+        files = [
+            p.relative_to(root).as_posix()
+            for p in sorted((root / "data").glob("*/*.parquet"))
+        ]
     signature = {
         "root": str(root),
         "info": info,
@@ -134,7 +141,7 @@ def read_episodes(source, instruction):
             seen.add(ep)
             meta = source.metadata[ep]
             if (
-                file_path(source.info, meta) != rel
+                (not (layout and layout.panda) and file_path(source.info, meta) != rel)
                 or count != int(meta["length"])
                 or not np.array_equal(frame_ids[rows], np.arange(count))
             ):
@@ -266,6 +273,10 @@ def prepare(config, *, automatic=False, resume_from=None):
         train_ids = [s.signature["train_ids"] for s in sources]
         if fingerprint(train_ids) != conditioning["train_ids_sha256"]:
             raise ValueError("Training split differs from trajectory calibration")
+    if robot == "libero_panda":
+        from wall_x.trainer.mot2612.panda import training_base
+
+        config = dict(config, checkpoint_path=training_base(config, sources))
     stats = resume_statistics(
         resume_from,
         snapshot(
@@ -286,7 +297,7 @@ def prepare(config, *, automatic=False, resume_from=None):
         "rotation": "row6d",
         "conditioning": conditioning,
         "observation_hz": 20,
-        "model_dt_sec": MODEL_DT_SEC,
+        "model_dt_sec": 0.05 if robot == "libero_panda" else MODEL_DT_SEC,
         "normalizer_sha256": fingerprint(stats),
         "tail": "ex001_state_v1" if robot == "ex001" else "masked",
         "seed": seed,

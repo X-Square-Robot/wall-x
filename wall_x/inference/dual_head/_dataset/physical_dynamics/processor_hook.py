@@ -575,6 +575,8 @@ class PhysicalDynamicsSampler:
                 episode_type,
                 end_effector_type,
             )
+        if norm is not None:
+            norm.asset_scope = key
         self._normalizers[key] = norm
         return norm
 

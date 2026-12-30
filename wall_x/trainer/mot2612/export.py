@@ -39,7 +39,9 @@ def export(base, step, out):
     base = model_directory(base)
     manifest = read_manifest(base)
     verify_release(base)
-    trainer, _, _ = verified_training_step(step, snapshot(load_normalizer(base)))
+    profile = manifest.get("embodiment")
+    normalizer = load_normalizer(base, profile) if profile else load_normalizer(base)
+    trainer, _, _ = verified_training_step(step, snapshot(normalizer))
 
     if trainer["contract"]["config"].get("base_manifest_sha256") != sha256(
         base / "mot.json"
@@ -58,7 +60,15 @@ def export(base, step, out):
             if name != WEIGHTS:
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(base / name, root / name)
-        write_desktop_weights(state, root, desktop_shapes(shapes))
+        write_desktop_weights(
+            state,
+            root,
+            (
+                shapes
+                if manifest.get("embodiment") == "libero_panda/gripper"
+                else desktop_shapes(shapes)
+            ),
+        )
         manifest["files"] = asset_hashes(root)
         manifest["finetune_step"] = trainer["step"]
         (root / "mot.json").write_bytes(encoded(manifest))

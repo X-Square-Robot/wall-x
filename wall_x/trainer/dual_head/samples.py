@@ -38,9 +38,17 @@ class DualArmDataset(Dataset, ABC):
         self.epoch = 0
         self.ids = data.train_ids if split == "train" else data.val_ids
         options = sampling_options(sampling)
+        # R[0] needs a previous command. Exclude the initial placeholder from
+        # all sampled windows, including any explicit history.
+        self.panda = getattr(data, "robot_type", None) == "libero_panda"
         self.ends = np.cumsum(
             [
-                max(0, data.episodes[i]["length"] - min(options["horizons"]))
+                max(
+                    0,
+                    data.episodes[i]["length"]
+                    - int(self.panda)
+                    - min(options["horizons"]),
+                )
                 for i in self.ids
             ]
         )
@@ -98,6 +106,10 @@ class DualArmDataset(Dataset, ABC):
             r_repr="master",
             master_rows="per_arm",
         )
+        if self.panda:
+            from wall_x.embodiments.libero import mask_payload
+
+            mask_payload(payload, self.norm)
         rng = np.random.default_rng(self.seed + index + epoch * len(self))
         fixed = None
         if len(layout) == 3:

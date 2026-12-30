@@ -142,7 +142,9 @@ class WallOSSPolicy:
         robot = public_robot_type(robot_type)
         profile = get_embodiment(robot if embodiment is None else embodiment)
         public_robot_type(profile.name)
-        if profile.robot_type != robot and robot != "teletwin_desktop":
+        if profile.robot_type != robot and (
+            robot != "teletwin_desktop" or profile.robot_type != "quanta_x1_pro"
+        ):
             raise ValueError("Incompatible embodiment and robot type")
         path, temporary = _checkpoint(
             pretrained_model_name_or_path, revision, local_files_only
@@ -161,7 +163,16 @@ class WallOSSPolicy:
         )
         if num_inference_timesteps is not None:
             cfg.num_inference_timesteps = num_inference_timesteps
-        engine = get_wallx_policy(cfg, image_passing_mode="numpy", dual=dual)
+        if robot == "libero_panda":
+            from wall_x.inference.mot2612.panda import PandaEngine
+
+            if not dual or control_mode != "auto" or response_profile != "x2robot_sync":
+                raise ValueError(
+                    "Expected a local LIBERO WALL-OSS-1.0 policy with default control settings"
+                )
+            engine = PandaEngine(path, device, cfg.num_inference_timesteps)
+        else:
+            engine = get_wallx_policy(cfg, image_passing_mode="numpy", dual=dual)
         policy = cls(engine, profile, robot, control_mode, dual)
         policy._snapshot = temporary
         return policy

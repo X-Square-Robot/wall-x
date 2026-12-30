@@ -177,10 +177,9 @@ def normalize_config(config):
     cfg["dataset_roots"] = roots or []
     profile = get_embodiment(robot)
     cfg.setdefault("prompt_robot_id", profile.default_robot_id)
-    if (
-        profile.body != "none"
-        and str(cfg["prompt_robot_id"]) != profile.default_robot_id
-    ):
+    if (profile.body != "none" or robot == "libero_panda") and str(
+        cfg["prompt_robot_id"]
+    ) != profile.default_robot_id:
         raise ValueError(
             f"{profile.robot_type} requires prompt_robot_id {profile.default_robot_id}"
         )
@@ -324,6 +323,39 @@ class Vector:
 class Layout:
     def __init__(self, info, data):
         profile = get_embodiment(data.get("embodiment", TELETWIN))
+        self.panda = profile.robot_type == "libero_panda"
+        if self.panda:
+            from types import SimpleNamespace
+
+            if any(
+                k in data
+                for k in (
+                    "state",
+                    "action",
+                    "alignment",
+                    "gripper_calibration",
+                    "controller",
+                )
+            ):
+                raise ValueError("LIBERO has fixed EE state and OSC action semantics")
+            self.state = SimpleNamespace(key="observation.state", width=8)
+            self.action = SimpleNamespace(key="action", width=7)
+            self.fps = float(info["fps"])
+            if self.fps not in (10, 20) or float(data.get("fps", self.fps)) != self.fps:
+                raise ValueError("Expected LIBERO video clock of 10 or 20 Hz")
+            self.offset = 0
+            self.instruction = data.get("instruction")
+            cameras = data.get("cameras", {})
+            check_keys(cameras, profile.views, "cameras")
+            self.cameras = {
+                "faceImg": cameras.get("front", "observation.images.image"),
+                "rightImg": cameras.get("right_wrist", "observation.images.image2"),
+            }
+            if len(set(self.cameras.values())) != 2 or any(
+                info["features"][k]["dtype"] != "video" for k in self.cameras.values()
+            ):
+                raise ValueError("Expected two distinct LIBERO videos")
+            return
         self.state = Vector(
             info,
             data.get("state", {}),
@@ -372,6 +404,10 @@ class Layout:
             np.diff(times), 1 / self.fps, atol=3e-4, rtol=0
         ):
             raise ValueError("Non-contiguous LeRobot timestamps")
+        if self.panda:
+            from wall_x.embodiments.libero import align
+
+            return align(states, actions)
         # action[i] represents the command at observation time i + offset.
         first = max(self.offset, 0)
         length = len(times) - abs(self.offset)

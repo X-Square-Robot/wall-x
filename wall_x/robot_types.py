@@ -10,7 +10,7 @@ PUBLIC_ROBOTS = (TELETWIN, QUANTA)
 def _released(name):
     profile = get_embodiment(name)
     if (
-        profile.robot_type not in PUBLIC_ROBOTS
+        profile.robot_type not in (*PUBLIC_ROBOTS, "libero_panda")
         or profile.name != get_embodiment(profile.robot_type).name
     ):
         raise ValueError(f"Unsupported robot type: {name}")

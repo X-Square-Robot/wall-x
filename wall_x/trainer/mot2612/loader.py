@@ -54,7 +54,7 @@ class LayoutSampler(EpochSampler):
         episodes = np.searchsorted(ds.ends, anchors, side="right")
         frame = anchors - np.r_[0, ds.ends[:-1]][episodes]
         remaining = ds.ends[episodes] - anchors + min(cfg.horizons) - 1
-        dt = MODEL_DT_SEC * ds.data.fps
+        dt = 1.0 if getattr(ds, "panda", False) else MODEL_DT_SEC * ds.data.fps
         h = np.asarray(cfg.horizons)
         cdf = np.cumsum(cfg.horizon_probs)
         allowed = np.searchsorted(h * dt, remaining, side="right")

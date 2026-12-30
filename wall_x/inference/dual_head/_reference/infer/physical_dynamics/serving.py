@@ -696,6 +696,10 @@ class PdServing:
             r_repr=self.hook.r_repr,
             master_rows=master_rows,
         )
+        if episode_type == "libero_panda":
+            from wall_x.embodiments.libero import mask_payload
+
+            mask_payload(payload, norm)
         ctx = (
             getattr(self, "control_context", None)
             if control_context is USE_SERVER_CONTEXT

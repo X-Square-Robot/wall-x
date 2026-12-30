@@ -47,7 +47,8 @@ def verified_training_step(step, norm):
         sha256(stats) != contract["stats_sha256"]
         or not same_scales(saved, norm)
         or fingerprint(saved) != sig["normalizer_sha256"]
-        or sig["model_dt_sec"] != MODEL_DT_SEC
+        or sig["model_dt_sec"]
+        != (0.05 if norm.get("embodiment") == "libero_panda" else MODEL_DT_SEC)
     ):
         raise ValueError("Training normalizer or timing mismatch")
     return trainer, episodes, sig

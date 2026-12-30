@@ -10,6 +10,8 @@ from wall_x.inference.dual_head._dataset.physical_dynamics.fetch import MODEL_DT
 from wall_x.trainer.dual_head.samples import CAMERA_VIEWS, DualArmDataset
 
 # Flange to fingertip, in meters, in the Gripper-G tool frame.
+# Robosuite Panda XML: fingertip midpoint relative to the OSC grip_site, in metres.
+PANDA_TCP = (0.0, 0.0, 0.0524 + 0.056 - 0.097)
 GRIPPER_G_TCP = (0.2141, 0.0, -0.0059)
 
 
@@ -78,18 +80,41 @@ class CompactDataset(DualArmDataset):
         self.lo, self.span = arm_scales(norm, self.cfg)
 
     def window(self, episode, frame):
+        if self.panda:
+            from wall_x.trainer.dual_head.data import to_arms
+
+            # Keep exact source ticks. Never interpolate binary R targets.
+            follow, master = self.data.arrays(episode)
+            a = frame + 1
+            start = max(1, a - self.cfg.L_max)
+            end = min(len(follow), a + self.cfg.H_max + 1)
+            return (
+                to_arms(follow[start:end], master[start:end]),
+                np.arange(end - start),
+                a - start,
+            )
         return model_window(self.data.arms(episode), frame, self.data.fps, self.cfg)
 
     def images(self, episode, frame):
         # The serving processor resizes the original RGB frames exactly once.
+        if self.panda:
+            return [
+                self.data.image(episode, frame + 1, key)
+                for key in ("faceImg", "rightImg")
+            ]
         return [self.data.image(episode, frame, key) for key in CAMERA_VIEWS]
 
     def __getitem__(self, index):
         sample = super().__getitem__(index)
+        if self.panda:
+            sample["panda"] = True
+            sample["frame"] += 1
         pd = sample["pd"]
         base = pd["pd_offset"].long() + self.cfg.L_max
         pd.update(
-            pd_v22_d_tcp=torch.tensor([GRIPPER_G_TCP], dtype=torch.float32),
+            pd_v22_d_tcp=torch.tensor(
+                [PANDA_TCP if self.panda else GRIPPER_G_TCP], dtype=torch.float32
+            ),
             pd_v22_arm_lo=self.lo[base],
             pd_v22_arm_span=self.span[base],
             pd_v22_r_is_pose=torch.tensor([True]),
@@ -118,7 +143,13 @@ def _example(sample, wrapper):
         state[0, 20:] = sample["body"]
         mask[0, 20:] = 1
         dof[20:] = EX001_BODY_MASK
-    obs = dict(zip(CAMERA_VIEWS.values(), sample["images"], strict=True))
+    views = CAMERA_VIEWS.values()
+    if sample.get("panda"):
+        mask[:, :10] = 0
+        state[:, :10] = 0
+        dof[:10] = 0
+        views = ("face_view", "right_wrist_view")
+    obs = dict(zip(views, sample["images"], strict=True))
     obs["robot_state_action_data"] = SimpleNamespace(
         agent_pos=state, agent_pos_mask=mask, dof_mask=dof
     )
