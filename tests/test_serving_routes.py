@@ -251,3 +251,15 @@ def test_standard_profile(dual):
 def test_acceleration_modes(dual, monkeypatch, mode):
     monkeypatch.setattr(engine, "MoT2612Engine", lambda *args, **kw: kw["accelerate"])
     assert serving.create_policy(parse(dual, "--accelerate", mode)) == mode
+
+
+def test_rtc_options(dual, monkeypatch):
+    monkeypatch.setattr(
+        engine,
+        "MoT2612Engine",
+        lambda *args, **kw: (kw["enable_rtc"], kw["max_inference_delay"]),
+    )
+    assert serving.create_policy(parse(dual)) == (False, 4)
+    assert serving.create_policy(
+        parse(dual, "--enable-rtc", "--max-inference-delay", "6")
+    ) == (True, 6)

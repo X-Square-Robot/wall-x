@@ -25,7 +25,12 @@ def check_handshake(
         task="B",
         robot_type=robot,
         infer_type="sync",
-        rtc_enabled=False,
+        rtc_enabled=(
+            meta.get("prefix_conditioning") == "full_row_pin"
+            and isinstance(meta.get("max_inference_delay"), int)
+            and not isinstance(meta["max_inference_delay"], bool)
+            and 1 <= meta["max_inference_delay"] <= 6
+        ),
         output_source="master",
         action_horizon=32,
         serialized_horizon=length,

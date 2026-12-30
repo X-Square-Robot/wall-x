@@ -133,6 +133,30 @@ def resolve_anti_windup_bounds(
     return max_pos, max_rot
 
 
+def absolute_follow(state, body, grip_repr):
+    """Decode S in the observation frame before storing a session plan."""
+    codec = import_dataset_pd_submodule("codec")
+    poses = np.zeros_like(body)
+    for start in (0, 10):
+        xyz = slice(start, start + 3)
+        rot = slice(start + 3, start + 9)
+        grip = start + 9
+        origin, valid = codec.row6d_to_R(state[rot])
+        if not bool(valid):
+            raise ValueError("Invalid observed rotation")
+        position, rotation, opening, valid = codec.master_absolute(
+            state[xyz], origin, state[grip], body[:, start : start + 10], grip_repr
+        )
+        if not valid.all():
+            raise ValueError("Invalid predicted follow rotation")
+        poses[:, xyz] = position
+        poses[:, rot] = codec.R_to_row6d(rotation)
+        poses[:, grip] = opening
+    poses[1:, 20:] = body[1:, 20:]
+    poses[0] = state
+    return poses
+
+
 class PdServing:
     """Serving builder & sampler wrapper for the Physical Dynamics Module."""
 

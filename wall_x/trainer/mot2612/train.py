@@ -39,7 +39,7 @@ from wall_x.trainer.dual_head.samples import CAMERA_VIEWS, move_to_device
 from wall_x.trainer.dual_head.validation import evaluate
 
 from .loader import EpochSampler, LayoutSampler, make_loader
-from .samples import CompactDataset, compact_batch
+from .samples import CompactDataset, compact_batch, row_pin_delay
 from .tracking import log_step, start_run
 
 LOG = logging.getLogger(__name__)
@@ -286,10 +286,13 @@ def run(cfg, args, rank, local_rank, stack):
         "stats_sha256": sha256(stats_path),
     }
     step = epoch = cursor = 0
+    trained_delay = 0
     if args.resume_from:
         step, epoch, cursor = load_checkpoint(
             model, optimizer, scheduler, args.resume_from, contract
         )
+        metadata = json.loads((Path(args.resume_from) / "trainer.json").read_text())
+        trained_delay = metadata.get("trained_max_inference_delay", 0)
         LOG.info("RESUME_OK step=%s epoch=%s cursor=%s", step, epoch, cursor)
     stop = min(total, args.max_steps) if args.max_steps else total
     if stop <= step:
@@ -350,6 +353,8 @@ def run(cfg, args, rank, local_rank, stack):
             breakdown.add(result)
             for item in sample if micro > 1 else [sample]:
                 source_counts[int(item["source"])] += 1
+                if dataset.cfg.rtc_prob > 0:
+                    trained_delay = max(trained_delay, row_pin_delay(item["pd"]))
             if micro > 1:
                 sample = sample[-1]
             cursor += micro
@@ -451,6 +456,12 @@ def run(cfg, args, rank, local_rank, stack):
             log_step(tracker, step, record, held_out)
 
             if step % int(cfg.get("save_interval", 100)) == 0 or step == stop:
+                if dataset.cfg.rtc_prob > 0:
+                    delay = torch.tensor(
+                        trained_delay, device=torch.device("cuda", local_rank)
+                    )
+                    dist.all_reduce(delay, op=dist.ReduceOp.MAX)
+                    trained_delay = int(delay.item())
                 path = save_checkpoint(
                     model,
                     optimizer,
@@ -461,6 +472,7 @@ def run(cfg, args, rank, local_rank, stack):
                     cursor,
                     contract,
                     wandb_run=run_info,
+                    trained_max_inference_delay=trained_delay,
                 )
                 LOG.info("CHECKPOINT_OK %s", path)
             data_time = 0.0

@@ -62,7 +62,12 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
         row_dt_s=form2.ROW_DT,
         action_horizon=form2.HORIZON,
         serialized_horizon=form2.wire_rows(meta.get("response_profile", "standard")),
-        rtc_enabled=False,
+        rtc_enabled=(
+            meta.get("prefix_conditioning") == "full_row_pin"
+            and isinstance(meta.get("max_inference_delay"), int)
+            and not isinstance(meta["max_inference_delay"], bool)
+            and 1 <= meta["max_inference_delay"] <= 6
+        ),
         gripper_unit="radians",
         anchor_rows=0,
         terminal_repeat_rows=form2.wire_rows(meta.get("response_profile", "standard"))

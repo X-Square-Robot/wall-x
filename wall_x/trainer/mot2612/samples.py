@@ -15,6 +15,14 @@ PANDA_TCP = (0.0, 0.0, 0.0524 + 0.056 - 0.097)
 GRIPPER_G_TCP = (0.2141, 0.0, -0.0059)
 
 
+def row_pin_delay(pd):
+    """Measure actual complete future S/R pins in this CPU training sample."""
+    from wall_x.inference.dual_head._dataset.physical_dynamics.blocks import PIN_ROW
+
+    delays = pd["pd_block_d"][pd["pd_block_pin"] == PIN_ROW]
+    return max(0, int(delays.max()) - 1) if delays.numel() else 0
+
+
 def model_window(arms, frame, fps, cfg):
     """Keep the observed image anchor exact. Never extrapolate at either end."""
     length = len(arms["left"]["pS"])

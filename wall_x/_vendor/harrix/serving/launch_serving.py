@@ -58,6 +58,8 @@ def get_wallx_policy(
             "control_mode",
             "response_profile",
             "accelerate",
+            "enable_rtc",
+            "max_inference_delay",
             "selfcheck",
             "robot_id",
             "robot_type",
@@ -83,6 +85,8 @@ def get_wallx_policy(
             model_config.control_mode,
             num_inference_timesteps=model_config.num_inference_timesteps,
             accelerate=model_config.accelerate,
+            enable_rtc=model_config.enable_rtc,
+            max_inference_delay=model_config.max_inference_delay,
         )
         if model_config.selfcheck:
             from wall_x.inference.mot2612.engine import run_selfcheck
@@ -90,6 +94,8 @@ def get_wallx_policy(
             run_selfcheck(engine, model_config.selfcheck)
         return engine
 
+    if model_config.enable_rtc or model_config.max_inference_delay != 4:
+        raise ValueError("Session RTC flags require WALL-OSS-1.0")
     if model_config.accelerate != "none":
         raise ValueError("--accelerate requires WALL-OSS-1.0")
     if model_config.control_mode != "auto":
@@ -166,6 +172,8 @@ class ServerModelConfig:
     prompt_template: str | None = None
     qwen25_prompt_template: str | None = None
     prompt_priority_order: str | None = None
+    enable_rtc: bool = False
+    max_inference_delay: int = 4
     accelerate: Literal["none", "cached", "cuda_graph"] = "none"
     control_mode: Literal["auto", "arms_only", "full_body"] = "auto"
     response_profile: Literal["x2robot_sync", "standard"] = "x2robot_sync"

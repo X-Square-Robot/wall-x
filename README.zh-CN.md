@@ -62,6 +62,10 @@ bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
   --selfcheck "$MODEL/fixtures/$ROBOT" --host 127.0.0.1 --port 43821
 ~~~
 
+[原生 RTC](docs/MOT2612.md#real-time-chunking) 默认关闭。服务端可加
+`--enable-rtc --max-inference-delay 4`，客户端需固定会话并回传已承诺执行的动作段。
+本次 A800 实测中，CUDA Graph 仍超过 4 步窗口。6 步窗口在本机测试中有余量，部署前需计入网络和控制端耗时。
+
 ## Python SDK
 
 在对应模型的环境中可直接调用推理引擎。准备三路同步 RGB 图像字典 `images`（`front`、`left_wrist`、`right_wrist`）和 Form 2 格式的 `state`，也可以用本地模型目录替换下方仓库名离线加载。

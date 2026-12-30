@@ -25,6 +25,8 @@ def identity(root):
     )
     if "finetune_step" in manifest:
         result["finetune_step"] = manifest["finetune_step"]
+    if "trained_max_inference_delay" in manifest:
+        result["trained_max_inference_delay"] = manifest["trained_max_inference_delay"]
     return result
 
 
@@ -83,6 +85,9 @@ def read_manifest(root: Path):
             or value < int(field == "finetune_step")
         ):
             raise ValueError(f"Invalid {field}")
+    delay = data.get("trained_max_inference_delay", 0)
+    if not isinstance(delay, int) or isinstance(delay, bool) or not 0 <= delay <= 6:
+        raise ValueError("Invalid trained_max_inference_delay")
     files = data.get("files")
     if not isinstance(files, dict) or "model.safetensors" not in files:
         raise ValueError("Missing model.safetensors in release manifest")

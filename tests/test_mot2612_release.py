@@ -153,6 +153,10 @@ def test_reexport_requires_direct_parent(tmp_path, monkeypatch):
     bundle.verify_release(child)
     assert bundle.identity(child)["finetune_step"] == 2
     assert bundle.identity(child)["checkpoint_step"] == 7
+    assert bundle.identity(child)["trained_max_inference_delay"] == 0
+    trainer["trained_max_inference_delay"] = 3
+    exporter.export(root, tmp_path, tmp_path / "with_rtc")
+    assert bundle.identity(tmp_path / "with_rtc")["trained_max_inference_delay"] == 3
 
 
 def test_custom_stat_paths_and_snapshot(tmp_path, monkeypatch):

@@ -800,6 +800,8 @@ class WallxModelWrapper:
         control_context=None,
         *,
         noise=None,
+        rtc_prefix=None,
+        return_plan=False,
     ):
 
         L = 0 if hist_follow is None else len(hist_follow)
@@ -819,6 +821,7 @@ class WallxModelWrapper:
             hist_cmd,
             ctrl_id=ctrl_id,
             control_context=control_context,
+            **(rtc_prefix or {}),
         )
         model_input["positional_masks"] = self.pd.training_positional_masks(
             model_input["input_ids"],
@@ -832,7 +835,18 @@ class WallxModelWrapper:
         )
         with torch.autocast("cuda", dtype=torch.bfloat16):
             model_output = self.pd.generate(
-                model_input, pd_tensors, init_noise, 26, self.config.action_horizon
+                model_input,
+                pd_tensors,
+                init_noise,
+                26,
+                self.config.action_horizon,
+                return_plan=return_plan,
+            )
+        if return_plan:
+            from .physical_dynamics.serving import absolute_follow
+
+            model_output["_pd_follow_abs"] = absolute_follow(
+                state, model_output.pop("_pd_follow_body")[0], self.pd.hook.grip_repr
             )
         if (
             getattr(

@@ -276,17 +276,33 @@ def _unwrap_serialized_euler_trajectories(
     return serialized
 
 
-def finalize(serialized, request, norm_key, horizon=32):
+def finalize(serialized, request, norm_key, horizon=32, *, committed=None):
     from ._reference.serving import v24_guards
+
+    d = 0 if committed is None else len(committed)
+
+    if d:
+        for i, key in enumerate(("follow1_pos", "follow2_pos")):
+            rows = serialized[key]
+            skip = int(len(rows) == horizon)
+            rows[: d - skip] = committed[skip:, 7 * i : 7 * i + 7].tolist()
 
     if not v24_guards.guards_bypassed():
         _guard_ex_origin_singularity(
-            serialized, norm_key=norm_key, expected_action_horizon=horizon
+            serialized,
+            norm_key=norm_key,
+            committed_d=d,
+            expected_action_horizon=horizon,
         )
-        _guard_generated_action_slew_rate(serialized, expected_action_horizon=horizon)
+        _guard_generated_action_slew_rate(
+            serialized, committed_d=d, expected_action_horizon=horizon
+        )
         _unwrap_serialized_euler_trajectories(serialized, request.get("state"))
         v24_guards.clamp_gripper_g_serialized(
-            serialized, norm_key="ex_normal/gripper-G", expected_action_horizon=horizon
+            serialized,
+            norm_key="ex_normal/gripper-G",
+            committed_d=d,
+            expected_action_horizon=horizon,
         )
     f1, f2 = (
         np.asarray(serialized[k], dtype=np.float32)

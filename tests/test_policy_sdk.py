@@ -111,3 +111,41 @@ def test_policy(tmp_path, monkeypatch, robot, dual, fmt):
         assert out.actions["left_ee"]["position"] == list(range(31))
     else:
         assert out.actions["follow1_pos"][0] == int(robot == "teletwin_desktop")
+
+
+def test_sdk_rtc_contract(tmp_path, monkeypatch):
+    def factory(cfg, **kwargs):
+        assert cfg.enable_rtc and cfg.max_inference_delay == 6
+        assert cfg.accelerate == "cached"
+
+        def infer(obs):
+            assert obs["use_rtc"] and obs["inference_delay"] == 2
+            assert (
+                obs["session_id"] == "session"
+                and obs["executed_trajectory"] == trajectory
+            )
+            return dict(
+                actions={}, valid_rows=31, row_dt_s=0.0337, output_source="master"
+            )
+
+        return SimpleNamespace(infer=infer, metadata={})
+
+    monkeypatch.setattr(
+        "wall_x.inference.routing.is_mot2612_checkpoint", lambda _: True
+    )
+    monkeypatch.setattr(
+        "wall_x._vendor.harrix.serving.launch_serving.get_wallx_policy", factory
+    )
+    policy = WallOSSPolicy.from_pretrained(
+        tmp_path, accelerate="cached", enable_rtc=True, max_inference_delay=6
+    )
+    trajectory = [[0.1] * 14] * 2
+    policy.predict(
+        "task",
+        {"front": b"image"},
+        {},
+        session_id="session",
+        use_rtc=True,
+        inference_delay=2,
+        executed_trajectory=trajectory,
+    )

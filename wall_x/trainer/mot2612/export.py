@@ -71,6 +71,10 @@ def export(base, step, out):
         )
         manifest["files"] = asset_hashes(root)
         manifest["finetune_step"] = trainer["step"]
+        # Older checkpoints carry no evidence of full-row RTC training.
+        manifest["trained_max_inference_delay"] = trainer.get(
+            "trained_max_inference_delay", 0
+        )
         (root / "mot.json").write_bytes(encoded(manifest))
         verify_public(root)
         root.rename(out)

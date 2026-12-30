@@ -87,6 +87,11 @@ benchmark, warm P50 fell from 895/912 ms to 276/280 ms (arms/body), and
 to 170/164 ms with `cuda_graph`. See [conditions](docs/MOT2612.md#inference-measurements).
 The default is `none`.
 
+Native [real-time chunking](docs/MOT2612.md#real-time-chunking) is opt-in.
+Use `--enable-rtc --max-inference-delay 4` with a compatible checkpoint and
+a client that returns the committed trajectory. The default remains synchronous.
+On the test A800, even CUDA Graph replay missed the four-row deadline.
+
 ### Network settings
 
 The service listens on `127.0.0.1:32195` by default.

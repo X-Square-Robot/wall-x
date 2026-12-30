@@ -47,6 +47,7 @@ def save_checkpoint(
     contract,
     *,
     wandb_run=None,
+    trained_max_inference_delay=0,
 ):
     rank = dist.get_rank()
     folder = output / f"step_{step:06d}"
@@ -72,6 +73,7 @@ def save_checkpoint(
                     "step": step,
                     "epoch": epoch,
                     "cursor": cursor,
+                    "trained_max_inference_delay": trained_max_inference_delay,
                     "sampler": sampler_contract(contract),
                     "contract": contract,
                     **({"wandb_run": wandb_run} if wandb_run else {}),

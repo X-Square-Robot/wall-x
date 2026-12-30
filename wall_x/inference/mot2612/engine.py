@@ -1,4 +1,4 @@
-"""MoT PD Clean synchronous inference on the shared dual-head runtime."""
+"""Task B inference with optional session-scoped physical prefixes."""
 
 from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head.engine import DualHeadEngine
@@ -6,7 +6,7 @@ from wall_x.inference.dual_head.selfcheck import run_selfcheck as check_referenc
 from wall_x.inference.routing import is_mot2612_checkpoint
 from wall_x.robot_types import TELETWIN, internal_robot_type
 
-from . import form2, protocol
+from . import form2, protocol, rtc
 from .bundle import MODEL_ID, identity, model_directory
 
 
@@ -17,6 +17,8 @@ class _ArmContext(DualHeadEngine):
 
 
 class MoT2612Engine(DualHeadEngine):
+    plans = None
+    trained_delay = 0
     control_mode = "auto"
     model_id = MODEL_ID
     response_profile = "x2robot_sync"
@@ -31,7 +33,18 @@ class MoT2612Engine(DualHeadEngine):
         control_mode="auto",
         num_inference_timesteps=10,
         accelerate="none",
+        enable_rtc=False,
+        max_inference_delay=4,
     ):
+        if (
+            not isinstance(enable_rtc, bool)
+            or isinstance(max_inference_delay, bool)
+            or not isinstance(max_inference_delay, int)
+            or not 1 <= max_inference_delay <= 6
+        ):
+            raise ValueError(
+                "Expected boolean enable_rtc and max_inference_delay in 1..6"
+            )
         if accelerate not in ("none", "cached", "cuda_graph"):
             raise ValueError("Unknown acceleration mode")
         self.accelerate = accelerate
@@ -51,6 +64,16 @@ class MoT2612Engine(DualHeadEngine):
             robot_id,
             num_inference_timesteps=num_inference_timesteps,
         )
+        if getattr(self, "pd_config", None) is not None:
+            self.trained_delay = rtc.trained_limit(
+                self.package_identity, self.pd_config, self.horizon
+            )
+        if enable_rtc:
+            if max_inference_delay > self.trained_delay:
+                raise ValueError(
+                    f"RTC delay exceeds checkpoint support ({self.trained_delay})"
+                )
+            self.plans = rtc.Plans(max_inference_delay)
         if accelerate != "none":
             from wall_x.model.physical_dynamics.cached import ActionDecoder
 
@@ -79,14 +102,36 @@ class MoT2612Engine(DualHeadEngine):
                 horizon=self.horizon,
                 package=getattr(self, "package_identity", None),
             ),
+            "rtc_enabled": self.plans is not None,
+            "max_inference_delay": self.plans.limit if self.plans else 0,
+            "trained_max_inference_delay": self.trained_delay,
+            "prefix_conditioning": "full_row_pin" if self.plans else "none",
+            "effective_delay": 0,
         }
 
+    def reset(self):
+        with self._lock:
+            if self.plans:
+                self.plans.entries.clear()
+
     def standard_response(self, request):
+        with self._lock:
+            return self._standard_response(request.copy())
+
+    def _standard_response(self, request):
         with protocol.validate(
             "invalid_request", "Invalid Form 2 request or unsupported fields"
         ):
             body = form2.needs_body(request, self.robot_type, self.control_mode)
             context = self._arms if self.profile.body != "none" and not body else self
+            embodiment = request.get("embodiment")
+            scope = (
+                embodiment.split("/")[0] if isinstance(embodiment, str) else None,
+                body,
+                request.get("instruction"),
+            )
+            prefix = self.plans.begin(request, scope) if self.plans else None
+            sid = request.get("session_id") if self.plans else None
             obs = form2.to_internal(
                 request,
                 context.robot,
@@ -95,13 +140,32 @@ class MoT2612Engine(DualHeadEngine):
                 nfe=self.nfe,
             )
             form2.decode_views(obs)
-        return form2.response(
+        opts = dict(prefix=prefix, return_plan=True) if sid else {}
+        output = DualHeadEngine.infer(context, obs, **opts)
+        reply = form2.response(
             request["embodiment"],
-            DualHeadEngine.infer(context, obs),
+            output,
             robot_type=context.robot_type,
             horizon=self.horizon,
             return_body=request.get("return_body"),
         )
+
+        if prefix is not None:
+            for key, rows in prefix.body.items():
+                if key in reply["actions"]:
+                    reply["actions"][key][: prefix.delay] = rows.tolist()
+        reply["rtc"].update(
+            enabled=prefix is not None,
+            rtc_enabled=self.plans is not None,
+            trained_max_delay=self.trained_delay,
+            trained_max_inference_delay=self.trained_delay,
+            max_inference_delay=self.plans.limit if self.plans else 0,
+            effective_delay=prefix.delay if prefix else 0,
+            prefix_conditioning="full_row_pin" if prefix else "none",
+        )
+        if sid:
+            self.plans.save(sid, scope, obs["state"], output["_follow"], reply, prefix)
+        return reply
 
     def infer(self, request):
         if protocol.public_request(request):

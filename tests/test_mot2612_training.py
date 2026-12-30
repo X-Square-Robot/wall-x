@@ -431,6 +431,9 @@ def test_yaml_sampling_and_rtc_batches(tmp_path):
     "options",
     [
         {"rtc_prob": True},
+        {"rtc_max_delay": 8},
+        {"rtc_max_delay": True},
+        {"row_pin_prob": -0.1},
         {"hist_lens": [5]},
         {"hist_probs": [1]},
         {"horizons": [16, 8]},
@@ -444,3 +447,29 @@ def test_bad_sampling_config(options):
 
     with pytest.raises(ValueError, match="sampling"):
         normalize_config({"sampling": options})
+
+
+def test_sampling_records_actual_full_rows():
+    from wall_x.inference.dual_head._dataset.physical_dynamics.blocks import ROLE_KNOWN
+    from wall_x.trainer.mot2612.samples import row_pin_delay
+
+    for pin in (0.0, 1.0):
+        ds = CompactDataset(
+            recording(0).data,
+            IdentityNorm(),
+            None,
+            seed=42,
+            sampling=dict(
+                rtc_prob=1.0, rtc_max_delay=7, row_pin_prob=pin, horizons=[8]
+            ),
+        )
+        seen = []
+        for epoch in range(32):
+            pd = ds[(epoch, 0)]["pd"]
+            d = int(pd["pd_block_d"].item())
+            seen.append(row_pin_delay(pd))
+            assert seen[-1] == (d - 1 if pin else 0)
+            if pin:
+                pinned = (pd["pd_offset"] > 0) & (pd["pd_offset"] < d)
+                assert (pd["pd_role"][pinned] == ROLE_KNOWN).all()
+        assert max(seen) == (6 if pin else 0)

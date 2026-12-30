@@ -42,7 +42,15 @@ def sampling_options(options=None):
     options = {} if options is None else options
     check_keys(
         options,
-        {"horizons", "horizon_probs", "hist_lens", "hist_probs", "rtc_prob"},
+        {
+            "horizons",
+            "horizon_probs",
+            "hist_lens",
+            "hist_probs",
+            "rtc_prob",
+            "rtc_max_delay",
+            "row_pin_prob",
+        },
         "sampling",
     )
 
@@ -52,7 +60,15 @@ def sampling_options(options=None):
     rtc = options.get("rtc_prob", 0.0)
     if not probability(rtc):
         raise ValueError("sampling.rtc_prob must be in [0, 1]")
-    result = dict(rtc_prob=rtc)
+    pin = options.get("row_pin_prob", 0.7)
+    delay = options.get("rtc_max_delay", 5)
+    if not probability(pin):
+        raise ValueError("sampling.row_pin_prob must be in [0, 1]")
+    if isinstance(delay, bool) or not isinstance(delay, int) or not 1 <= delay <= 7:
+        raise ValueError(
+            "sampling.rtc_max_delay must be an integer in [1, 7] including the anchor"
+        )
+    result = dict(rtc_prob=rtc, row_pin_prob=pin, rtc_max_delay=delay)
     for lengths, probs, default, low, high in (
         ("horizons", "horizon_probs", (8, 16, 32), 2, 32),
         ("hist_lens", "hist_probs", (0, 2, 4), 0, 4),

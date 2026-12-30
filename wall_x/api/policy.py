@@ -127,6 +127,8 @@ class WallOSSPolicy:
         device="cuda:0",
         num_inference_timesteps=None,
         accelerate="none",
+        enable_rtc=False,
+        max_inference_delay=4,
         revision=None,
         local_files_only=False,
         train_config_path=None,
@@ -160,6 +162,8 @@ class WallOSSPolicy:
             control_mode=control_mode,
             response_profile=response_profile,
             accelerate=accelerate,
+            enable_rtc=enable_rtc,
+            max_inference_delay=max_inference_delay,
             norm_key=norm_key,
             train_config_path=str(train_config_path) if train_config_path else None,
         )
@@ -168,6 +172,8 @@ class WallOSSPolicy:
         if robot == "libero_panda":
             from wall_x.inference.mot2612.panda import PandaEngine
 
+            if enable_rtc or max_inference_delay != 4:
+                raise ValueError("RTC is unavailable for Panda")
             if accelerate != "none":
                 raise ValueError("Panda does not support acceleration")
             if not dual or control_mode != "auto" or response_profile != "x2robot_sync":
@@ -195,6 +201,10 @@ class WallOSSPolicy:
         return_body=None,
         embodiment=None,
         seed=None,
+        session_id=None,
+        use_rtc=False,
+        inference_delay=0,
+        executed_trajectory=None,
     ) -> PolicyOutput:
         """Use RGB HWC uint8 / PIL or JPEG bytes, Base64 or a JPEG data URI.
 
@@ -206,6 +216,16 @@ class WallOSSPolicy:
 
         profile = self.profile if embodiment is None else get_embodiment(embodiment)
         frames = _images(images)
+        if (
+            session_id is not None
+            or use_rtc
+            or inference_delay
+            or executed_trajectory is not None
+        ):
+            if not self._dual or profile.internal_robot_type == "libero_panda":
+                raise ValueError("Session RTC requires a dual-arm WALL-OSS-1.0 profile")
+            if executed_trajectory is not None and not use_rtc:
+                raise ValueError("Set use_rtc=True with a committed trajectory")
         if self._dual:
             request = dict(
                 api_schema="public_v2",
@@ -213,6 +233,14 @@ class WallOSSPolicy:
                 instruction=instruction,
                 observation=dict(images=frames, state=state),
             )
+            if session_id is not None:
+                request["session_id"] = session_id
+            if use_rtc or inference_delay:
+                request.update(
+                    use_rtc=use_rtc,
+                    inference_delay=inference_delay,
+                    executed_trajectory=executed_trajectory,
+                )
             if history is not None:
                 request["history"] = history
             if return_body is not None:

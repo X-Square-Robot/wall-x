@@ -110,6 +110,7 @@ class DualHeadEngine:
             self.config,
             shared_model=None if shared_engine is None else shared_engine.wrapper.model,
         )
+        self.pd_config = getattr(getattr(self.wrapper, "pd", None), "cfg", None)
         if self.robot_type == "libero_panda":
             return
         robot_cls = (
@@ -296,12 +297,16 @@ class DualHeadEngine:
             ),
         )
 
-    def infer(self, request):
+    def infer(self, request, *, prefix=None, return_plan=False):
         with self._lock:
             obs, instruction, kwargs = self._prepare(request)
             self.calls += 1
             start = time.perf_counter()
             LOG.info("Inference request %d started", self.calls)
+            if return_plan:
+                kwargs["return_plan"] = True
+            if prefix is not None:
+                kwargs["rtc_prefix"] = prefix.conditioning(self.robot)
             output = self.wrapper.infer_flow_pd(obs, instruction, **kwargs)
             serialized = self.robot.get_serialized_actions(
                 output, robot_action_interpolate_multiplier=1
@@ -309,8 +314,14 @@ class DualHeadEngine:
             from .wire import finalize
 
             serialized = finalize(
-                serialized, request, self.config.norm_key, self.horizon
+                serialized,
+                request,
+                self.config.norm_key,
+                self.horizon,
+                committed=None if prefix is None else prefix.commands,
             )
+            if return_plan:
+                serialized["_follow"] = output["_pd_follow_abs"]
             serialized["model_valid_rows"] = int(output["valid_rows"][0])
             serialized["action_horizon"] = len(serialized["follow1_pos"])
             serialized["native_horizon"] = self.horizon
