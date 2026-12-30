@@ -266,3 +266,54 @@ def test_rtc_options(dual, monkeypatch):
     assert serving.create_policy(
         parse(dual, "--enable-rtc", "--max-inference-delay", "6")
     ) == (True, 6)
+
+
+@pytest.mark.parametrize("kind", ["step", "output"])
+def test_training_path_guidance(tmp_path, kind):
+    from wall_x import WallOSSPolicy
+
+    run = tmp_path / "training run"
+    step = run / "step_000042"
+    (step / "distributed").mkdir(parents=True)
+    (step / "trainer.json").touch()
+    (step / "_SUCCESS").touch()
+    (run / "train_config.yml").touch()
+    selected = step if kind == "step" else run
+    with pytest.raises(ValueError, match="training") as exc:
+        bundle.read_manifest(selected)
+    assert shlex.split(str(exc.value).splitlines()[-1]) == [
+        "python",
+        "-m",
+        "wall_x.trainer.mot2612.export",
+        "--step",
+        str(step),
+    ]
+    for package in (run / "final", run / "inference" / step.name):
+        package.mkdir(parents=True)
+        (package / "mot.json").touch()
+    for load in (
+        bundle.read_manifest,
+        is_mot2612_checkpoint,
+        lambda p: serving.create_policy(parse(p)),
+        lambda p: WallOSSPolicy.from_pretrained(
+            p, robot_type="libero_panda", local_files_only=True
+        ),
+    ):
+        with pytest.raises(ValueError, match="training") as exc:
+            load(selected)
+        message = str(exc.value)
+        assert str(run / "final") in message
+        assert str(run / "inference" / step.name) in message
+        assert "python -m wall_x.trainer.mot2612.export --step" in message
+    (run / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
+    assert not is_mot2612_checkpoint(run)
+
+
+def test_only_final_and_hub_precedence(tmp_path):
+    (tmp_path / "final").mkdir()
+    (tmp_path / "final/mot.json").touch()
+    with pytest.raises(ValueError, match="training output directory"):
+        bundle.model_directory(tmp_path)
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model/mot.json").touch()
+    assert bundle.model_directory(tmp_path) == tmp_path / "model"

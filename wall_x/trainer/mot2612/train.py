@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import logging
 import math
@@ -22,7 +23,11 @@ from torch.distributed.fsdp import CPUOffloadPolicy, MixedPrecisionPolicy, fully
 from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head._dataset.physical_dynamics.fetch import MODEL_DT_SEC
 from wall_x.inference.dual_head.bundle import sha256
-from wall_x.trainer.dual_head.checkpointing import load_checkpoint, save_checkpoint
+from wall_x.trainer.dual_head.checkpointing import (
+    load_checkpoint,
+    save_checkpoint,
+    training_config,
+)
 from wall_x.trainer.dual_head.conditions import load_conditions
 from wall_x.trainer.dual_head.data import (
     PreparedEpisodes,
@@ -38,6 +43,7 @@ from wall_x.trainer.dual_head.normalization import (
 from wall_x.trainer.dual_head.samples import CAMERA_VIEWS, move_to_device
 from wall_x.trainer.dual_head.validation import evaluate
 
+from .artifacts import after_save, export_final, save_group
 from .loader import EpochSampler, LayoutSampler, make_loader
 from .samples import CompactDataset, compact_batch, row_pin_delay
 from .tracking import log_step, start_run
@@ -124,13 +130,18 @@ def main():
                 cfg, resume_from=args.resume_from, max_steps=args.max_steps
             )
         with ExitStack() as stack:
-            run(cfg, args, rank, local_rank, stack)
+            last_step = run(cfg, args, rank, local_rank, stack)
     except BaseException:
         LOG.exception("Training failed before distributed cleanup")
         # Let torchrun terminate peers instead of hanging in collective cleanup.
         os._exit(1)
     else:
         dist.destroy_process_group()
+    if rank == 0 and cfg.get("auto_export_final", True):
+        # run() has returned and workers, logging and process groups are closed.
+        gc.collect()
+        torch.cuda.empty_cache()
+        export_final(last_step)
 
 
 def run(cfg, args, rank, local_rank, stack):
@@ -281,7 +292,7 @@ def run(cfg, args, rank, local_rank, stack):
 
     cfg["base_manifest_sha256"] = identity(cfg["checkpoint_path"])["manifest_sha256"]
     contract = {
-        "config": cfg,
+        "config": training_config(cfg),
         "data_fingerprint": data.fingerprint,
         "stats_sha256": sha256(stats_path),
     }
@@ -321,6 +332,7 @@ def run(cfg, args, rank, local_rank, stack):
     if step == 0:
         initial = evaluate(model, make_batch, validation, cfg, output, step)
         log_step(tracker, step, validation=initial)
+    group = save_group(cfg, stack)
     while step < stop:
         sampler.resume(epoch, cursor)
         source_counts = torch.zeros(
@@ -475,6 +487,7 @@ def run(cfg, args, rank, local_rank, stack):
                     trained_max_inference_delay=trained_delay,
                 )
                 LOG.info("CHECKPOINT_OK %s", path)
+                after_save(cfg, path, rank, group)
             data_time = 0.0
             timings.clear()
             begin = fetch_start = time.perf_counter()
@@ -484,6 +497,7 @@ def run(cfg, args, rank, local_rank, stack):
             epoch += 1
             cursor = 0
     LOG.info("TRAIN_COMPLETE step=%d", step)
+    return path
 
 
 if __name__ == "__main__":

@@ -210,6 +210,11 @@ use 0–1. See [frames, tool limits and checkpoint requirements](docs/MOT2612.md
 
 ## Training
 
+WALL-OSS-1.0 writes a standalone inference package to `<output_dir>/final/`
+by default. Use a completed `step_XXXXXX` to resume training. To export an
+earlier checkpoint run `python -m wall_x.trainer.mot2612.export --step /path/to/run/step_002000`.
+See [save, export and retention options](docs/MOT2612.md#export-and-verification).
+
 For **WALL-OSS-1.0**, follow [teletwin_desktop](docs/MOT2612.md#teletwin_desktop-fine-tuning) or [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
 
 For aligned 20 Hz dual-arm LeRobot recordings with the

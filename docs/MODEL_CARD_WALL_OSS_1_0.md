@@ -189,11 +189,14 @@ master commands as shown in `docs/MOT2612.md` in the
 [Wall-X 1.2.0 checkout](https://github.com/X-Square-Robot/wall-x).
 Check rotation conventions, units, follower gripper calibration and timestamp
 alignment. Keep the frozen model statistics. Resume from a complete DCP step
-and export an inference directory before serving. Synthetic examples exercise
-the pipeline only.
+and use an exported inference directory for serving. The v1.3 training
+launcher exports `<output_dir>/final/` on normal completion by default.
+To export an earlier step, run
+`python -m wall_x.trainer.mot2612.export --step /path/to/run/step_002000`.
+Synthetic examples exercise the pipeline only.
 
 A format-2 export can serve as the parent of a new fine-tune. Use that
-same parent with `--base` when exporting the new run. Training uses the
+same parent with `--base` if the recorded path changed. Training uses the
 package statistics and defaults to seed 42. The optional `sampling` section
 controls horizon and history distributions and RTC prefix sampling for training.
 See the [sampling guide](https://github.com/X-Square-Robot/wall-x/blob/main/docs/MOT2612.md#sampling-options).

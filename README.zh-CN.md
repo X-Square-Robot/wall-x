@@ -94,6 +94,13 @@ print(out.valid_rows, out.actions["left_ee"]["position"][0])
 
 ## 使用 LeRobot 训练
 
+WALL-OSS-1.0 正常训练结束后默认导出 `<output_dir>/final/`，可直接用于推理和评测。
+续训请使用完整的 `step_XXXXXX` 目录。若要导出其他步数，执行
+`python -m wall_x.trainer.mot2612.export --step /path/to/run/step_002000`，
+产物默认写入 `/path/to/run/inference/step_002000/`。可在训练 YAML 顶层设置
+`auto_export_final`、`export_every_save` 和 `keep_last_checkpoints`，
+详见[保存、导出与清理策略](docs/MOT2612.md#export-and-verification)。
+
 若双臂 LeRobot 数据已按 20 Hz 同步，且使用[默认列名与单位](docs/MOT2612.md#automatic-dataset-preparation)，将下面的内容保存为 `train.yml`，即可单卡启动。全局 rank 0 自动生成或复用 `<output_dir>/data_cache`。使用 Hugging Face 数据集时，可将 `root` 替换为 `repo_id: 组织名/数据集名`。
 
 ~~~yaml

@@ -65,15 +65,23 @@ using `metrics.jsonl` before estimating the job duration.
 
 ## Export and compare
 
-Set STEP to the completed checkpoint, for example `step_000002` after the
-smoke test. Use new output and fixture directories. The export uses the
-**fitted** base. The SDK only needs the final exported directory.
+For the last completed training run, set `PKG="$OUT/final"` and use it
+directly for evaluation after `FINAL_EXPORT_OK`. Keep the matching
+`step_XXXXXX` for resuming. For an earlier completed step, run
+`python -m wall_x.trainer.mot2612.export --step "$STEP"` and use
+`PKG="$OUT/inference/$(basename "$STEP")"`. Skip that export if
+`export_every_save: true` already published the step.
+The exporter reads the fitted base from the step. After relocating a run,
+pass `--base "$OUT/libero_base"` with the same fitted statistics.
+See [save and retention settings](MOT2612.md#export-and-verification).
+
+The following check assumes the final step is 20000. For the two-update
+smoke test, change STEP to `$OUT/step_000002`. Use a new fixture directory.
 
 ```bash
 STEP="$OUT/step_020000"
-PKG="$STEP-panda"
+PKG="$OUT/final"
 FIX="$STEP-fixtures"
-python -m wall_x.trainer.mot2612.export --base "$OUT/libero_base" --step "$STEP" --out "$PKG" &&
 python -m wall_x.trainer.mot2612.panda --step "$STEP" --fixture "$FIX" &&
 python scripts/check_mot2612_export.py --base "$OUT/libero_base" --step "$STEP" \
   --package "$PKG" --fixture "$FIX" --report "$STEP-parity.json"

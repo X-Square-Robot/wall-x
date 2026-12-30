@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import shlex
 from pathlib import Path
 
 from wall_x.inference.dual_head.bundle import sha256
@@ -30,6 +31,45 @@ def identity(root):
     return result
 
 
+def _training_hint(root):
+    """Explain common training paths before routing an unknown directory to 0.5."""
+    if (root / "trainer.json").is_file() and (root / "distributed").is_dir():
+        step, run = root, root.parent
+        message = f"{root} is an FSDP training checkpoint for resume, not a standalone inference package."
+    elif (root / "train_config.yml").is_file() or (root / "final/mot.json").is_file():
+        run = root
+        message = f"{root} is a training output directory. Pass an exported inference package."
+        step = max(
+            (
+                p
+                for p in run.iterdir()
+                if re.fullmatch(r"step_[0-9]{6,}", p.name)
+                and not p.is_symlink()
+                and (p / "_SUCCESS").is_file()
+                and (p / "trainer.json").is_file()
+                and (p / "distributed").is_dir()
+            ),
+            key=lambda p: int(p.name[5:]),
+            default=None,
+        )
+    else:
+        return
+    candidates = [run / "final"]
+    if step and not (run / "inference").is_symlink():
+        candidates.insert(0, run / "inference" / step.name)
+    for folder in candidates:
+        manifest = folder / "mot.json"
+        if not folder.is_symlink() and not manifest.is_symlink() and manifest.is_file():
+            message += f" Available package: {folder}."
+    if step:
+        message += (
+            f"\npython -m wall_x.trainer.mot2612.export --step {shlex.quote(str(step))}"
+        )
+    else:
+        message += " Export a completed step_XXXXXX with python -m wall_x.trainer.mot2612.export --step <step_path>."
+    raise ValueError(message)
+
+
 def model_directory(path):
     """Keep standalone checkpoints intact. Unwrap only a Hub model subdirectory."""
     root = Path(path)
@@ -40,6 +80,8 @@ def model_directory(path):
         return root
     child = nested / "mot.json"
     if not (child.exists() or child.is_symlink()):
+        if root.is_dir() and not root.is_symlink():
+            _training_hint(root)
         return root
     if root.is_symlink() or nested.is_symlink():
         raise ValueError("Cannot load a linked directory")

@@ -1,6 +1,10 @@
 """Export a completed Task B step as a standalone WALL-OSS-1.0 inference directory."""
 
 import argparse
+import ctypes
+import errno
+import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -33,12 +37,81 @@ def asset_hashes(root):
     }
 
 
-def export(base, step, out):
-    if out.exists() or out.is_symlink():
+def _recorded_base(step):
+    if not (step / "_SUCCESS").is_file():
+        raise ValueError(f"Incomplete training checkpoint: {step}")
+    trainer = json.loads((step / "trainer.json").read_text())
+    path = trainer["contract"]["config"].get("checkpoint_path")
+    if not path or not Path(path).is_dir():
+        raise ValueError(
+            f"Recorded checkpoint_path {path!r} is unavailable. "
+            "Pass --base with the relocated original model or fitted libero_base."
+        )
+    return Path(path)
+
+
+def _exchange(left, right):
+    """Swap two directories without a visibility gap where supported."""
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        return False
+    # AT_FDCWD and RENAME_EXCHANGE on Linux.
+    if rename(-100, os.fsencode(left), -100, os.fsencode(right), 2) == 0:
+        return True
+    error = ctypes.get_errno()
+    if error in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL):
+        return False
+    raise OSError(error, os.strerror(error), str(right))
+
+
+def _publish(root, out, overwrite):
+    if out.is_symlink() or (out.exists() and not overwrite):
         raise FileExistsError(out)
-    base = model_directory(base)
+    if not out.exists():
+        root.rename(out)
+        return
+    if not out.is_dir():
+        raise NotADirectoryError(out)
+    if _exchange(root, out):
+        return
+    # Filesystems without directory exchange need two renames. Keep the
+    # backup outside the staging tree in case even restoration fails.
+    backup = root.parent.with_name(root.parent.name + ".previous")
+    out.rename(backup)
+    try:
+        root.rename(out)
+    except BaseException:
+        backup.rename(out)
+        raise
+    shutil.rmtree(backup)
+
+
+def export(base=None, step=None, out=None, overwrite=False):
+    """Export an FSDP step. Explicit paths still support relocated runs."""
+    if step is None:
+        raise ValueError("Provide a training step directory")
+    step = Path(step)
+    out = Path(out) if out is not None else step.parent / "inference" / step.name
+    if out.is_symlink() or (out.exists() and not overwrite):
+        raise FileExistsError(out)
+    base = model_directory(_recorded_base(step) if base is None else base)
+    target = out.resolve()
+    if (
+        base.resolve().is_relative_to(target)
+        or target.is_relative_to(base.resolve())
+        or step.resolve().is_relative_to(target)
+        or (target.is_relative_to(step.resolve()) and (step / "trainer.json").exists())
+    ):
+        raise ValueError(
+            "Export destination must be separate from the base and training step"
+        )
     manifest = read_manifest(base)
-    verify_release(base)
+    try:
+        verify_release(base)
+    except PermissionError as exc:
+        raise PermissionError(
+            f"Cannot read {exc.filename}. Pass --base with a readable copy of the same base."
+        ) from exc
     profile = manifest.get("embodiment")
     normalizer = load_normalizer(base, profile) if profile else load_normalizer(base)
     trainer, _, _ = verified_training_step(step, snapshot(normalizer))
@@ -77,7 +150,7 @@ def export(base, step, out):
         )
         (root / "mot.json").write_bytes(encoded(manifest))
         verify_public(root)
-        root.rename(out)
+        _publish(root, out, overwrite)
     print(f"Exported WALL-OSS-1.0 fine-tuning step {trainer['step']} to {out}")
 
 
@@ -86,14 +159,22 @@ def main():
     parser.add_argument(
         "--base",
         "--checkpoint-path",
-        required=True,
         type=Path,
-        help="Base or fine-tuned Hub root or model directory",
+        help="Original Hub root or model directory (default: checkpoint_path in trainer.json)",
     )
-    for key in ("step", "out"):
-        parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument(
+        "--step", type=Path, required=True, help="Completed FSDP training step"
+    )
+    parser.add_argument(
+        "--out", type=Path, help="Destination (default: RUN/inference/STEP)"
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Replace an existing package after verification",
+    )
     args = parser.parse_args()
-    export(args.base, args.step, args.out)
+    export(**vars(args))
 
 
 if __name__ == "__main__":

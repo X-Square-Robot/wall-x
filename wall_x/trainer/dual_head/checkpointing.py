@@ -25,8 +25,16 @@ def sampler_contract(contract):
     )
 
 
+def training_config(config):
+    """Publication and disk retention have no effect on parameter updates."""
+    cfg = dict(config)
+    for key in ("auto_export_final", "export_every_save", "keep_last_checkpoints"):
+        cfg.pop(key, None)
+    return cfg
+
+
 def _resume_contract(contract):
-    cfg = dict(contract["config"])
+    cfg = training_config(contract["config"])
     cfg.pop("dataloader", None)
     if "dataset" in cfg:
         # A new cache root is safe only with the same fingerprint and stats

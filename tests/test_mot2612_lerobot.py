@@ -531,7 +531,8 @@ def test_layout_defaults_with_partial_mapping(views, monkeypatch):
     assert layout.offset == 0
 
 
-def test_train_direct_automatic_preparation(monkeypatch, tmp_path):
+@pytest.mark.parametrize("auto_export", [True, False])
+def test_train_direct_automatic_preparation(monkeypatch, tmp_path, auto_export):
     import sys
 
     from wall_x.trainer.mot2612 import launch, train
@@ -543,6 +544,7 @@ def test_train_direct_automatic_preparation(monkeypatch, tmp_path):
                 checkpoint_path=str(tmp_path),
                 dataset=dict(root="data"),
                 output_dir="run",
+                auto_export_final=auto_export,
             )
         )
     )
@@ -571,7 +573,12 @@ def test_train_direct_automatic_preparation(monkeypatch, tmp_path):
     def run(cfg, args, *rest):
         assert cfg["data_cache"] == "published"
         assert args.expected_fingerprint == "fingerprint"
+        return tmp_path / "step_000001"
 
+    exported = []
+    monkeypatch.setattr(train.torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(train, "export_final", exported.append)
     monkeypatch.setattr(train, "run", run)
     train.main()
+    assert exported == ([tmp_path / "step_000001"] if auto_export else [])
     assert calls == [["data"]] and groups[0]["world_size"] == 1

@@ -111,7 +111,18 @@ def normalize_config(config):
     sampling_options(cfg.get("sampling"))
     if not isinstance(cfg.get("cpu_offload", False), bool):
         raise ValueError("cpu_offload must be a boolean")
-    for key in ("gradient_checkpointing", "foreach", "sync_each_micro_step"):
+    keep = cfg.get("keep_last_checkpoints")
+    if keep is not None and (
+        isinstance(keep, bool) or not isinstance(keep, int) or keep < 1
+    ):
+        raise ValueError("keep_last_checkpoints must be a positive integer or null")
+    for key in (
+        "gradient_checkpointing",
+        "foreach",
+        "sync_each_micro_step",
+        "auto_export_final",
+        "export_every_save",
+    ):
         if key in cfg and not isinstance(cfg[key], bool):
             raise ValueError(f"{key} must be a boolean")
     micro = cfg.get("micro_batch_size", 1)
