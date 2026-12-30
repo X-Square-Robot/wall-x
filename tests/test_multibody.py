@@ -75,3 +75,21 @@ def test_bounds(name):
     frame["left_ee"]["gripper"] = upper + 0.001
     with pytest.raises(ValueError, match="Gripper"):
         form2._state(frame, profile=p)
+
+
+def test_control_table_checksum(tmp_path):
+    import hashlib
+
+    from wall_x.inference.dual_head._dataset.physical_dynamics.ctrl_params import (
+        check_table_sha256,
+    )
+
+    table = tmp_path / "table.json"
+    table.write_bytes(b"{}")
+    digest = hashlib.sha256(table.read_bytes()).hexdigest()
+    assert check_table_sha256(table, digest[:12].upper(), "ctrl") == digest
+    with pytest.raises(ValueError, match="12 to 64"):
+        check_table_sha256(table, digest[:11], "ctrl")
+    table.write_bytes(b"[]")
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        check_table_sha256(table, digest, "ctrl")

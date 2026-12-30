@@ -198,6 +198,16 @@ print(out.valid_rows, out.actions["left_ee"]["position"][0])
 See [the runnable SDK example](docs/MOT2612.md#python-sdk) for input shapes,
 physical units and the Wall-OSS-0.5 output convention.
 
+### Additional inference profiles
+
+The original package supports `teletwin_desktop/gripper-g` and `quanta_x1_pro/gripper-g`.
+With matching statistics, the SDK and Form 2 server also support
+`teletwin_desktop/gripper-h`, `quanta_x1_pro/gripper-h`, `quanta_x1/gripper-g`,
+`quanta_x1/gripper-h`, `desktop_agilex/gripper` and `desktop_yam/gripper`.
+Select `embodiment=` explicitly and check the handshake. G accepts 0–1.526 rad.
+H has 0–4.6 rad nominal travel and a 5.5 rad validation ceiling. AgileX and YAM
+use 0–1. See [frames, tool limits and checkpoint requirements](docs/MOT2612.md#embodiment-selection).
+
 ## Training
 
 For **WALL-OSS-1.0**, follow [teletwin_desktop](docs/MOT2612.md#teletwin_desktop-fine-tuning) or [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.

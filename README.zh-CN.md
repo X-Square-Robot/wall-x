@@ -82,6 +82,16 @@ print(out.valid_rows, out.actions["left_ee"]["position"][0])
 
 [完整示例](docs/MOT2612.md#python-sdk)说明了状态单位、历史输入和 Wall-OSS-0.5 的返回格式。
 
+### 扩展推理本体
+
+原版模型包支持 `teletwin_desktop/gripper-g` 和 `quanta_x1_pro/gripper-g`。
+加载含对应统计量的审核版模型包后，SDK 和 Form 2 服务还支持
+`teletwin_desktop/gripper-h`、`quanta_x1_pro/gripper-h`、`quanta_x1/gripper-g`、
+`quanta_x1/gripper-h`、`desktop_agilex/gripper` 和 `desktop_yam/gripper`。
+请显式指定 `embodiment` 并核对握手列表。G 接受 0–1.526 rad，H 标称行程为 0–4.6 rad，
+5.5 rad 仅用于协议校验与输出裁剪。AgileX 和 YAM 使用 0–1 归一化值。
+详见[坐标系、夹爪量程与模型包要求](docs/MOT2612.md#embodiment-selection)。
+
 ## 使用 LeRobot 训练
 
 若双臂 LeRobot 数据已按 20 Hz 同步，且使用[默认列名与单位](docs/MOT2612.md#automatic-dataset-preparation)，将下面的内容保存为 `train.yml`，即可单卡启动。全局 rank 0 自动生成或复用 `<output_dir>/data_cache`。使用 Hugging Face 数据集时，可将 `root` 替换为 `repo_id: 组织名/数据集名`。

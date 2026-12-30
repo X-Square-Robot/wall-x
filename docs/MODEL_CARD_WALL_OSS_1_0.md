@@ -29,7 +29,8 @@ Send a UTF-8 instruction, synchronized RGB images from the front and two wrist
 cameras (base64 JPEG or JPEG bytes), and physical observations in a
 `public_v2` Form 2 MessagePack request over WebSocket. Supply zero to four
 past follower states, oldest first. Matching command history is optional.
-Server-managed history and asynchronous RTC are unsupported.
+Send explicit history. The v1.2.0 release uses synchronous inference.
+The v1.3 framework adds optional plan caching for real-time chunking (RTC).
 
 | Mode | Embodiment | Required state | Predicted outputs |
 | --- | --- | --- | --- |
@@ -51,6 +52,37 @@ The default `x2robot_sync` profile sends 31 valid rows at 33.7 ms intervals.
 With `--response-profile standard` use **only the first 31** of 32 rows (`valid_rows`).
 The first command is at +33.7 ms and the last valid one at +1.0447 s. The
 additional standard row repeats the previous row. There is no observation anchor to discard.
+
+## Framework v1.3 options
+
+The table above describes this G-only package (0–1.526 rad). The additional
+profiles require matching checkpoint statistics. Check the handshake before use.
+The review package adds `teletwin_desktop/gripper-h`, `quanta_x1_pro/gripper-h`
+(including full body), `quanta_x1/gripper-g`, `quanta_x1/gripper-h`,
+`desktop_agilex/gripper` and `desktop_yam/gripper`. X1 uses arm observations.
+H travel is nominally 0–4.6 rad. Its 5.5 rad validation and clipping limit
+is not a safe motion target. AgileX and YAM use normalized 0–1 commands.
+YAM expects grasp-frame poses. These profiles have software parity tests
+only. Physical Franka integration requires separate registration and fine-tuning.
+
+~~~python
+from wall_x import WallOSSPolicy
+
+policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0", accelerate="cached")
+plan = policy.predict("Pick up the ball.", images, state)
+~~~
+
+In a separate A800 test, warm in-process P50 latency for arms / full body
+was 895.0 / 912.4 ms (`none`), 276.4 / 279.8 ms (`cached`) and
+170.2 / 163.5 ms (`cuda_graph`). Warm up each layout. To enable native RTC
+on a compatible model, pass `--enable-rtc --max-inference-delay 4` to the
+server. Reuse a unique `session_id` and send `use_rtc=true`, `inference_delay`
+and the committed suffix of the previous plan as `executed_trajectory`.
+Four rows did not cover P95 in this benchmark. Six covered local graph
+time only. Budget for network and controller latency separately.
+See the [inference guide](https://github.com/X-Square-Robot/wall-x/blob/main/docs/MOT2612.md)
+and [LIBERO simulation guide](https://github.com/X-Square-Robot/wall-x/blob/main/docs/LIBERO_OSS10.md)
+in the matching framework revision. LIBERO requires a separate Panda export.
 
 ## Download and verify
 
@@ -163,7 +195,7 @@ the pipeline only.
 A format-2 export can serve as the parent of a new fine-tune. Use that
 same parent with `--base` when exporting the new run. Training uses the
 package statistics and defaults to seed 42. The optional `sampling` section
-controls horizon and history distributions and training-only RTC prefixes.
+controls horizon and history distributions and RTC prefix sampling for training.
 See the [sampling guide](https://github.com/X-Square-Robot/wall-x/blob/main/docs/MOT2612.md#sampling-options).
 
 For larger datasets start with `micro_batch_size: 4`, one accumulation step,

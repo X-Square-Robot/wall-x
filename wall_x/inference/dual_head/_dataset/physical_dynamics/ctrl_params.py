@@ -9,6 +9,7 @@ looked up per (robot id, side, month[, embodiment]) in ``ctrl_param_table.json``
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -250,6 +251,26 @@ class CtrlParams:
         out["G_mask"] = gm
 
 
+def check_table_sha256(path: str, expected: Optional[str], what: str) -> str:
+    """Compute file sha256 and raise when ``expected`` is given and mismatches (>= 12 hex prefix allowed)."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    got = h.hexdigest()
+    if expected is not None and expected != "":
+        exp = str(expected).strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{12,64}", exp):
+            raise ValueError(
+                f"{what}: table_sha256 must contain 12 to 64 hex characters"
+            )
+        if not got.startswith(exp):
+            raise ValueError(
+                f"{what}: sha256 mismatch for {path}: expected {exp}, got {got}"
+            )
+    return got
+
+
 def parse_ctrl_params(cfg: Optional[Any]) -> Optional[CtrlParams]:
     if cfg is None or cfg is False:
         return None
@@ -265,10 +286,6 @@ def parse_ctrl_params(cfg: Optional[Any]) -> Optional[CtrlParams]:
     path = cfg.get("table")
     if not path:
         raise ValueError("ctrl_params.table is required when enabled")
-    from wall_x.inference.dual_head._dataset.processors.action.gripper_fixes import (
-        check_table_sha256,
-    )
-
     check_table_sha256(path, cfg.get("table_sha256"), "ctrl_params")
     with open(path) as f:
         table = json.load(f)
