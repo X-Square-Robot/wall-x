@@ -387,13 +387,9 @@ class WallxModelWrapper:
             self.config.normalizer_propri_path
         )
         self._resolve_norm_key()
-        if self.norm_key == "libero_panda":
-            if self.norm_dataset_key != "libero_panda/gripper":
-                raise ValueError("Expected dedicated LIBERO gripper statistics")
-        elif self.norm_dataset_key != "ex_normal/gripper-G":
-            raise ValueError(
-                "Only ex_normal/gripper-G is validated for desktop serving"
-            )
+        expected = make_norm_key(self.norm_key, self.config.end_effector_type)
+        if self.norm_dataset_key != expected:
+            raise ValueError("Expected exact action and state normalizer keys")
 
     @timer
     def construct_model_input(

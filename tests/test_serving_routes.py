@@ -204,12 +204,15 @@ def test_hub_routing_and_oss05_precedence(dual, monkeypatch):
     (root / "README.md").touch()
     assert is_mot2612_checkpoint(root)
     assert is_mot2612_checkpoint(inner)
-    monkeypatch.setattr(
-        engine.DualHeadEngine,
-        "__init__",
-        lambda self, path, *_, **kw: setattr(self, "selected", path),
-    )
-    assert serving.create_policy(parse(root)).selected == inner
+
+    def fake_init(self, path, *_, **kw):
+        self.selected = path
+        self.wrapper = object()
+
+    monkeypatch.setattr(engine.DualHeadEngine, "__init__", fake_init)
+    policy = serving.create_policy(parse(root))
+    assert policy.selected == inner
+    assert policy.supported == ()
     (root / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
     assert not is_mot2612_checkpoint(root)
     (root / "config.json").unlink()

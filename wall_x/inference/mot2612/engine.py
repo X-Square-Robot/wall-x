@@ -10,10 +10,44 @@ from . import form2, protocol, rtc
 from .bundle import MODEL_ID, identity, model_directory
 
 
-class _ArmContext(DualHeadEngine):
+class _SharedContext(DualHeadEngine):
     """Independent desktop prompt and processor, sharing the Quanta model and lock."""
 
     model_id = MODEL_ID
+
+    def __init__(self, *args, robot_type="desktop", **kwargs):
+        self.robot_type = robot_type
+        super().__init__(*args, **kwargs)
+
+
+def supported_profiles(wrapper, mobile):
+    """Require both tensor normalizers and explicit S/R statistics for each tool."""
+    from wall_x.inference.dual_head._reference.infer.model_wrapper import (
+        _normalizer_key_set,
+    )
+
+    if not hasattr(wrapper, "pd"):
+        return ()
+    keys = _normalizer_key_set(wrapper.normalizer_action) & _normalizer_key_set(
+        wrapper.normalizer_propri
+    )
+    hook = wrapper.pd.hook
+    result = []
+    for name in form2.PUBLIC_PROFILES:
+        profile = get_embodiment(name)
+        family, tool = profile.scope
+        if mobile and profile.body == "none":
+            continue
+        if "/".join(profile.scope) not in keys:
+            continue
+        if not all(
+            tool in (table or {}).get(family, {})
+            for table in (hook._stats, hook._m_stats)
+        ):
+            continue
+        if hook.normalizer_for(family, tool) is not None:
+            result.append(name)
+    return tuple(result)
 
 
 class MoT2612Engine(DualHeadEngine):
@@ -79,12 +113,44 @@ class MoT2612Engine(DualHeadEngine):
 
             self.wrapper.model._pd_decoder = ActionDecoder(accelerate == "cuda_graph")
         if self.profile.body != "none" and self.control_mode != "full_body":
-            self._arms = _ArmContext(
+            self._arms = _SharedContext(
                 checkpoint_path,
                 device,
                 shared_engine=self,
                 num_inference_timesteps=self.nfe,
             )
+
+        self._supported = supported_profiles(self.wrapper, self.profile.body != "none")
+        self.contexts = {}
+        self._checkpoint = checkpoint_path
+        self._device = device
+
+    @property
+    def supported(self):
+        if hasattr(self, "_supported"):
+            return self._supported
+        return (
+            (form2.QUANTA_GRIPPER,)
+            if self.profile.body != "none"
+            else form2.EMBODIMENTS
+        )
+
+    def _context(self, profile, body):
+        primary = self._arms if self.profile.body != "none" and not body else self
+        if profile.scope == self.profile.scope:
+            return primary
+        key = (profile.scope, body)
+        if key not in self.contexts:
+            ctx = _SharedContext(
+                self._checkpoint,
+                self._device,
+                robot_type=primary.robot_type,
+                shared_engine=self,
+                embodiment_profile=profile,
+                num_inference_timesteps=self.nfe,
+            )
+            self.contexts[key] = ctx
+        return self.contexts[key]
 
     @property
     def profile(self):
@@ -102,6 +168,18 @@ class MoT2612Engine(DualHeadEngine):
                 horizon=self.horizon,
                 package=getattr(self, "package_identity", None),
             ),
+            "embodiments": sorted(
+                self.supported, key=lambda name: name != self.profile.name
+            ),
+            "grippers": {
+                name: dict(
+                    unit=p.gripper_unit,
+                    validation=list(p.gripper_range),
+                    nominal=p.nominal_gripper_range,
+                )
+                for name in self.supported
+                for p in (get_embodiment(name),)
+            },
             "rtc_enabled": self.plans is not None,
             "max_inference_delay": self.plans.limit if self.plans else 0,
             "trained_max_inference_delay": self.trained_delay,
@@ -123,13 +201,14 @@ class MoT2612Engine(DualHeadEngine):
             "invalid_request", "Invalid Form 2 request or unsupported fields"
         ):
             body = form2.needs_body(request, self.robot_type, self.control_mode)
-            context = self._arms if self.profile.body != "none" and not body else self
-            embodiment = request.get("embodiment")
-            scope = (
-                embodiment.split("/")[0] if isinstance(embodiment, str) else None,
-                body,
-                request.get("instruction"),
-            )
+            profile = form2.requested_profile(request.get("embodiment"))
+            if profile.name not in self.supported:
+                raise protocol.RequestError(
+                    "unsupported_embodiment",
+                    "No matching normalization scope in this checkpoint",
+                )
+            context = self._context(profile, body)
+            scope = (profile.name, body, request.get("instruction"))
             prefix = self.plans.begin(request, scope) if self.plans else None
             sid = request.get("session_id") if self.plans else None
             obs = form2.to_internal(
@@ -138,6 +217,7 @@ class MoT2612Engine(DualHeadEngine):
                 robot_type=context.robot_type,
                 horizon=self.horizon,
                 nfe=self.nfe,
+                supported=self.supported,
             )
             form2.decode_views(obs)
         opts = dict(prefix=prefix, return_plan=True) if sid else {}

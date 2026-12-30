@@ -22,6 +22,10 @@ class EmbodimentProfile:
     valid_rows: int
     row_dt_s: float
     default_fps: float
+    nominal_gripper_range: tuple[float, float] | None = None
+    gripper_unit: str = "rad"
+    ctrl_id: int = 1
+    yam_grasp_frame: bool = False
 
     def __post_init__(self):
         for key in ("aliases", "views", "dof_mask", "gripper_range"):
@@ -29,6 +33,19 @@ class EmbodimentProfile:
             if not isinstance(value, (list, tuple)):
                 raise ValueError(f"Expected a sequence for {key}")
             object.__setattr__(self, key, tuple(value))
+        if (
+            self.gripper_unit not in ("rad", "normalized")
+            or not isinstance(self.ctrl_id, int)
+            or isinstance(self.ctrl_id, bool)
+            or self.ctrl_id not in (0, 1)
+            or not isinstance(self.yam_grasp_frame, bool)
+        ):
+            raise ValueError("Invalid tool unit, controller or frame mode")
+        if self.nominal_gripper_range is not None:
+            lo, hi = self.nominal_gripper_range
+            if not self.gripper_range[0] <= lo < hi <= self.gripper_range[1]:
+                raise ValueError("Nominal travel exceeds the validation envelope")
+            object.__setattr__(self, "nominal_gripper_range", (lo, hi))
         names = (self.name, *self.aliases)
         for text in (
             *names,

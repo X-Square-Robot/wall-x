@@ -17,4 +17,8 @@ CAM_NAME_MAPPING = {
 ROBOT_NAME_MAPPING = {"ex_normal": "EX001"}
 FREQ_MAPPING = {"ex_normal": 20}
 # A model prompt token, independent of the physical device serial number.
-X2ROBOT_ID_TO_NAME = {"14574": "X2 ex001_desktop", "10231": "X2 EX001"}
+X2ROBOT_ID_TO_NAME = {
+    "10000": "X2 FX001 Desktop",
+    "14574": "X2 ex001_desktop",
+    "10231": "X2 EX001",
+}

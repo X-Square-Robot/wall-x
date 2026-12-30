@@ -1,0 +1,16 @@
+name: quanta_x1/gripper-g
+aliases: [quanta_x1]
+internal_robot_type: desktop
+dataset_family: x2_normal
+end_effector: gripper-G
+default_robot_id: '10000'
+task: B
+output_source: master
+views: [front, left_wrist, right_wrist]
+arms: both
+body: none
+dof_mask: [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false, false]
+gripper_range: [0.0, 1.526]
+valid_rows: 31
+row_dt_s: 0.0337
+default_fps: 20

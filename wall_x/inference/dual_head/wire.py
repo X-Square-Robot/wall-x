@@ -300,7 +300,7 @@ def finalize(serialized, request, norm_key, horizon=32, *, committed=None):
         _unwrap_serialized_euler_trajectories(serialized, request.get("state"))
         v24_guards.clamp_gripper_g_serialized(
             serialized,
-            norm_key="ex_normal/gripper-G",
+            norm_key=norm_key,
             committed_d=d,
             expected_action_horizon=horizon,
         )
@@ -326,3 +326,20 @@ def finalize(serialized, request, norm_key, horizon=32, *, committed=None):
         arm[-1] = arm[-2]
     serialized["action_pred"] = np.concatenate([f1, f2], axis=-1)
     return serialized
+
+
+def yam_pose(pose, *, to_dataset=True):
+    """Translate grasp to dataset frame (metres, XYZ Euler), or invert it."""
+    a = np.asarray(pose, dtype=np.float64).copy()
+    roll, pitch, yaw = np.moveaxis(a[..., 3:6], -1, 0)
+    direction = 1.0 if to_dataset else -1.0
+    a[..., 0] += direction * (
+        -0.135
+        * (np.cos(yaw) * np.sin(pitch) * np.cos(roll) + np.sin(yaw) * np.sin(roll))
+    )
+    a[..., 1] += direction * (
+        -0.135
+        * (np.sin(yaw) * np.sin(pitch) * np.cos(roll) - np.cos(yaw) * np.sin(roll))
+    )
+    a[..., 2] += direction * (-0.0095 - 0.135 * (np.cos(pitch) * np.cos(roll)))
+    return a

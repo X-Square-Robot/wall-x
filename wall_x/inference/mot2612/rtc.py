@@ -10,7 +10,7 @@ from . import form2
 from .protocol import RequestError, validate
 
 
-def _commands(value):
+def _commands(value, profile=None):
     if isinstance(value, dict):
         columns = []
         for arm in form2.ARMS:
@@ -25,7 +25,16 @@ def _commands(value):
                 columns.append(col)
         return np.concatenate(columns, axis=1)
     if isinstance(value, list) and value and isinstance(value[0], dict):
-        rows = [form2._state(row) for row in value]
+        rows = [
+            form2._state(
+                row,
+                profile=(
+                    form2.requested_profile(profile) if profile else form2._ARMS_PROFILE
+                ),
+                wire=True,
+            )
+            for row in value
+        ]
         return np.stack([np.r_[r["follow1_pos"], r["follow2_pos"]] for r in rows])
     return form2._physical(value)
 
@@ -40,7 +49,7 @@ class Prefix:
     def delay(self):
         return len(self.commands) - 1
 
-    def conditioning(self, robot):
+    def conditioning(self, robot, *, yam=False):
         from wall_x.inference.dual_head._dataset.physical_dynamics.blocks import PIN_ROW
 
         poses = []
@@ -48,6 +57,10 @@ class Prefix:
             frame = dict(
                 follow1_pos=row[:7].astype(float), follow2_pos=row[7:].astype(float)
             )
+            if yam:
+                from wall_x.inference.dual_head.wire import yam_pose
+
+                frame = {k: yam_pose(v) for k, v in frame.items()}
             state = robot.state_to_robot_state_action_data(frame)
             poses.append(np.asarray(state.agent_pos, dtype=float).reshape(26))
         return dict(
@@ -72,7 +85,7 @@ class Plan:
         ):
             if isinstance(value, list) and len(value) > len(self.commands):
                 raise ValueError("Trajectory exceeds the action horizon")
-            rows = _commands(value)
+            rows = _commands(value, self.scope[0])
             if (
                 rows.ndim != 2
                 or rows.shape[1] != 14

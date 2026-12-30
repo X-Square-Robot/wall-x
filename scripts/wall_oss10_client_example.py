@@ -9,6 +9,16 @@ import re
 
 QUANTA = "quanta_x1_pro/gripper-g"
 TELETWIN = "teletwin_desktop/gripper-g"
+MOBILE = (QUANTA, "quanta_x1_pro/gripper-h")
+TOOLS = (
+    TELETWIN,
+    *MOBILE,
+    "teletwin_desktop/gripper-h",
+    "quanta_x1/gripper-g",
+    "quanta_x1/gripper-h",
+    "desktop_agilex/gripper",
+    "desktop_yam/gripper",
+)
 ARMS = ("left_ee", "right_ee")
 
 
@@ -51,7 +61,7 @@ def check_handshake(
         if meta.get(key) != value:
             raise ValueError(f"Unexpected server {key}: {meta.get(key)!r}")
     if embodiment not in meta.get("embodiments", []) or (
-        robot == "quanta_x1_pro" and embodiment != QUANTA
+        robot == "quanta_x1_pro" and embodiment not in MOBILE
     ):
         raise ValueError("Incompatible embodiment")
     digest = meta.get("manifest_sha256")
@@ -153,11 +163,16 @@ def parse_reply(reply, robot, embodiment, history, *, metadata=None):
             raise ValueError(f"Invalid shape, values or padding for {key}")
         return v[:count]
 
+    limit = (
+        5.5
+        if embodiment.endswith("-h")
+        else 1.526 if embodiment.endswith("-g") else 1.0
+    )
     result = {}
     for arm in ARMS:
         cmd = actions[arm]
         grip = rows(cmd, "gripper", 1)
-        if np.any((grip < 0) | (grip > 1.526)):
+        if np.any((grip < 0) | (grip > limit)):
             raise ValueError("Gripper out of range")
         result[arm] = np.column_stack(
             (rows(cmd, "position", 3), rows(cmd, "rotation_rpy", 3), grip)
@@ -185,7 +200,7 @@ def main():
     )
     parser.add_argument(
         "--embodiment",
-        choices=(TELETWIN, QUANTA),
+        choices=TOOLS,
         help="Default: the selected robot type with /gripper-g.",
     )
     parser.add_argument(
@@ -217,8 +232,8 @@ def main():
     args = parser.parse_args()
     if args.embodiment is None:
         args.embodiment = TELETWIN if args.robot_type == "teletwin_desktop" else QUANTA
-    if args.robot_type == "quanta_x1_pro" and args.embodiment != QUANTA:
-        parser.error("quanta_x1_pro requires " + QUANTA)
+    if args.robot_type == "quanta_x1_pro" and args.embodiment not in MOBILE:
+        parser.error("Full body requires a Quanta X1 Pro gripper")
     import msgpack
     from websockets.sync.client import connect
 

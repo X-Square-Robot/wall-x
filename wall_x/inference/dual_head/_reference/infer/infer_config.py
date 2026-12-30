@@ -18,6 +18,7 @@ _ROBOT_CONTEXT = {
         prompt,
     )
     for profile, label, prompt in (
+        (get_embodiment("quanta_x1"), "X2 FX001 Desktop", "FX001_DESKTOP"),
         (get_embodiment(QUANTA), "X2 EX001", "EX001"),
         (get_embodiment(TELETWIN), "X2 ex001_desktop", "DESKTOP"),
     )

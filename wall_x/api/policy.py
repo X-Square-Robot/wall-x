@@ -139,25 +139,35 @@ class WallOSSPolicy:
             get_wallx_policy,
         )
         from wall_x.embodiments import get_embodiment
+        from wall_x.inference.mot2612.form2 import PUBLIC_PROFILES
         from wall_x.inference.routing import is_mot2612_checkpoint
         from wall_x.robot_types import public_robot_type
 
-        robot = public_robot_type(robot_type)
-        profile = get_embodiment(robot if embodiment is None else embodiment)
-        public_robot_type(profile.name)
+        profile = get_embodiment(robot_type if embodiment is None else embodiment)
+        robot = get_embodiment(robot_type).robot_type
+        if profile.name not in PUBLIC_PROFILES:
+            public_robot_type(profile.name)
         if profile.robot_type != robot and (
-            robot != "teletwin_desktop" or profile.robot_type != "quanta_x1_pro"
+            robot != "teletwin_desktop" or profile.name not in PUBLIC_PROFILES
         ):
             raise ValueError("Incompatible embodiment and robot type")
         path, temporary = _checkpoint(
             pretrained_model_name_or_path, revision, local_files_only
         )
         dual = is_mot2612_checkpoint(path)
-        if not dual and robot != profile.robot_type:
+        if not dual and (
+            robot != profile.robot_type
+            or robot not in ("teletwin_desktop", "quanta_x1_pro")
+            or profile.name != get_embodiment(robot).name
+        ):
             raise ValueError("Select the matching Wall-OSS-0.5 robot type")
         cfg = ServerModelConfig(
             checkpoint_path=str(path),
-            robot_type=robot,
+            robot_type=(
+                robot
+                if robot in ("quanta_x1_pro", "libero_panda")
+                else "teletwin_desktop"
+            ),
             model_device=device,
             control_mode=control_mode,
             response_profile=response_profile,

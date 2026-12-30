@@ -220,6 +220,13 @@ def quanta(monkeypatch):
         "WallxModelWrapper",
         lambda cfg, shared_model=None: SimpleNamespace(model=shared_model or object()),
     )
+    monkeypatch.setattr(
+        module,
+        "supported_profiles",
+        lambda wrapper, mobile: (
+            (form2.QUANTA_GRIPPER,) if mobile else form2.EMBODIMENTS
+        ),
+    )
     calls = []
 
     def predict(self, obs):

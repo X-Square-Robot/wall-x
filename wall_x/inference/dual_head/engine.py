@@ -72,6 +72,7 @@ class DualHeadEngine:
         robot_id=None,
         *,
         shared_engine=None,
+        embodiment_profile=None,
         num_inference_timesteps=10,
     ):
         if (
@@ -82,7 +83,13 @@ class DualHeadEngine:
             raise ValueError("num_inference_timesteps must be positive")
         self.nfe = num_inference_timesteps
         options = inference_options(checkpoint_path)
-        profile = get_embodiment(self.robot_type)
+        profile = embodiment_profile or get_embodiment(self.robot_type)
+        if embodiment_profile is not None:
+            options.update(
+                norm_key=profile.dataset_family, end_effector_type=profile.end_effector
+            )
+        self.default_ctrl_id = profile.ctrl_id
+        self.yam_grasp_frame = profile.yam_grasp_frame
         profile.require_scope(options["norm_key"], options["end_effector_type"])
         self.horizon = options["action_horizon"]
         self.wire_norm = options["norm_key"] + "/" + options["end_effector_type"]
@@ -183,6 +190,10 @@ class DualHeadEngine:
                 raise ValueError(
                     f"{name} must contain seven finite [xyz, euler_xyz, gripper] values"
                 )
+            if getattr(self, "yam_grasp_frame", False):
+                from .wire import yam_pose
+
+                arr = yam_pose(arr)
             state[name] = arr
         if self.robot_type == "desktop":
             for key in (
@@ -306,17 +317,26 @@ class DualHeadEngine:
             if return_plan:
                 kwargs["return_plan"] = True
             if prefix is not None:
-                kwargs["rtc_prefix"] = prefix.conditioning(self.robot)
+                kwargs["rtc_prefix"] = prefix.conditioning(
+                    self.robot, yam=self.yam_grasp_frame
+                )
             output = self.wrapper.infer_flow_pd(obs, instruction, **kwargs)
             serialized = self.robot.get_serialized_actions(
                 output, robot_action_interpolate_multiplier=1
             )
             from .wire import finalize
 
+            if self.yam_grasp_frame:
+                from .wire import yam_pose
+
+                for key in ("follow1_pos", "follow2_pos"):
+                    serialized[key] = yam_pose(
+                        serialized[key], to_dataset=False
+                    ).tolist()
             serialized = finalize(
                 serialized,
                 request,
-                self.config.norm_key,
+                self.wire_norm,
                 self.horizon,
                 committed=None if prefix is None else prefix.commands,
             )

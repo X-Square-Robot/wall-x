@@ -58,13 +58,37 @@ def check_mode(robot_type, mode):
         raise ValueError("teletwin_desktop cannot use full_body")
 
 
+def requested_profile(name):
+    try:
+        profile = get_embodiment(name)
+        if (
+            name not in (profile.name, profile.robot_type)
+            or profile.name not in PUBLIC_PROFILES
+        ):
+            raise ValueError
+        return profile
+    except ValueError:
+        raise RequestError(
+            "unsupported_embodiment", "Unknown public Form 2 embodiment"
+        ) from None
+
+
+PUBLIC_PROFILES = (
+    *EMBODIMENTS,
+    "teletwin_desktop/gripper-h",
+    "quanta_x1_pro/gripper-h",
+    "quanta_x1/gripper-g",
+    "quanta_x1/gripper-h",
+    "desktop_agilex/gripper",
+    "desktop_yam/gripper",
+)
+
+
 def needs_body(request, robot_type, mode):
     """Select conditioning from measurements only. Output switches cannot enable inputs."""
     mobile = get_embodiment(robot_type).body != "none"
-    if mobile and request.get("embodiment") not in (QUANTA, QUANTA_GRIPPER):
-        raise RequestError(
-            "unsupported_embodiment", "Expected quanta_x1_pro with a G gripper"
-        )
+    if mobile and requested_profile(request.get("embodiment")).robot_type != QUANTA:
+        raise RequestError("unsupported_embodiment", "Expected quanta_x1_pro")
     obs = request.get("observation")
     state = obs.get("state") if isinstance(obs, dict) else None
     if not isinstance(state, dict):
@@ -135,7 +159,7 @@ def _physical(value):
     return array.astype(np.float64, copy=False)
 
 
-def _state(frame, *, mobile=False, current=None):
+def _state(frame, *, mobile=False, current=None, profile=_ARMS_PROFILE, wire=False):
     # Command and follow histories may omit any body channels. Only the
     # observation is required to supply the entire EX001 state.
     required = (*ARMS, *BODY) if mobile and current is None else ARMS
@@ -154,8 +178,13 @@ def _state(frame, *, mobile=False, current=None):
         row = np.r_[xyz, rpy, grip]
         if not np.isfinite(row).all():
             raise ValueError(f"Non-finite {arm} reading")
-        if not GRIP_MIN <= row[-1] <= GRIP_MAX:
-            raise ValueError(f"G gripper outside [{GRIP_MIN}, {GRIP_MAX}] radians")
+        lo, hi = profile.gripper_range
+        if not lo <= row[-1] <= hi:
+            raise ValueError(f"Gripper outside [{lo}, {hi}] {profile.gripper_unit}")
+        if profile.yam_grasp_frame and not wire:
+            from wall_x.inference.dual_head.wire import yam_pose
+
+            row = yam_pose(row)
         out[f"follow{i}_pos"] = row
     if mobile:
         for name, (key, width) in BODY.items():
@@ -171,7 +200,7 @@ def _state(frame, *, mobile=False, current=None):
     return out
 
 
-def _history_rows(rows, current=None):
+def _history_rows(rows, current=None, profile=_ARMS_PROFILE):
     if isinstance(rows, dict):
         _fields(rows, ARMS, BODY if current is not None else ())
         sizes = set()
@@ -198,7 +227,10 @@ def _history_rows(rows, current=None):
         ]
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4:
         raise ValueError("Provide 1 to 4 past rows, oldest first")
-    return [_state(row, mobile=current is not None, current=current) for row in rows]
+    return [
+        _state(row, mobile=current is not None, current=current, profile=profile)
+        for row in rows
+    ]
 
 
 def _noise(options, horizon):
@@ -212,7 +244,15 @@ def _noise(options, horizon):
     return torch.randn((1, horizon, 26), generator=generator, dtype=torch.float32)
 
 
-def to_internal(payload, robot, *, robot_type=TELETWIN, horizon=HORIZON, nfe=10):
+def to_internal(
+    payload,
+    robot,
+    *,
+    robot_type=TELETWIN,
+    horizon=HORIZON,
+    nfe=10,
+    supported=EMBODIMENTS,
+):
     """Validate a physical frame and convert explicit history like current proprioception."""
     payload = normalize(payload, horizon=horizon, nfe=nfe)
     _fields(
@@ -233,13 +273,11 @@ def to_internal(payload, robot, *, robot_type=TELETWIN, horizon=HORIZON, nfe=10)
         ),
     )
     mobile = get_embodiment(robot_type).body != "none"
-    embodiment = payload["embodiment"]
-    if embodiment in (TELETWIN, QUANTA):
-        embodiment = get_embodiment(embodiment).name
-    if embodiment not in EMBODIMENTS or (mobile and embodiment != QUANTA_GRIPPER):
+    profile = requested_profile(payload["embodiment"])
+    if profile.name not in supported or (mobile and profile.robot_type != QUANTA):
         raise RequestError(
             "unsupported_embodiment",
-            "Expected a supported G gripper embodiment for this robot",
+            "Missing model scope or incompatible control layout",
         )
     body = payload.get("return_body")
     if body is not None:
@@ -272,9 +310,9 @@ def to_internal(payload, robot, *, robot_type=TELETWIN, horizon=HORIZON, nfe=10)
             "invalid_image", "Expected base64 or JPEG bytes for all three views"
         )
     with validate(
-        "invalid_state", "Invalid arm or body state, dimensions or G gripper range"
+        "invalid_state", "Invalid arm or body state, dimensions or gripper range"
     ):
-        state = _state(obs["state"], mobile=mobile)
+        state = _state(obs["state"], mobile=mobile, profile=profile, wire=True)
     current = state if mobile else None
     block = {}
     with validate(
@@ -303,9 +341,9 @@ def to_internal(payload, robot, *, robot_type=TELETWIN, horizon=HORIZON, nfe=10)
                 raise ValueError(
                     "Expected enabled explicit follow history without reset"
                 )
-            block["hist_follow"] = _history_rows(history["follow"], current)
+            block["hist_follow"] = _history_rows(history["follow"], current, profile)
             if "command" in history:
-                block["hist_cmd"] = _history_rows(history["command"], current)
+                block["hist_cmd"] = _history_rows(history["command"], current, profile)
                 if len(block["hist_cmd"]) != len(block["hist_follow"]):
                     raise ValueError("Mismatched history lengths")
         elif enabled or history.get("enabled"):
@@ -351,6 +389,7 @@ def response(
 ):
     """Remove the internal anchor exactly once and retain one padding row."""
     mobile = get_embodiment(robot_type).body != "none"
+    lo, hi = requested_profile(embodiment).gripper_range
     info = result["pd_prediction"]
     if (
         result["model_valid_rows"] != horizon - 1
@@ -366,9 +405,9 @@ def response(
             raise ValueError("Invalid arm command sequence")
         rows = rows[start:].copy()
         grip = rows[: horizon - 1, 6]
-        if (grip < GRIP_MIN).any() or (grip > GRIP_MAX).any():
+        if (grip < lo).any() or (grip > hi).any():
             clipped = True
-            np.clip(grip, GRIP_MIN, GRIP_MAX, out=grip)
+            np.clip(grip, lo, hi, out=grip)
         rows[-1] = rows[-2]
         actions[arm] = dict(
             position=rows[:, :3].tolist(),
@@ -402,7 +441,7 @@ def response(
         ),
         rtc=dict(enabled=False, effective_delay=0, trained_max_delay=0),
         control_context=dict(source="none", slots_set=0),
-        grip_check=dict(status="clipped" if clipped else "ok", max=GRIP_MAX),
+        grip_check=dict(status="clipped" if clipped else "ok", max=hi),
     )
 
 
