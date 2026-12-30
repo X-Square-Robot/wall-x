@@ -223,6 +223,19 @@ def resume_statistics(resume_from, stats):
 def prepare(config, *, automatic=False, resume_from=None):
     if "dataset_roots" not in config:
         config = normalize_config(config)
+    if not config["dataset_roots"] and config.get("dataset", {}).get("repo_id"):
+        # Only the preparation writer resolves remote data. Other ranks reuse
+        # the absolute snapshot paths in the verified cache manifest.
+        from huggingface_hub import snapshot_download
+
+        data = config["dataset"]
+        path = snapshot_download(
+            repo_id=data["repo_id"],
+            repo_type="dataset",
+            revision=data.get("revision"),
+            local_files_only=data.get("local_files_only", False),
+        )
+        config = dict(config, dataset_roots=[path])
     roots = [str(Path(p).resolve()) for p in config["dataset_roots"]]
     if not roots or len(set(roots)) != len(roots):
         raise ValueError("Expected unique dataset roots")

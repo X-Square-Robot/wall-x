@@ -60,9 +60,37 @@ bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
   --selfcheck "$MODEL/fixtures/$ROBOT" --host 127.0.0.1 --port 43821
 ~~~
 
-下面的 LeRobot、Fake Inference、LIBERO 与开环示例仅用于 Wall-OSS-0.5。
+## Python SDK
+
+在对应模型的环境中可直接调用推理引擎。准备三路同步 RGB 图像字典 `images`（`front`、`left_wrist`、`right_wrist`）和 Form 2 格式的 `state`，也可以用本地模型目录替换下方仓库名离线加载。
+
+~~~python
+from wall_x import WallOSSPolicy
+
+policy = WallOSSPolicy.from_pretrained(
+    "x-square-robot/wall-oss-1.0", robot_type="teletwin_desktop"
+)
+out = policy.predict("Pick up the ball.", images, state)
+print(out.valid_rows, out.actions["left_ee"]["position"][0])
+~~~
+
+[完整示例](docs/MOT2612.md#python-sdk)说明了状态单位、历史输入和 Wall-OSS-0.5 的返回格式。
 
 ## 使用 LeRobot 训练
+
+若双臂 LeRobot 数据已按 20 Hz 同步，且使用[默认列名与单位](docs/MOT2612.md#automatic-dataset-preparation)，将下面的内容保存为 `train.yml`，即可单卡启动。全局 rank 0 自动生成或复用 `<output_dir>/data_cache`。使用 Hugging Face 数据集时，可将 `root` 替换为 `repo_id: 组织名/数据集名`。
+
+~~~yaml
+checkpoint_path: /path/to/wall-oss-1.0
+output_dir: /path/to/new-run
+dataset:
+  root: /path/to/lerobot
+num_training_steps: 1000
+~~~
+
+~~~bash
+python -m wall_x.trainer.mot2612.train --config train.yml
+~~~
 
 WALL-OSS-1.0 大数据集可从每卡 `micro_batch_size: 4`、梯度累积 1 步、4 个加载进程和开启梯度检查点开始。小数据集建议保留每卡 1 条样本的默认值。[单卡 A800 共享环境测试](docs/MOT2612.md#batching-and-throughput)启用了 CPU 卸载，吞吐从 0.154 提升至 0.365 样本/秒。请在目标集群上复测。
 

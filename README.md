@@ -168,9 +168,45 @@ and seed 42. Serving defaults to `--num-inference-timesteps 10`.
 For the dual-head model follow the [WALL-OSS-1.0 guide](docs/MOT2612.md)
 for the package layout, numerical check and local replay.
 
+## Python SDK
+
+Install the environment for your checkpoint. With synchronized RGB frames
+(`images` keyed by `front`, `left_wrist`, `right_wrist`) and a Form 2 `state`,
+call the model in process. A local checkpoint directory also works offline.
+
+~~~python
+from wall_x import WallOSSPolicy
+
+policy = WallOSSPolicy.from_pretrained(
+    "x-square-robot/wall-oss-1.0", robot_type="teletwin_desktop"
+)
+out = policy.predict("Pick up the ball.", images, state)
+print(out.valid_rows, out.actions["left_ee"]["position"][0])
+~~~
+
+See [the runnable SDK example](docs/MOT2612.md#python-sdk) for input shapes,
+physical units and the Wall-OSS-0.5 output convention.
+
 ## Training
 
 For **WALL-OSS-1.0**, follow [teletwin_desktop](docs/MOT2612.md#teletwin_desktop-fine-tuning) or [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
+
+For aligned 20 Hz dual-arm LeRobot recordings with the
+[default columns](docs/MOT2612.md#automatic-dataset-preparation), save this
+as `train.yml` and start a single GPU run. Rank zero builds or reuses
+`<output_dir>/data_cache` automatically.
+
+~~~yaml
+checkpoint_path: /path/to/wall-oss-1.0
+output_dir: /path/to/new-run
+dataset:
+  root: /path/to/lerobot
+num_training_steps: 1000
+~~~
+
+~~~bash
+python -m wall_x.trainer.mot2612.train --config train.yml
+~~~
 
 For large WALL-OSS-1.0 datasets start with `micro_batch_size: 4`, one accumulation
 step, four workers per rank and gradient checkpointing. The [training benchmark](docs/MOT2612.md#batching-and-throughput)

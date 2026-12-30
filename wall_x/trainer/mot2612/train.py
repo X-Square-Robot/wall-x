@@ -97,21 +97,27 @@ def main():
     cfg = read_config(args.config, args.checkpoint_path)
     if args.prepared_cache:
         cfg["data_cache"] = args.prepared_cache
-    if not args.shared_prepare and "data_cache" not in cfg:
-        parser.error(
-            "Start mapped LeRobot training via scripts/run_training_mot2612.sh"
-        )
+    if not cfg.get("checkpoint_path"):
+        parser.error("Provide checkpoint_path in YAML or --checkpoint-path")
+    if "data_cache" not in cfg and "dataset" not in cfg and not args.shared_prepare:
+        parser.error("Provide a dataset or a prepared data_cache")
+    if args.max_steps is not None and args.max_steps <= 0:
+        parser.error("--max-steps must be positive")
     rank, local_rank = (
         int(os.environ.get("RANK", 0)),
         int(os.environ.get("LOCAL_RANK", 0)),
     )
     torch.cuda.set_device(local_rank)
-    dist.init_process_group("nccl", device_id=torch.device("cuda", local_rank))
+    # Plain python -m uses a single process and needs no rendezvous port.
+    init = {}
+    if "RANK" not in os.environ and "WORLD_SIZE" not in os.environ:
+        init = dict(store=dist.HashStore(), rank=0, world_size=1)
+    dist.init_process_group("nccl", device_id=torch.device("cuda", local_rank), **init)
     logging.basicConfig(
         level=logging.INFO, format=f"[rank{rank}] %(asctime)s %(message)s"
     )
     try:
-        if args.shared_prepare:
+        if args.shared_prepare or "data_cache" not in cfg:
             from .launch import prepare_shared
 
             cfg["data_cache"], args.expected_fingerprint = prepare_shared(
@@ -150,6 +156,8 @@ def run(cfg, args, rank, local_rank, stack):
         raise ValueError("num_training_steps and save_interval must be positive")
     if args.expected_fingerprint and data.fingerprint != args.expected_fingerprint:
         raise ValueError("Cache changed after preparation")
+    if not cfg.get("dataset_roots") and cfg.get("dataset", {}).get("repo_id"):
+        cfg["dataset_roots"] = [s["root"] for s in signature["sources"]]
     _, conditioning = load_conditions(cfg)
     if (
         [str(Path(p).resolve()) for p in cfg["dataset_roots"]]

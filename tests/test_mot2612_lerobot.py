@@ -468,3 +468,110 @@ def test_shared_writer_gloo(tmp_path, monkeypatch):
         monkeypatch.setenv("GLOO_SOCKET_IFNAME", "lo")
     mp.spawn(_shared_worker, args=(tmp_path,), nprocs=2, join=True)
     assert (tmp_path / "writer").read_text() == "0"
+
+
+def test_hub_cache_writer_and_local_precedence(tmp_path, config, monkeypatch):
+    raw = recording(tmp_path / "source")
+    dataset = raw["dataset"]
+    dataset.pop("cache")
+    path = dataset.pop("root")
+    dataset.update(repo_id="owner/recording", revision="r1", local_files_only=True)
+    calls = []
+
+    def download(**kw):
+        calls.append(kw)
+        return path
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", download)
+    cfg = config(raw)
+    assert not calls
+    cache = prep.prepare(cfg, automatic=True)
+    assert cache.root.parent == tmp_path / "run/data_cache"
+    assert calls == [
+        dict(
+            repo_id="owner/recording",
+            revision="r1",
+            local_files_only=True,
+            repo_type="dataset",
+        )
+    ]
+    dataset["root"] = path
+    prep.prepare(config(raw), automatic=True)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "views",
+    [("front",), ("front", "right_wrist"), ("front", "left_wrist", "right_wrist")],
+)
+def test_layout_defaults_with_partial_mapping(views, monkeypatch):
+    from dataclasses import replace
+
+    from wall_x.embodiments import get_embodiment, register_embodiment, registry
+
+    for key in ("_profiles", "_lookup"):
+        monkeypatch.setattr(registry, key, getattr(registry, key).copy())
+    p = replace(
+        get_embodiment("desktop"), views=views, name="test/hand", aliases=("test",)
+    )
+    register_embodiment(p)
+    features = {
+        "observation.state": dict(shape=[14]),
+        "action": dict(shape=[20]),
+        "top": dict(dtype="video"),
+    }
+    for key in views[1:]:
+        features[f"observation.images.{key}"] = dict(dtype="video")
+    layout = Layout(
+        dict(features=features, fps=20),
+        dict(embodiment="test", cameras={"front": "top"}),
+    )
+    assert len(layout.cameras) == len(views) and layout.cameras["faceImg"] == "top"
+    assert layout.state.rotation == "rpy" and layout.action.rotation == "row6d"
+    assert layout.offset == 0
+
+
+def test_train_direct_automatic_preparation(monkeypatch, tmp_path):
+    import sys
+
+    from wall_x.trainer.mot2612 import launch, train
+
+    path = tmp_path / "train.yml"
+    path.write_text(
+        yaml.safe_dump(
+            dict(
+                checkpoint_path=str(tmp_path),
+                dataset=dict(root="data"),
+                output_dir="run",
+            )
+        )
+    )
+    monkeypatch.setattr(sys, "argv", ["train", "--config", str(path)])
+    for var in ("RANK", "WORLD_SIZE", "LOCAL_RANK"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(train.torch.cuda, "set_device", lambda rank: None)
+    groups = []
+    monkeypatch.setattr(
+        train.dist, "init_process_group", lambda *args, **kw: groups.append(kw)
+    )
+    monkeypatch.setattr(train.dist, "destroy_process_group", lambda: None)
+
+    def fail(code):
+        raise AssertionError(f"trainer aborted with exit {code}")
+
+    monkeypatch.setattr(train.os, "_exit", fail)
+    calls = []
+
+    def shared(cfg, **kwargs):
+        calls.append(cfg["dataset_roots"])
+        return "published", "fingerprint"
+
+    monkeypatch.setattr(launch, "prepare_shared", shared)
+
+    def run(cfg, args, *rest):
+        assert cfg["data_cache"] == "published"
+        assert args.expected_fingerprint == "fingerprint"
+
+    monkeypatch.setattr(train, "run", run)
+    train.main()
+    assert calls == [["data"]] and groups[0]["world_size"] == 1

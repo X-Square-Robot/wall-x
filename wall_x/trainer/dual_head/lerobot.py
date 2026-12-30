@@ -123,6 +123,9 @@ def normalize_config(config):
         (
             "root",
             "roots",
+            "repo_id",
+            "revision",
+            "local_files_only",
             "embodiment",
             "fps",
             "state",
@@ -136,10 +139,17 @@ def normalize_config(config):
         ),
         "dataset",
     )
-    if ("root" in data) == ("roots" in data):
-        raise ValueError("Provide dataset.root or dataset.roots")
-    roots = [data["root"]] if "root" in data else data["roots"]
-    if (
+    for key in ("repo_id", "revision"):
+        if key in data and not (isinstance(data[key], str) and data[key].strip()):
+            raise ValueError(f"Expected a nonempty dataset.{key}")
+    if not isinstance(data.get("local_files_only", False), bool):
+        raise ValueError("dataset.local_files_only must be boolean")
+    if "root" in data and "roots" in data:
+        raise ValueError("Provide only one of dataset.root or dataset.roots")
+    roots = [data["root"]] if "root" in data else data.get("roots")
+    if roots is None and "repo_id" not in data:
+        raise ValueError("Provide dataset.root, dataset.roots or dataset.repo_id")
+    if ("root" in data or "roots" in data) and (
         not isinstance(roots, list)
         or not roots
         or not all(isinstance(x, str) and x.strip() for x in roots)
@@ -164,7 +174,7 @@ def normalize_config(config):
         isinstance(cache["directory"], str) and cache["directory"].strip()
     ):
         raise ValueError("Invalid cache directory")
-    cfg["dataset_roots"] = roots
+    cfg["dataset_roots"] = roots or []
     profile = get_embodiment(robot)
     cfg.setdefault("prompt_robot_id", profile.default_robot_id)
     if (
@@ -236,14 +246,18 @@ class Vector:
         if len(shape) != 1 or not isinstance(shape[0], int):
             raise ValueError(f"Expected a vector feature for {self.key}")
         self.width = shape[0]
-        self.rotation = options.get("rotation", "row6d")
+        # Infer only from the width of the selected absolute arm vector.
+        columns = options.get("columns", list(range(self.width)))
+        width = len(columns) if isinstance(columns, list) else 0
+        self.rotation = options.get(
+            "rotation", "rpy" if width == (20 if body else 14) else "row6d"
+        )
         if self.rotation not in ("row6d", "rpy"):
             raise ValueError("Expected row6d or rpy (roll, pitch, yaw in radians)")
         size = 20 if self.rotation == "row6d" else 14
         self.body = body
         if body:
             size += 6
-        columns = options.get("columns", list(range(self.width)))
         if not isinstance(columns, list) or len(columns) != size:
             raise ValueError(
                 f"{self.key} needs {size} mapped columns for {self.rotation}"
@@ -309,26 +323,35 @@ class Vector:
 
 class Layout:
     def __init__(self, info, data):
+        profile = get_embodiment(data.get("embodiment", TELETWIN))
         self.state = Vector(
             info,
             data.get("state", {}),
             "observation.state",
-            body=internal_robot_type(data.get("embodiment", TELETWIN)) == "ex001",
+            body=profile.body != "none",
         )
         self.action = Vector(info, data.get("action", {}), "action")
         if self.state.key == self.action.key:
             raise ValueError("Task B requires separate state and command features")
         cameras = data.get("cameras", {})
-        if not isinstance(cameras, dict) or set(cameras) != set(VIEWS):
-            raise ValueError(f"Map all camera keys {VIEWS}")
+        check_keys(cameras, profile.views, "cameras")
+        slots = dict(zip(VIEWS, CAMERAS, strict=True))
+        check_keys(dict.fromkeys(profile.views), slots, "view names")
         self.cameras = {
-            cam: cameras[view] for cam, view in zip(CAMERAS, VIEWS, strict=True)
+            slots[view]: cameras.get(view, f"observation.images.{view}")
+            for view in profile.views
         }
-        if len(set(self.cameras.values())) != 3 or any(
-            info["features"].get(k, {}).get("dtype") != "video"
-            for k in self.cameras.values()
+        if (
+            not all(isinstance(k, str) and k for k in self.cameras.values())
+            or len(set(self.cameras.values())) != len(profile.views)
+            or any(
+                info["features"].get(k, {}).get("dtype") != "video"
+                for k in self.cameras.values()
+            )
         ):
-            raise ValueError("Expected three distinct LeRobot video features")
+            raise ValueError(
+                "Expected distinct LeRobot video features for the selected embodiment"
+            )
         self.fps = float(info["fps"])
         if (
             not np.isfinite(self.fps)
@@ -336,7 +359,7 @@ class Layout:
             or float(data.get("fps", self.fps)) != self.fps
         ):
             raise ValueError("Verify dataset.fps against info.json (at least 20 Hz)")
-        align = data.get("alignment", {})
+        align = data.get("alignment", {"action_offset": 0})
         check_keys(align, ("action_offset", "resample_to_20hz"), "alignment")
         self.offset = align.get("action_offset")
         if not isinstance(self.offset, int) or isinstance(self.offset, bool):

@@ -28,6 +28,10 @@ def sampler_contract(contract):
 def _resume_contract(contract):
     cfg = dict(contract["config"])
     cfg.pop("dataloader", None)
+    if "dataset" in cfg:
+        # A new cache root is safe only with the same fingerprint and stats
+        # (both remain mandatory fields in the outer resume contract).
+        cfg.pop("data_cache", None)
     cfg.setdefault("micro_batch_size", 1)
     return dict(contract, config=cfg)
 

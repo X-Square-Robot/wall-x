@@ -20,7 +20,7 @@ dataset:
   # Controller metadata is optional and is not embedded.
   gripper_calibration: {enabled: false}
   cache:
-    auto_prepare: true  # Defaults to .wallx-cache beside the run directory.
+    auto_prepare: true  # Defaults to data_cache inside output_dir.
 seed: 42
 sampling:
   horizons: [8, 16, 32]

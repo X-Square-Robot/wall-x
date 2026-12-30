@@ -38,9 +38,7 @@ def resolve_cache(cfg, digest, stats, build, *, automatic):
     external = "dataset" in cfg
     if external:
         settings = cfg["dataset"].get("cache", {})
-        root = Path(
-            settings.get("directory", Path(cfg["output_dir"]).parent / ".wallx-cache")
-        )
+        root = Path(settings.get("directory", Path(cfg["output_dir"]) / "data_cache"))
         target = root / digest
         build_allowed = not automatic or settings.get("auto_prepare", True)
     else:
