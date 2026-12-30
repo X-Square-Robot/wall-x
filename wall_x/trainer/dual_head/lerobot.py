@@ -10,6 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
 
+from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head._dataset.physical_dynamics.se3 import (
     R_to_row6d,
     euler_zyx_to_R,
@@ -18,7 +19,7 @@ from wall_x.robot_types import TELETWIN, internal_robot_type, public_robot_type
 
 from .data import CAMERAS, source_frame, validate_rotations
 
-VIEWS = ("front", "left_wrist", "right_wrist")
+VIEWS = get_embodiment(TELETWIN).views
 
 
 def check_keys(options, allowed, name):
@@ -164,9 +165,15 @@ def normalize_config(config):
     ):
         raise ValueError("Invalid cache directory")
     cfg["dataset_roots"] = roots
-    cfg.setdefault("prompt_robot_id", "10231" if robot == "ex001" else "14574")
-    if robot == "ex001" and str(cfg["prompt_robot_id"]) != "10231":
-        raise ValueError("quanta_x1_pro requires prompt_robot_id 10231")
+    profile = get_embodiment(robot)
+    cfg.setdefault("prompt_robot_id", profile.default_robot_id)
+    if (
+        profile.body != "none"
+        and str(cfg["prompt_robot_id"]) != profile.default_robot_id
+    ):
+        raise ValueError(
+            f"{profile.robot_type} requires prompt_robot_id {profile.default_robot_id}"
+        )
     return cfg
 
 

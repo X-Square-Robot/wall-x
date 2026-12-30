@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head._dataset.physical_dynamics.normalizer import (
     MasterStatsNormalizer,
 )
@@ -14,11 +15,10 @@ from wall_x.inference.dual_head._dataset.physical_dynamics.processor_hook import
     PhysicalDynamicsSampler,
 )
 from wall_x.inference.dual_head.bundle import sha256
+from wall_x.robot_types import TELETWIN
 
-from .data import EMBODIMENT, END_EFFECTOR
 
-
-def load_normalizer(checkpoint_path):
+def load_normalizer(checkpoint_path, embodiment=TELETWIN):
     from wall_x.inference.mot2612.bundle import model_directory, read_manifest
 
     checkpoint = model_directory(checkpoint_path)
@@ -71,7 +71,8 @@ def load_normalizer(checkpoint_path):
             raise ValueError(f"Statistics checksum mismatch: {name}")
         section[key] = str(path)
     sampler = PhysicalDynamicsSampler(defaults)
-    norm = sampler.normalizer_for(EMBODIMENT, END_EFFECTOR)
+    profile = get_embodiment(embodiment)
+    norm = sampler.normalizer_for(*profile.scope)
     if not isinstance(norm, MasterStatsNormalizer) or not np.array_equal(
         norm.full, np.arange(-4, 33)
     ):
@@ -87,6 +88,7 @@ def load_normalizer(checkpoint_path):
         ):
             raise ValueError(f"Invalid {key} normalization span")
     norm.asset_hashes = hashes
+    norm.asset_scope = profile.scope
     return norm
 
 
@@ -99,10 +101,11 @@ def same_scales(left, right):
 
 
 def snapshot(norm):
+    family, tool = getattr(norm, "asset_scope", get_embodiment(TELETWIN).scope)
     return {
         "sha256": getattr(norm, "asset_hashes", {}),
-        "embodiment": EMBODIMENT,
-        "end_effector": END_EFFECTOR,
+        "embodiment": family,
+        "end_effector": tool,
         "state": {
             k: v.tolist() if isinstance(v, np.ndarray) else v
             for k, v in norm.state_dict().items()

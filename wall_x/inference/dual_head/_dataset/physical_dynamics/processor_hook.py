@@ -480,7 +480,7 @@ class PhysicalDynamicsSampler:
             flat = has_flat_s_keys(emb)
             if not flat:
                 eet = end_effector_type or ""
-                if len(emb) == 1:
+                if not eet and len(emb) == 1:
                     ee = next(iter(emb))
                 elif eet in emb:
                     ee = eet
@@ -528,7 +528,7 @@ class PhysicalDynamicsSampler:
                         if flat_m
                         else (
                             next(iter(emb_m))
-                            if len(emb_m) == 1
+                            if not eet and len(emb_m) == 1
                             else (
                                 eet
                                 if eet in emb_m
@@ -564,6 +564,10 @@ class PhysicalDynamicsSampler:
                                 end_effector_type,
                                 exc,
                             )
+            if self.master_stats and end_effector_type and m_norm is None:
+                raise ValueError(
+                    f"Missing master statistics for {episode_type}/{end_effector_type}"
+                )
             norm = m_norm if m_norm is not None else MasterNormalizer(norm, full)
         if norm is None:
             logger.warning(

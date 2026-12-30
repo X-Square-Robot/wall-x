@@ -26,3 +26,4 @@ include docs/CLUSTER.md
 include workspace/example/mot2612_teletwin_desktop_lerobot.yml
 include workspace/example/mot2612_quanta_x1_pro_lerobot.yml
 global-exclude *.local.yml
+recursive-include wall_x/embodiments/profiles *.yaml

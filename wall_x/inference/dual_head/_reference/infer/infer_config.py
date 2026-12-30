@@ -2,19 +2,28 @@ import logging
 import os
 from typing import Any
 
+from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head._reference.utils.dataset_v2 import (
     InferenceDataConfig,
     build_inference_data_config,
     normalize_dataset_config_for_inference,
 )
+from wall_x.robot_types import QUANTA, TELETWIN
 
 logger = logging.getLogger(__name__)
-_DEFAULT_ROBOT_ID_BY_TYPE = {"desktop": "14574", "ex001": "10231"}
 _ROBOT_CONTEXT = {
-    ("ex001", "ex_normal"): ("10231", {"X2 EX001"}, "EX001"),
-    ("desktop", "ex_normal"): ("14574", {"X2 ex001_desktop"}, "DESKTOP"),
+    (profile.internal_robot_type, profile.dataset_family): (
+        profile.default_robot_id,
+        {label},
+        prompt,
+    )
+    for profile, label, prompt in (
+        (get_embodiment(QUANTA), "X2 EX001", "EX001"),
+        (get_embodiment(TELETWIN), "X2 ex001_desktop", "DESKTOP"),
+    )
 }
-_NATIVE_X2_IDENTITY_DATASETS = frozenset({"ex_normal"})
+_NATIVE_ROBOTS = {key[0] for key in _ROBOT_CONTEXT}
+_NATIVE_X2_IDENTITY_DATASETS = frozenset(key[1] for key in _ROBOT_CONTEXT)
 _PROMPT_FAMILY_STRIP_DATASETS = _NATIVE_X2_IDENTITY_DATASETS
 
 
@@ -81,8 +90,8 @@ def validate_robot_identity(
     External datasets derive embodiment metadata from their dataset name, so
     they neither default nor retain an internal X2 robot ID.
     """
-    if robot_type not in _DEFAULT_ROBOT_ID_BY_TYPE:
-        supported = ", ".join(sorted(_DEFAULT_ROBOT_ID_BY_TYPE))
+    if robot_type not in _NATIVE_ROBOTS:
+        supported = ", ".join(sorted(_NATIVE_ROBOTS))
         raise ValueError(
             f"Unsupported robot_type={robot_type!r}; expected one of: {supported}"
         )

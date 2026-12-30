@@ -13,6 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from wall_x.embodiments import get_embodiment
 from wall_x.robot_types import public_robot_type
 
 LOG = logging.getLogger(__name__)
@@ -48,17 +49,18 @@ def inference_options(checkpoint):
     def option(key, default):
         return task.get(key, config.get(key, data.get("globals", {}).get(key, default)))
 
+    default = get_embodiment("teletwin_desktop")
     return dict(
         action_horizon=horizon,
-        norm_key=option("norm_key", "ex_normal"),
-        end_effector_type=option("end_effector_type", "gripper-G"),
+        norm_key=option("norm_key", default.dataset_family),
+        end_effector_type=option("end_effector_type", default.end_effector),
     )
 
 
 class DualHeadEngine:
     horizon = 32
     nfe = 10
-    wire_norm = "ex_normal/gripper-G"
+    wire_norm = "/".join(get_embodiment("teletwin_desktop").scope)
     default_ctrl_id = 1
     model_id: str
     robot_type = "desktop"
@@ -80,6 +82,8 @@ class DualHeadEngine:
             raise ValueError("num_inference_timesteps must be positive")
         self.nfe = num_inference_timesteps
         options = inference_options(checkpoint_path)
+        profile = get_embodiment(self.robot_type)
+        profile.require_scope(options["norm_key"], options["end_effector_type"])
         self.horizon = options["action_horizon"]
         self.wire_norm = options["norm_key"] + "/" + options["end_effector_type"]
         configure_runtime()

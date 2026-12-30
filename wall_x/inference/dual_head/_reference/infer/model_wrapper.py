@@ -161,10 +161,7 @@ class WallxModelWrapper:
         available_keys = sorted(available_action_keys & available_propri_keys)
         self.norm_dataset_key = self.norm_key
         if not available_keys:
-            self.logger.warning(
-                "[NormDebug] no available norm keys found in normalizer"
-            )
-            return
+            raise ValueError("No common action and proprioception normalizer scope")
         eet = getattr(self.config, "end_effector_type", None)
         if eet:
             composite = make_norm_key(self.norm_key, eet)
@@ -298,6 +295,11 @@ class WallxModelWrapper:
             nfe=self.config.num_inference_timesteps,
             H=self.config.action_horizon,
         )
+        if (
+            self.pd.hook.normalizer_for(self.norm_key, self.config.end_effector_type)
+            is None
+        ):
+            raise ValueError("Missing physical dynamics statistics for this embodiment")
         self._load_control_context()
         self.logger.info(
             "Dual-head checkpoint loaded; strict tensor and normalizer checks passed"

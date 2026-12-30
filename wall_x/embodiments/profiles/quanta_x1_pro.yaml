@@ -1,0 +1,17 @@
+name: quanta_x1_pro/gripper-g
+aliases: [quanta_x1_pro, ex001]
+internal_robot_type: ex001
+dataset_family: ex_normal
+end_effector: gripper-G
+default_robot_id: "10231"
+task: B
+output_source: master
+views: [front, left_wrist, right_wrist]
+arms: both
+body: optional
+# Left and right pose/grip (10 each), vx, vy, wz, lift, yaw, pitch
+dof_mask: [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, true, true, true, true]
+gripper_range: [0.0, 1.526]
+valid_rows: 31
+row_dt_s: 0.0337
+default_fps: 20

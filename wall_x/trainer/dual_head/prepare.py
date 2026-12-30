@@ -254,7 +254,13 @@ def prepare(config, *, automatic=False, resume_from=None):
         if fingerprint(train_ids) != conditioning["train_ids_sha256"]:
             raise ValueError("Training split differs from trajectory calibration")
     stats = resume_statistics(
-        resume_from, snapshot(load_normalizer(config["checkpoint_path"]))
+        resume_from,
+        snapshot(
+            load_normalizer(
+                config["checkpoint_path"],
+                config.get("dataset", {}).get("embodiment", "desktop"),
+            )
+        ),
     )
     signature = {
         "version": CACHE_VERSION,

@@ -5,18 +5,22 @@ import io
 
 import numpy as np
 
+from wall_x.embodiments import get_embodiment
 from wall_x.robot_types import QUANTA, TELETWIN, public_robot_type
 
 from .bundle import MODEL_ID
 from .protocol import RequestError, normalize, validate
 
 PROTOCOL = "2610-dualhead-v2"
-ROW_DT = 0.0337
-HORIZON = 32
-VALID = 31
+_ARMS_PROFILE = get_embodiment(TELETWIN)
+_MOBILE_PROFILE = get_embodiment(QUANTA)
+ROW_DT = _ARMS_PROFILE.row_dt_s
+VALID = _ARMS_PROFILE.valid_rows
+HORIZON = VALID + 1
+GRIP_MIN, GRIP_MAX = _ARMS_PROFILE.gripper_range
 ARMS = ("left_ee", "right_ee")
-QUANTA_GRIPPER = f"{QUANTA}/gripper-g"
-TELETWIN_GRIPPER = f"{TELETWIN}/gripper-g"
+QUANTA_GRIPPER = _MOBILE_PROFILE.name
+TELETWIN_GRIPPER = _ARMS_PROFILE.name
 EMBODIMENTS = (QUANTA_GRIPPER, TELETWIN_GRIPPER)
 VIEWS = {
     "front": "face_view",
@@ -42,13 +46,13 @@ def wire_rows(profile, horizon=HORIZON):
 def check_mode(robot_type, mode):
     if mode not in ("auto", "arms_only", "full_body"):
         raise ValueError("Expected auto, arms_only or full_body")
-    if public_robot_type(robot_type) == TELETWIN and mode == "full_body":
+    if get_embodiment(robot_type).body == "none" and mode == "full_body":
         raise ValueError("teletwin_desktop cannot use full_body")
 
 
 def needs_body(request, robot_type, mode):
     """Select conditioning from measurements only. Output switches cannot enable inputs."""
-    mobile = public_robot_type(robot_type) == QUANTA
+    mobile = get_embodiment(robot_type).body != "none"
     if mobile and request.get("embodiment") not in (QUANTA, QUANTA_GRIPPER):
         raise RequestError(
             "unsupported_embodiment", "Expected quanta_x1_pro with a G gripper"
@@ -78,6 +82,7 @@ def metadata(
     package=None,
 ):
     robot_type = public_robot_type(robot_type)
+    profile = get_embodiment(robot_type)
     package = package or {}
     return dict(
         robot_type=robot_type,
@@ -93,10 +98,10 @@ def metadata(
             if robot_type == QUANTA
             else [TELETWIN_GRIPPER, QUANTA_GRIPPER]
         ),
-        task="B",
-        output_source="master",
+        task=profile.task,
+        output_source=profile.output_source,
         valid_rows=horizon - 1,
-        row_dt_s=ROW_DT,
+        row_dt_s=get_embodiment(robot_type).row_dt_s,
         response_profile=response_profile,
         action_horizon=horizon,
         serialized_horizon=wire_rows(response_profile, horizon),
@@ -141,8 +146,8 @@ def _state(frame, *, mobile=False, current=None):
         row = np.r_[xyz, rpy, grip]
         if not np.isfinite(row).all():
             raise ValueError(f"Non-finite {arm} reading")
-        if not 0 <= row[-1] <= 1.526:
-            raise ValueError("G gripper outside [0, 1.526] radians")
+        if not GRIP_MIN <= row[-1] <= GRIP_MAX:
+            raise ValueError(f"G gripper outside [{GRIP_MIN}, {GRIP_MAX}] radians")
         out[f"follow{i}_pos"] = row
     if mobile:
         for name, (key, width) in BODY.items():
@@ -219,10 +224,10 @@ def to_internal(payload, robot, *, robot_type=TELETWIN, horizon=HORIZON, nfe=10)
             "action_horizon",
         ),
     )
-    mobile = public_robot_type(robot_type) == QUANTA
+    mobile = get_embodiment(robot_type).body != "none"
     embodiment = payload["embodiment"]
     if embodiment in (TELETWIN, QUANTA):
-        embodiment += "/gripper-g"
+        embodiment = get_embodiment(embodiment).name
     if embodiment not in EMBODIMENTS or (mobile and embodiment != QUANTA_GRIPPER):
         raise RequestError(
             "unsupported_embodiment",
@@ -337,7 +342,7 @@ def response(
     embodiment, result, *, robot_type=TELETWIN, return_body=None, horizon=HORIZON
 ):
     """Remove the internal anchor exactly once and retain one padding row."""
-    mobile = public_robot_type(robot_type) == QUANTA
+    mobile = get_embodiment(robot_type).body != "none"
     info = result["pd_prediction"]
     if (
         result["model_valid_rows"] != horizon - 1
@@ -353,9 +358,9 @@ def response(
             raise ValueError("Invalid arm command sequence")
         rows = rows[start:].copy()
         grip = rows[: horizon - 1, 6]
-        if (grip < 0).any() or (grip > 1.526).any():
+        if (grip < GRIP_MIN).any() or (grip > GRIP_MAX).any():
             clipped = True
-            np.clip(grip, 0.0, 1.526, out=grip)
+            np.clip(grip, GRIP_MIN, GRIP_MAX, out=grip)
         rows[-1] = rows[-2]
         actions[arm] = dict(
             position=rows[:, :3].tolist(),
@@ -380,8 +385,8 @@ def response(
         normalization="provided",
         actions=actions,
         valid_rows=horizon - 1,
-        output_source="master",
-        row_dt_s=ROW_DT,
+        output_source=get_embodiment(robot_type).output_source,
+        row_dt_s=get_embodiment(robot_type).row_dt_s,
         pd_prediction=info,
         server_timing=result.get("server_timing", {}),
         history=dict(
@@ -389,7 +394,7 @@ def response(
         ),
         rtc=dict(enabled=False, effective_delay=0, trained_max_delay=0),
         control_context=dict(source="none", slots_set=0),
-        grip_check=dict(status="clipped" if clipped else "ok", max=1.526),
+        grip_check=dict(status="clipped" if clipped else "ok", max=GRIP_MAX),
     )
 
 

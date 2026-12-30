@@ -123,7 +123,7 @@ def recording(root, version="v3.0", fps=20):
 
 @pytest.fixture
 def config(tmp_path, monkeypatch):
-    monkeypatch.setattr(prep, "load_normalizer", lambda p: {})
+    monkeypatch.setattr(prep, "load_normalizer", lambda p, embodiment: {})
     monkeypatch.setattr(prep, "snapshot", lambda n: n)
 
     def write(cfg):

@@ -125,7 +125,10 @@ setup(
     url="https://github.com/X-Square-Robot/wall-x",
     python_requires=">=3.10",
     packages=find_packages(exclude=("tests", "tests.*")),
-    package_data={"wall_x.inference.dual_head": ["fla_configs/*.json"]},
+    package_data={
+        "wall_x.embodiments": ["profiles/*.yaml"],
+        "wall_x.inference.dual_head": ["fla_configs/*.json"],
+    },
     scripts=PUBLIC_SCRIPTS,
     data_files=release_data,
     ext_modules=extensions,

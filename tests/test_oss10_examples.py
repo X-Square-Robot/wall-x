@@ -85,7 +85,7 @@ def test_example_lerobot_prepare(tmp_path, monkeypatch, robot):
     assert cfg["checkpoint_path"] == str(hub / "model")
     assert read_config(path, hub / "model") == cfg
     assert read_config(path, tmp_path)["checkpoint_path"] == str(tmp_path)
-    monkeypatch.setattr(prep, "load_normalizer", lambda p: {})
+    monkeypatch.setattr(prep, "load_normalizer", lambda p, embodiment: {})
     monkeypatch.setattr(prep, "snapshot", lambda n: n)
     data = prep.prepare(cfg)
     assert prep.prepare(cfg, automatic=True).fingerprint == data.fingerprint

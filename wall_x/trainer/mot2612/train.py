@@ -19,13 +19,12 @@ import yaml
 from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.fsdp import CPUOffloadPolicy, MixedPrecisionPolicy, fully_shard
 
+from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head._dataset.physical_dynamics.fetch import MODEL_DT_SEC
 from wall_x.inference.dual_head.bundle import sha256
 from wall_x.trainer.dual_head.checkpointing import load_checkpoint, save_checkpoint
 from wall_x.trainer.dual_head.conditions import load_conditions
 from wall_x.trainer.dual_head.data import (
-    EMBODIMENT,
-    END_EFFECTOR,
     PreparedEpisodes,
     fingerprint,
 )
@@ -165,7 +164,8 @@ def run(cfg, args, rank, local_rank, stack):
         )
     stats_path = data.root / "pd_stats.json"
     stats = json.loads(stats_path.read_text())
-    norm = load_normalizer(cfg["checkpoint_path"])
+    profile = get_embodiment(data.robot_type)
+    norm = load_normalizer(cfg["checkpoint_path"], profile.name)
     if (
         not same_scales(stats, snapshot(norm))
         or fingerprint(stats) != signature["normalizer_sha256"]
@@ -181,8 +181,8 @@ def run(cfg, args, rank, local_rank, stack):
         checkpoint_path=cfg["checkpoint_path"],
         model_device="cpu",
         robot_type=data.robot_type,
-        norm_key=EMBODIMENT,
-        end_effector_type=END_EFFECTOR,
+        norm_key=profile.dataset_family,
+        end_effector_type=profile.end_effector,
         # Prompt identity only. Recording metadata drives controller and calibration.
         robot_id=cfg["prompt_robot_id"],
         action_horizon=inference_options(cfg["checkpoint_path"])["action_horizon"],
@@ -214,7 +214,7 @@ def run(cfg, args, rank, local_rank, stack):
     )
     loader = make_loader(dataset, sampler, cfg.get("dataloader", {}))
     wrapper = WallxModelWrapper(infer_cfg, training=True)
-    serving_norm = wrapper.pd.hook.normalizer_for(EMBODIMENT, END_EFFECTOR)
+    serving_norm = wrapper.pd.hook.normalizer_for(*profile.scope)
     if serving_norm is None or not same_scales(snapshot(serving_norm), stats):
         raise ValueError("Training and serving PD normalizers differ")
 

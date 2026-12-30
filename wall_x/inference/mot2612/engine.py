@@ -1,5 +1,6 @@
 """MoT PD Clean synchronous inference on the shared dual-head runtime."""
 
+from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head.engine import DualHeadEngine
 from wall_x.inference.dual_head.selfcheck import run_selfcheck as check_reference
 from wall_x.inference.routing import is_mot2612_checkpoint
@@ -46,13 +47,17 @@ class MoT2612Engine(DualHeadEngine):
             robot_id,
             num_inference_timesteps=num_inference_timesteps,
         )
-        if self.robot_type == "ex001" and self.control_mode != "full_body":
+        if self.profile.body != "none" and self.control_mode != "full_body":
             self._arms = _ArmContext(
                 checkpoint_path,
                 device,
                 shared_engine=self,
                 num_inference_timesteps=self.nfe,
             )
+
+    @property
+    def profile(self):
+        return get_embodiment(self.robot_type)
 
     @property
     def metadata(self):
@@ -72,7 +77,7 @@ class MoT2612Engine(DualHeadEngine):
             "invalid_request", "Invalid Form 2 request or unsupported fields"
         ):
             body = form2.needs_body(request, self.robot_type, self.control_mode)
-            context = self._arms if self.robot_type == "ex001" and not body else self
+            context = self._arms if self.profile.body != "none" and not body else self
             obs = form2.to_internal(
                 request,
                 context.robot,
@@ -100,7 +105,7 @@ class MoT2612Engine(DualHeadEngine):
                 return form2.profiled_reply(
                     standard, self.response_profile, self.horizon
                 )
-        if self.robot_type == "ex001":
+        if self.profile.body != "none":
             raise ValueError("quanta_x1_pro expects public_v2 Form 2 observations")
         return super().infer(request)
 

@@ -10,15 +10,15 @@ from pathlib import Path
 import av
 import numpy as np
 
+from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head._dataset.physical_dynamics.se3 import row6d_to_R
 from wall_x.robot_types import internal_robot_type, public_robot_type
 
 CAMERAS = ("faceImg", "leftImg", "rightImg")
-EMBODIMENT = "ex_normal"
-END_EFFECTOR = "gripper-G"
+EMBODIMENT, END_EFFECTOR = get_embodiment("teletwin_desktop").scope
 CACHE_VERSION = 2
 # Measured vx, vy, wz, lift, yaw, pitch. EX001 has no lateral drive.
-EX001_BODY_MASK = (True, False, True, True, True, True)
+EX001_BODY_MASK = get_embodiment("quanta_x1_pro").dof_mask[20:]
 
 
 def fingerprint(value):
