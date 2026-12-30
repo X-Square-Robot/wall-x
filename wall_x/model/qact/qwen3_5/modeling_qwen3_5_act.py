@@ -1239,7 +1239,11 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             and (_vla_cfg is not None)
             and (_vla_cfg.use_mot or _vla_cfg.mlp_moe or _vla_cfg.norm_moe)
         ):
-            if packing_active or interleave_active:
+            if (
+                packing_active
+                or interleave_active
+                or kwargs.pop("pd_cached_prefill", False)
+            ):
                 two_expert_layout = prepare_two_expert_layout_packed(
                     action_mask.to(dtype=torch.int64), device=inputs_embeds.device
                 )

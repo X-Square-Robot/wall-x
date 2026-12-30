@@ -245,3 +245,9 @@ def test_standard_profile(dual):
     args = parse(dual, "--response-profile", "standard", "--control-mode=arms_only")
     assert args.model_config.control_mode == "arms_only"
     assert args.model_config.response_profile == "standard"
+
+
+@pytest.mark.parametrize("mode", ["none", "cached", "cuda_graph"])
+def test_acceleration_modes(dual, monkeypatch, mode):
+    monkeypatch.setattr(engine, "MoT2612Engine", lambda *args, **kw: kw["accelerate"])
+    assert serving.create_policy(parse(dual, "--accelerate", mode)) == mode

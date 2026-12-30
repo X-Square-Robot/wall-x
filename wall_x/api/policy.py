@@ -126,6 +126,7 @@ class WallOSSPolicy:
         response_profile="x2robot_sync",
         device="cuda:0",
         num_inference_timesteps=None,
+        accelerate="none",
         revision=None,
         local_files_only=False,
         train_config_path=None,
@@ -158,6 +159,7 @@ class WallOSSPolicy:
             model_device=device,
             control_mode=control_mode,
             response_profile=response_profile,
+            accelerate=accelerate,
             norm_key=norm_key,
             train_config_path=str(train_config_path) if train_config_path else None,
         )
@@ -166,6 +168,8 @@ class WallOSSPolicy:
         if robot == "libero_panda":
             from wall_x.inference.mot2612.panda import PandaEngine
 
+            if accelerate != "none":
+                raise ValueError("Panda does not support acceleration")
             if not dual or control_mode != "auto" or response_profile != "x2robot_sync":
                 raise ValueError(
                     "Expected a local LIBERO WALL-OSS-1.0 policy with default control settings"

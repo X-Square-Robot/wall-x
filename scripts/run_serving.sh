@@ -24,6 +24,7 @@ Common options:
   --serialize-actions            Return robot-serialized actions.
   --no-serialize-actions         Return raw chunks (Wall-OSS-0.5 default only).
   --selfcheck PATH               Verify WALL-OSS-1.0 with a robot-specific RGB v2 fixture before serving.
+  --accelerate MODE              WALL-OSS-1.0: none (default), cached, cuda_graph.
   --control-mode MODE            WALL-OSS-1.0: auto (default), arms_only, or full_body.
   --response-profile PROFILE     WALL-OSS-1.0: x2robot_sync (default, 31 rows) or standard (32).
   --robot-id ID                  Override the WALL-OSS-1.0 prompt robot ID.
@@ -198,11 +199,11 @@ MODEL_DEVICE="${1#*=}"
             DEFAULT_PROMPT="${1#*=}"
             shift
             ;;
-        --control-mode|--response-profile|--robot-id|--selfcheck)
+        --accelerate|--control-mode|--response-profile|--robot-id|--selfcheck)
             EXTRA_ARGS+=("--model-config.${1#--}" "${2:?missing option value}")
             shift 2
             ;;
-        --control-mode=*|--response-profile=*|--robot-id=*|--selfcheck=*)
+        --accelerate=*|--control-mode=*|--response-profile=*|--robot-id=*|--selfcheck=*)
             EXTRA_ARGS+=("--model-config.${1#--}")
             shift
             ;;

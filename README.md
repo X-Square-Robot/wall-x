@@ -81,6 +81,12 @@ cache conditions and exclusions.
 | teletwin_desktop | 5.105 | 5.486 | 4026.8 | 915.2 | 962.0 |
 | quanta_x1_pro | 5.105 | 5.484 | 3395.1 | 886.5 | 1030.7 |
 
+For faster inference, pass `--accelerate cached` to the server or
+`accelerate="cached"` to `WallOSSPolicy.from_pretrained`. In a separate A800
+benchmark, warm P50 fell from 895/912 ms to 276/280 ms (arms/body), and
+to 170/164 ms with `cuda_graph`. See [conditions](docs/MOT2612.md#inference-measurements).
+The default is `none`.
+
 ### Network settings
 
 The service listens on `127.0.0.1:32195` by default.

@@ -86,6 +86,8 @@ def sample(
     layout = layout_args(pd)
     inner = _inner_batch(model, work)
 
+    decoder = getattr(model, "_pd_decoder", None)
+    suffix = None
     for k in range(nfe):
         t = times[k]
         tau = torch.where(
@@ -98,13 +100,18 @@ def sample(
             ),
         )
         h, cond = embed(ap, pd, z, tau, dev)
-        out = model.model(
-            **inner,
-            pd_action_embeds=h,
-            pd_adarms_cond=cond,
-            pd_layout=layout,
-        )
-        x_S, x_R = output_heads(ap, out.action_embeds, pd=pd)
+        if decoder is None:
+            hidden = model.model(
+                **inner,
+                pd_action_embeds=h,
+                pd_adarms_cond=cond,
+                pd_layout=layout,
+            ).action_embeds
+        elif k == 0:
+            hidden, suffix = decoder.prefill(model.model, inner, layout, h, cond, role)
+        else:
+            hidden = suffix(h, cond)
+        x_S, x_R = output_heads(ap, hidden, pd=pd)
         z_S, z_R = z[:, :, 0], z[:, :, 1]
         denom = torch.clamp(1.0 - t, min=X_PRED_CLAMP)
         v_S = (x_S - z_S) / denom

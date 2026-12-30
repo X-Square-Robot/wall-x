@@ -57,6 +57,7 @@ def get_wallx_policy(
             "num_inference_timesteps",
             "control_mode",
             "response_profile",
+            "accelerate",
             "selfcheck",
             "robot_id",
             "robot_type",
@@ -81,6 +82,7 @@ def get_wallx_policy(
             model_config.response_profile,
             model_config.control_mode,
             num_inference_timesteps=model_config.num_inference_timesteps,
+            accelerate=model_config.accelerate,
         )
         if model_config.selfcheck:
             from wall_x.inference.mot2612.engine import run_selfcheck
@@ -88,6 +90,8 @@ def get_wallx_policy(
             run_selfcheck(engine, model_config.selfcheck)
         return engine
 
+    if model_config.accelerate != "none":
+        raise ValueError("--accelerate requires WALL-OSS-1.0")
     if model_config.control_mode != "auto":
         raise ValueError("--control-mode requires WALL-OSS-1.0")
     if model_config.response_profile != "x2robot_sync":
@@ -162,6 +166,7 @@ class ServerModelConfig:
     prompt_template: str | None = None
     qwen25_prompt_template: str | None = None
     prompt_priority_order: str | None = None
+    accelerate: Literal["none", "cached", "cuda_graph"] = "none"
     control_mode: Literal["auto", "arms_only", "full_body"] = "auto"
     response_profile: Literal["x2robot_sync", "standard"] = "x2robot_sync"
     selfcheck: str | None = None

@@ -30,7 +30,11 @@ class MoT2612Engine(DualHeadEngine):
         response_profile="x2robot_sync",
         control_mode="auto",
         num_inference_timesteps=10,
+        accelerate="none",
     ):
+        if accelerate not in ("none", "cached", "cuda_graph"):
+            raise ValueError("Unknown acceleration mode")
+        self.accelerate = accelerate
         form2.check_mode(robot_type, control_mode)
         self.control_mode = control_mode
         form2.wire_rows(response_profile)
@@ -47,6 +51,10 @@ class MoT2612Engine(DualHeadEngine):
             robot_id,
             num_inference_timesteps=num_inference_timesteps,
         )
+        if accelerate != "none":
+            from wall_x.model.physical_dynamics.cached import ActionDecoder
+
+            self.wrapper.model._pd_decoder = ActionDecoder(accelerate == "cuda_graph")
         if self.profile.body != "none" and self.control_mode != "full_body":
             self._arms = _ArmContext(
                 checkpoint_path,
@@ -63,6 +71,7 @@ class MoT2612Engine(DualHeadEngine):
     def metadata(self):
         return {
             **super().metadata,
+            "accelerate": getattr(self, "accelerate", "none"),
             "control_mode": self.control_mode,
             **form2.metadata(
                 self.robot_type,

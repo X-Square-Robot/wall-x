@@ -52,6 +52,8 @@ bash scripts/install_gpu.sh oss10
 
 在 wallx-oss10 环境中运行以下命令。默认机型为 `teletwin_desktop`，全身推理请将 `ROBOT` 改为 `quanta_x1_pro`。用相同的 `ROBOT` 参数在另一个终端运行 `python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2`。该示例只打印预测结果，默认返回 31 行有效指令。使用 `--response-profile standard` 时返回 32 行，末行重复。官方同步客户端未提供历史时请指定 `--no-history`。
 
+推理默认使用参考路径 `none`。服务可加 `--accelerate cached`，SDK 可在 `WallOSSPolicy.from_pretrained` 中传 `accelerate="cached"`。在 [A800 实测](docs/MOT2612.md#inference-measurements)中，双臂和全身的热请求 P50 分别从 895/912 ms 降至 276/280 ms，固定布局使用 `cuda_graph` 后为 170/164 ms。
+
 ~~~bash
 export MODEL="$HOME/wall-oss-1.0" ROBOT=teletwin_desktop
 hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
