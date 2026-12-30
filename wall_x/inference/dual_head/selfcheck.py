@@ -1,4 +1,4 @@
-"""Numerical regression checks against a separately generated 2612-2B reference."""
+"""Numerical regression checks against a separately generated WALL-OSS-1.0 reference."""
 
 import hashlib
 import importlib
@@ -133,7 +133,7 @@ def compare(expected, actual, *, atol=1e-5, rtol=1e-5):
 
 def capture_fixture(engine, requests, *, prefix_errors=None):
     """Capture trusted local Golden cases for base and export comparisons."""
-    from wall_x.inference.mot2612 import form2
+    from wall_x.inference.oss10 import form2
 
     from ._reference.serving import v24_guards
 

@@ -274,7 +274,7 @@ def prepare(config, *, automatic=False, resume_from=None):
         if fingerprint(train_ids) != conditioning["train_ids_sha256"]:
             raise ValueError("Training split differs from trajectory calibration")
     if robot == "libero_panda":
-        from wall_x.trainer.mot2612.panda import training_base
+        from wall_x.trainer.oss10.panda import training_base
 
         config = dict(config, checkpoint_path=training_base(config, sources))
     stats = resume_statistics(

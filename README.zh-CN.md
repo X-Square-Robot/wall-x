@@ -2,6 +2,32 @@
 
 Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理代码，当前公开范围包含 LeRobot 数据链路、Qwen2.5 和 Qwen3.5 双头模型、Wall-OSS-0.5 训练配置、最小 fake inference、LIBERO 仿真评测、open-loop WebSocket 评测，以及安装时编译的导出 CUDA 算子源码。
 
+## 安装速查
+
+请准备独立的 Python 3.10 环境和 CUDA 12.8 工具链，在仓库根目录执行安装脚本。
+
+| 使用场景 | 安装方式 | 依赖清单 |
+| --- | --- | --- |
+| 新用户使用 WALL-OSS-1.0 | `bash scripts/install_gpu.sh oss10` | [requirements-oss10.txt](requirements-oss10.txt) |
+| 复现 Wall-OSS-0.5 | [单独安装 0.5](#安装-wall-oss-05) | [requirements.txt](requirements.txt) |
+
+## 无真机快速上手
+
+在 WALL-OSS-1.0 的 GPU 环境中运行以下 10 行代码。首次运行会下载权重，已有本地副本时可把仓库名换为下载目录。示例使用合成 RGB 图像和双臂状态，不启动服务、不发送真机指令。输出包括 31 步有效预测、双臂动作键名、各自的 XYZ 形状 `(31, 3)` 和首次预测耗时（秒，不含加载时间）。
+
+~~~python
+import time
+import numpy as np
+from wall_x import WallOSSPolicy
+policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0")
+images = {k: np.zeros((480, 640, 3), np.uint8) for k in ("front", "left_wrist", "right_wrist")}
+arm = dict(position=[0.30, 0.12, 0.22], rotation_rpy=[0.1, 0.2, 0.0], gripper=0.45)
+state = dict(left_ee=arm, right_ee=dict(arm, position=[0.30, -0.12, 0.22]))
+start = time.perf_counter()
+out = policy.predict("Pick up the ball.", images, state)
+print(out.valid_rows, {k: np.shape(v["position"]) for k, v in out.actions.items()}, time.perf_counter() - start)
+~~~
+
 ## 最新动态
 
 - 1.2.0 引入 WALL-OSS-1.0 双头模型，支持 teletwin_desktop 双臂与 quanta_x1_pro 全身同步推理、LeRobot 微调和开环评测。它取代了临时的 Qwen3.5 单头模型，后续仅维护 Wall-OSS-0.5 和 WALL-OSS-1.0。已有单头权重请保留配套代码版本。
@@ -16,9 +42,9 @@ Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理�
 | 权重 | 安装目标 | 使用指南 |
 | --- | --- | --- |
 | [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5)（Qwen2.5-VL） | `oss05` | [训练与部署](workspace/README.md) |
-| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0)（Qwen3.5-2B 双头） | `oss10` | [模型卡](docs/MODEL_CARD_WALL_OSS_1_0.md) · [下载与自检](docs/MOT2612.md#assets) · [合成数据全流程](docs/MOT2612.md#synthetic-walkthrough) |
+| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0)（Qwen3.5-2B 双头） | `oss10` | [模型卡](docs/MODEL_CARD_WALL_OSS_1_0.md) · [下载与自检](docs/WALL_OSS_1_0.md#assets) · [合成数据全流程](docs/WALL_OSS_1_0.md#synthetic-walkthrough) |
 
-WALL-OSS-1.0 保留安装别名 `mot2612` 和协议标识 `model_id=2612-mot-2b-api`。可传入 HF 下载根目录或 `model/` 子目录。校验时只允许 `model/` 中存在清单指定的真实文件，请将报告及缓存保存在外部。
+WALL-OSS-1.0 多本体包的协议标识为 `model_id=wall-oss-1.0`。可传入 HF 下载根目录或 `model/` 子目录。校验时只允许 `model/` 中存在清单指定的真实文件，请将报告及缓存保存在外部。
 
 两版模型共用 `bash scripts/run_serving.sh --checkpoint-path DIR`，通过权重配置自动识别。Wall-OSS-0.5 默认返回原始动作，WALL-OSS-1.0 返回序列化的 R 头双臂指令，quanta_x1_pro 还包含 S 头的身体预测。
 
@@ -30,39 +56,45 @@ Wall-OSS-0.5 默认禁止执行 FAST 动作分词器的自定义代码。如需�
 
 下方命令默认使用已验证的环境。其他工具链可参考[安装参数](docs/CLUSTER.md#installation-overrides)。
 WALL-OSS-1.0 从模型目录读取版本信息和归一化统计量。加载前请从可信渠道核对清单摘要。
-可用已导出的微调包开始下一轮训练，导出时仍需指定这一轮使用的基座。
-新训练和开环回放的默认种子为 42，窗口分布可通过 [sampling 配置](docs/MOT2612.md#sampling-options) 调整。
+可用已导出的微调包开始下一轮训练，导出时会自动读取本轮训练的基座路径，路径变化后再显式传入 `--base`。
+新训练和开环回放的默认种子为 42，窗口分布可通过 [sampling 配置](docs/WALL_OSS_1_0.md#sampling-options) 调整。
 服务默认使用 `--num-inference-timesteps 10`，修改步数后需重新评估推理效果。
 
 请按[安装指南](README.md#environment-setup)为两个模型分别创建 Python 3.10 环境。安装前准备好 CUDA 12.8 工具链，在仓库根目录运行对应命令。脚本会安装训练和推理依赖，并检查 CUDA 扩展。
+
+### 安装 Wall-OSS-0.5
 
 ~~~bash
 conda create -y -n wallx-oss05 python=3.10 pip=24.3.1
 conda activate wallx-oss05
 bash scripts/install_gpu.sh oss05
+~~~
 
+### 安装 WALL-OSS-1.0
+
+~~~bash
 conda create -y -n wallx-oss10 python=3.10 pip=24.3.1
 conda activate wallx-oss10
 bash scripts/install_gpu.sh oss10
 ~~~
 
-使用 Wall-OSS-0.5 前切回 wallx-oss05 环境。双头模型请参考 [WALL-OSS-1.0 指南](docs/MOT2612.md)。
+使用 Wall-OSS-0.5 前切回 wallx-oss05 环境。双头模型请参考 [WALL-OSS-1.0 指南](docs/WALL_OSS_1_0.md)。
 
 ## WALL-OSS-1.0 快速验证
 
 在 wallx-oss10 环境中运行以下命令。默认机型为 `teletwin_desktop`，全身推理请将 `ROBOT` 改为 `quanta_x1_pro`。用相同的 `ROBOT` 参数在另一个终端运行 `python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 2`。该示例只打印预测结果，默认返回 31 行有效指令。使用 `--response-profile standard` 时返回 32 行，末行重复。官方同步客户端未提供历史时请指定 `--no-history`。
 
-推理默认使用参考路径 `none`。服务可加 `--accelerate cached`，SDK 可在 `WallOSSPolicy.from_pretrained` 中传 `accelerate="cached"`。在 [A800 实测](docs/MOT2612.md#inference-measurements)中，双臂和全身的热请求 P50 分别从 895/912 ms 降至 276/280 ms，固定布局使用 `cuda_graph` 后为 170/164 ms。
+推理默认使用参考路径 `none`。服务可加 `--accelerate cached`，SDK 可在 `WallOSSPolicy.from_pretrained` 中传 `accelerate="cached"`。在 [A800 实测](docs/WALL_OSS_1_0.md#inference-measurements)中，双臂和全身的热请求 P50 分别从 895/912 ms 降至 276/280 ms，固定布局使用 `cuda_graph` 后为 170/164 ms。
 
 ~~~bash
 export MODEL="$HOME/wall-oss-1.0" ROBOT=teletwin_desktop
 hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
-python -m wall_x.inference.mot2612.bundle "$MODEL"
+python -m wall_x.inference.oss10.bundle "$MODEL"
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
   --selfcheck "$MODEL/fixtures/$ROBOT" --host 127.0.0.1 --port 43821
 ~~~
 
-[原生 RTC](docs/MOT2612.md#real-time-chunking) 默认关闭。服务端可加
+[原生 RTC](docs/WALL_OSS_1_0.md#real-time-chunking) 默认关闭。服务端可加
 `--enable-rtc --max-inference-delay 4`，客户端需固定会话并回传已承诺执行的动作段。
 本次 A800 实测中，CUDA Graph 仍超过 4 步窗口。6 步窗口在本机测试中有余量，部署前需计入网络和控制端耗时。
 
@@ -80,28 +112,34 @@ out = policy.predict("Pick up the ball.", images, state)
 print(out.valid_rows, out.actions["left_ee"]["position"][0])
 ~~~
 
-[完整示例](docs/MOT2612.md#python-sdk)说明了状态单位、历史输入和 Wall-OSS-0.5 的返回格式。
+[完整示例](docs/WALL_OSS_1_0.md#python-sdk)说明了状态单位、历史输入和 Wall-OSS-0.5 的返回格式。
 
-### 扩展推理本体
+### WALL-OSS-1.0 推理本体
 
-原版模型包支持 `teletwin_desktop/gripper-g` 和 `quanta_x1_pro/gripper-g`。
-加载含对应统计量的审核版模型包后，SDK 和 Form 2 服务还支持
-`teletwin_desktop/gripper-h`、`quanta_x1_pro/gripper-h`、`quanta_x1/gripper-g`、
-`quanta_x1/gripper-h`、`desktop_agilex/gripper` 和 `desktop_yam/gripper`。
-请显式指定 `embodiment` 并核对握手列表。G 接受 0–1.526 rad，H 标称行程为 0–4.6 rad，
-5.5 rad 仅用于协议校验与输出裁剪。AgileX 和 YAM 使用 0–1 归一化值。
-详见[坐标系、夹爪量程与模型包要求](docs/MOT2612.md#embodiment-selection)。
+v1.3 多本体包包含 **8 种推理配置、6 组归一化统计**。TeleTwin 与 Quanta X1 Pro 在夹爪类型相同时共用统计。Quanta X1 的 G、H 各有一组，AgileX 与 YAM 各有一组。
+
+| Form 2 本体标识 | 观测 | 夹爪 |
+| --- | --- | --- |
+| `teletwin_desktop/gripper-g`, `teletwin_desktop/gripper-h` | 双臂 | G 或 H（弧度） |
+| `quanta_x1_pro/gripper-g`, `quanta_x1_pro/gripper-h` | 双臂，可选全身 | G 或 H（弧度） |
+| `quanta_x1/gripper-g`, `quanta_x1/gripper-h` | 双臂 | G 或 H（弧度） |
+| `desktop_agilex/gripper` | 双臂 | 归一化 0–1 |
+| `desktop_yam/gripper` | 双臂，抓取坐标系 | 归一化 0–1 |
+
+G 夹爪输入范围为 0–1.526 rad。H 夹爪标称行程为 0–4.6 rad，5.5 rad 仅为校验上界。请遵循设备标定限位。通过 `embodiment=` 选择本体，并核对[握手信息与坐标系约定](docs/WALL_OSS_1_0.md#embodiment-selection)。
+
+[LIBERO 单臂微调与闭环评测](docs/LIBERO_OSS10.md) 使用单独导出的 `libero_panda/gripper` 模型。基准成绩待完整训练与评测结束后补充。
 
 ## 使用 LeRobot 训练
 
 WALL-OSS-1.0 正常训练结束后默认导出 `<output_dir>/final/`，可直接用于推理和评测。
 续训请使用完整的 `step_XXXXXX` 目录。若要导出其他步数，执行
-`python -m wall_x.trainer.mot2612.export --step /path/to/run/step_002000`，
+`python -m wall_x.trainer.oss10.export --step /path/to/run/step_002000`，
 产物默认写入 `/path/to/run/inference/step_002000/`。可在训练 YAML 顶层设置
 `auto_export_final`、`export_every_save` 和 `keep_last_checkpoints`，
-详见[保存、导出与清理策略](docs/MOT2612.md#export-and-verification)。
+详见[保存、导出与清理策略](docs/WALL_OSS_1_0.md#export-and-verification)。
 
-若双臂 LeRobot 数据已按 20 Hz 同步，且使用[默认列名与单位](docs/MOT2612.md#automatic-dataset-preparation)，将下面的内容保存为 `train.yml`，即可单卡启动。全局 rank 0 自动生成或复用 `<output_dir>/data_cache`。使用 Hugging Face 数据集时，可将 `root` 替换为 `repo_id: 组织名/数据集名`。
+若双臂 LeRobot 数据已按 20 Hz 同步，且使用[默认列名与单位](docs/WALL_OSS_1_0.md#automatic-dataset-preparation)，将下面的内容保存为 `train.yml`，即可单卡启动。全局 rank 0 自动生成或复用 `<output_dir>/data_cache`。使用 Hugging Face 数据集时，可将 `root` 替换为 `repo_id: 组织名/数据集名`。
 
 ~~~yaml
 checkpoint_path: /path/to/wall-oss-1.0
@@ -112,16 +150,16 @@ num_training_steps: 1000
 ~~~
 
 ~~~bash
-python -m wall_x.trainer.mot2612.train --config train.yml
+python -m wall_x.trainer.oss10.train --config train.yml
 ~~~
 
-WALL-OSS-1.0 大数据集可从每卡 `micro_batch_size: 4`、梯度累积 1 步、4 个加载进程和开启梯度检查点开始。小数据集建议保留每卡 1 条样本的默认值。[单卡 A800 共享环境测试](docs/MOT2612.md#batching-and-throughput)启用了 CPU 卸载，吞吐从 0.154 提升至 0.365 样本/秒。请在目标集群上复测。
+WALL-OSS-1.0 大数据集可从每卡 `micro_batch_size: 4`、梯度累积 1 步、4 个加载进程和开启梯度检查点开始。小数据集建议保留每卡 1 条样本的默认值。[单卡 A800 共享环境测试](docs/WALL_OSS_1_0.md#batching-and-throughput)启用了 CPU 卸载，吞吐从 0.154 提升至 0.365 样本/秒。请在目标集群上复测。
 
 [多机启动](docs/CLUSTER.md#multi-node-wall-oss-10)时，每台机器执行一次下方命令。将主机名替换为节点 0 的可达地址，第二台机器设置 `NODE_RANK=1`。所有节点共用同一配置、缓存和输出目录。
 
 ~~~bash
 NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4 MASTER_ADDR=train-0.example.org MASTER_PORT=29501 \
-  bash scripts/run_training_mot2612.sh --config /shared/train.yml
+  bash scripts/run_training_oss10.sh --config /shared/train.yml
 ~~~
 
 

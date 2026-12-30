@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import torch
 
-from wall_x.inference.mot2612 import form2, openloop
-from wall_x.inference.mot2612.engine import MoT2612Engine
+from wall_x.inference.oss10 import form2, openloop
+from wall_x.inference.oss10.engine import OSS10Engine
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def request_data():
 
 def test_handshake_and_invalid_timing():
     meta = dict(
-        MoT2612Engine.__new__(MoT2612Engine).metadata,
+        OSS10Engine.__new__(OSS10Engine).metadata,
         checkpoint_step=15,
         manifest_sha256="a" * 64,
     )
@@ -237,7 +237,7 @@ def test_mobile_requires_complete_state(mobile_request, key, bad):
 
 
 def test_ex001_endpoint_isolation(mobile_request):
-    engine = MoT2612Engine.__new__(MoT2612Engine)
+    engine = OSS10Engine.__new__(OSS10Engine)
     engine.robot_type = "ex001"
     engine._lock = threading.RLock()
     engine.robot = None
@@ -287,7 +287,7 @@ def test_ex001_wrong_fixture_or_prompt_rejected(tmp_path):
     from wall_x.inference.dual_head._reference.infer.infer_config import (
         validate_robot_identity,
     )
-    from wall_x.inference.mot2612.engine import run_selfcheck
+    from wall_x.inference.oss10.engine import run_selfcheck
 
     assert validate_robot_identity("ex001", None, "ex_normal") == "10231"
     with pytest.raises(ValueError, match="Inconsistent"):
@@ -298,7 +298,7 @@ def test_ex001_wrong_fixture_or_prompt_rejected(tmp_path):
     with pytest.raises(ValueError, match="robot type"):
         run_selfcheck(
             SimpleNamespace(
-                model_id="2612-mot-2b-api",
+                model_id="wall-oss-1.0",
                 package_identity={"manifest_sha256": "a" * 64},
                 robot_type="ex001",
             ),
@@ -315,7 +315,7 @@ def test_mobile_history_requires_time_axis(mobile_request):
 
 
 def test_ex001_openloop():
-    engine = MoT2612Engine.__new__(MoT2612Engine)
+    engine = OSS10Engine.__new__(OSS10Engine)
     engine.robot_type = "ex001"
     openloop.check_server(engine.metadata, robot_type="ex001")
     data = SimpleNamespace(
@@ -383,7 +383,7 @@ def test_body_report_keeps_arm_metric_and_excludes_lateral_velocity(
 
 @pytest.mark.parametrize("name", form2.EMBODIMENTS)
 def test_desktop_openloop_selects_and_checks_embodiment(name):
-    meta = MoT2612Engine.__new__(MoT2612Engine).metadata
+    meta = OSS10Engine.__new__(OSS10Engine).metadata
     openloop.check_server(meta, embodiment=name)
     data = SimpleNamespace(
         robot_type="desktop",
@@ -416,8 +416,8 @@ def test_desktop_openloop_selects_and_checks_embodiment(name):
 def test_public_robot_defaults_and_legacy_fixtures(tmp_path, public, legacy):
     import json
 
-    from wall_x.inference.mot2612.bundle import MODEL_ID
-    from wall_x.inference.mot2612.engine import run_selfcheck
+    from wall_x.inference.oss10.bundle import MODEL_ID
+    from wall_x.inference.oss10.engine import run_selfcheck
 
     for name in (legacy, public):
         assert openloop.select_embodiment(name) == public + "/gripper-g"
@@ -428,7 +428,7 @@ def test_public_robot_defaults_and_legacy_fixtures(tmp_path, public, legacy):
         with pytest.raises(ValueError, match="different checkpoint"):
             run_selfcheck(
                 SimpleNamespace(
-                    model_id="2612-mot-2b-api",
+                    model_id="wall-oss-1.0",
                     package_identity={"manifest_sha256": "a" * 64},
                     robot_type=public,
                 ),

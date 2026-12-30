@@ -22,7 +22,7 @@ from wall_x._vendor.harrix.serving.websocket_policy_server import (
     DEFAULT_PORT,
     WebsocketPolicyServer,
 )
-from wall_x.inference.routing import is_mot2612_checkpoint
+from wall_x.inference.routing import is_oss10_checkpoint
 from wall_x.robot_types import TELETWIN, internal_robot_type
 
 
@@ -44,7 +44,7 @@ def get_wallx_policy(
     model_config, image_passing_mode, serialize_actions=True, *, dual=None
 ):
     if dual is None:
-        dual = is_mot2612_checkpoint(model_config.checkpoint_path)
+        dual = is_oss10_checkpoint(model_config.checkpoint_path)
     if dual:
         if not serialize_actions:
             raise ValueError("WALL-OSS-1.0 requires serialized commands")
@@ -74,9 +74,9 @@ def get_wallx_policy(
                 f"WALL-OSS-1.0 does not support these overrides: {unsupported}"
             )
 
-        from wall_x.inference.mot2612.engine import MoT2612Engine
+        from wall_x.inference.oss10.engine import OSS10Engine
 
-        engine = MoT2612Engine(
+        engine = OSS10Engine(
             model_config.checkpoint_path,
             model_config.model_device,
             model_config.robot_id,
@@ -89,7 +89,7 @@ def get_wallx_policy(
             max_inference_delay=model_config.max_inference_delay,
         )
         if model_config.selfcheck:
-            from wall_x.inference.mot2612.engine import run_selfcheck
+            from wall_x.inference.oss10.engine import run_selfcheck
 
             run_selfcheck(engine, model_config.selfcheck)
         return engine
@@ -248,7 +248,7 @@ def create_policy(args: Args):
             f"Unsupported model type: {args.model_type!r}. "
             "The public package only supports model_type='wallx'."
         )
-    dual = is_mot2612_checkpoint(model_config.checkpoint_path)
+    dual = is_oss10_checkpoint(model_config.checkpoint_path)
     if dual and (
         args.env != EnvMode.X2ROBOT
         or args.enable_cuda_graph

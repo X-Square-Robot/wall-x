@@ -11,6 +11,10 @@ from pathlib import Path
 import pytest
 
 _FORBIDDEN = re.compile(
+    rb"mot"
+    rb"2612|"
+    rb"2612-"
+    rb"mot|"
     rb"tr0"
     rb"72|gitlab\.x2robot\.com|\.plat\.x2robot\.com"
     rb"|/mnt/(?:cpfs|nas)/|/[U]sers/[^/ \n]+/|XRZM\d{2}[A-Z]{2}\d{10}"
@@ -35,6 +39,8 @@ def _check_public_file(name, data):
 @pytest.mark.parametrize(
     "example",
     [
+        b"MoT" b"2612",
+        b"2612-" b"mot",
         b"TR0" b"72",
         b"gitlab." b"x2robot.com",
         b"/mnt/" b"nas/private",
@@ -98,12 +104,12 @@ def test_distribution_contains_public_assets_only(tmp_path):
             "wall_x/embodiments/profiles/teletwin_desktop.yaml",
             "wall_x/embodiments/profiles/quanta_x1_pro.yaml",
             "wall_x/inference/routing.py",
-            "wall_x/inference/mot2612/bundle.py",
-            "wall_x/inference/mot2612/engine.py",
-            "wall_x/inference/mot2612/form2.py",
-            "wall_x/inference/mot2612/openloop.py",
-            "check_mot2612_numerics.py",
-            "docs/MOT2612.md",
+            "wall_x/inference/oss10/bundle.py",
+            "wall_x/inference/oss10/engine.py",
+            "wall_x/inference/oss10/form2.py",
+            "wall_x/inference/oss10/openloop.py",
+            "check_oss10_numerics.py",
+            "docs/WALL_OSS_1_0.md",
             "docs/LIBERO_OSS10.md",
             "wall_x/embodiments/profiles/desktop_agilex.yaml",
             "wall_x/embodiments/profiles/desktop_yam.yaml",
@@ -112,9 +118,9 @@ def test_distribution_contains_public_assets_only(tmp_path):
             "wall_x/embodiments/profiles/quanta_x1_h.yaml",
             "wall_x/embodiments/profiles/quanta_x1_pro_h.yaml",
             "wall_x/embodiments/profiles/teletwin_desktop_h.yaml",
-            "wall_x/inference/mot2612/panda.py",
-            "wall_x/trainer/mot2612/panda.py",
-            "workspace/example/mot2612_libero_panda_lerobot.yml",
+            "wall_x/inference/oss10/panda.py",
+            "wall_x/trainer/oss10/panda.py",
+            "workspace/example/oss10_libero_panda_lerobot.yml",
             "eval_libero_oss10.py",
             "docs/MODEL_CARD_WALL_OSS_1_0.md",
             "wall_oss10_client_example.py",
@@ -128,25 +134,25 @@ def test_distribution_contains_public_assets_only(tmp_path):
             "wall_x/trainer/export_oss05.py",
             "wall_x/inference/dual_head/engine.py",
             "wall_x/inference/dual_head/fla_configs/l2norm_fwd_kernel.json",
-            "wall_x/trainer/mot2612/train.py",
-            "wall_x/trainer/mot2612/samples.py",
-            "wall_x/trainer/mot2612/export.py",
-            "workspace/example/mot2612_teletwin_desktop_lerobot.yml",
-            "workspace/example/mot2612_quanta_x1_pro_lerobot.yml",
-            "wall_x/trainer/mot2612/launch.py",
+            "wall_x/trainer/oss10/train.py",
+            "wall_x/trainer/oss10/samples.py",
+            "wall_x/trainer/oss10/export.py",
+            "workspace/example/oss10_teletwin_desktop_lerobot.yml",
+            "workspace/example/oss10_quanta_x1_pro_lerobot.yml",
+            "wall_x/trainer/oss10/launch.py",
             "wall_x/trainer/fsdp_trainer/train_fsdp.py",
             "wall_x/trainer/scheduler/scheduler.py",
             "workspace/example/lerobot/wall_oss05_dualarm_smoke.yml",
-            "requirements-mot2612-training.txt",
-            "requirements-mot2612-wandb.txt",
-            "wall_x/trainer/mot2612/tracking.py",
+            "requirements-oss10-training.txt",
+            "requirements-oss10-wandb.txt",
+            "wall_x/trainer/oss10/tracking.py",
             "requirements-oss05-training.txt",
             "wall_x/inference/dual_head/fla_configs/chunk_fwd_kernel_o.json",
-            "requirements-mot2612.txt",
+            "requirements-oss10.txt",
             "THIRD_PARTY_NOTICES.md",
             "run_serving.sh",
-            "run_training_mot2612.sh",
-            "check_mot2612_export.py",
+            "run_training_oss10.sh",
+            "check_oss10_export.py",
             "draw_openloop_plot.py",
         ):
             assert any(n.endswith(suffix) for n in names), suffix
@@ -212,7 +218,15 @@ def test_hub_card_and_entry_points():
     ):
         assert "WALL-OSS-1.0" in doc
         assert "x-square-robot/wall-oss-1.0" in doc
-        assert "2612-mot-2b-api" in doc
+        assert "model_id=wall-oss-1.0" in doc
+        for name in ("teletwin_desktop", "quanta_x1_pro", "quanta_x1"):
+            for gripper in ("g", "h"):
+                assert f"{name}/gripper-{gripper}" in doc
+        for name in ("desktop_agilex", "desktop_yam", "libero_panda"):
+            assert f"{name}/gripper" in doc
+        quickstart = doc.split("~~~python\n", 1)[1].split("~~~", 1)[0]
+        assert len(quickstart.splitlines()) == 10
+        compile(quickstart, "<quickstart>", "exec")
         assert "teletwin_desktop" in doc and "quanta_x1_pro" in doc
         assert not re.search(r"\b(desktop|ex001)\b", doc, re.I)
     for script in re.findall(r"(?:bash|python) (scripts/[\w.]+)", body):
@@ -221,13 +235,13 @@ def test_hub_card_and_entry_points():
 
 def test_wandb_is_an_optional_training_dependency():
     root = Path(__file__).resolve().parents[1]
-    for name in ("requirements-mot2612.txt", "requirements-mot2612-training.txt"):
+    for name in ("requirements-oss10.txt", "requirements-oss10-training.txt"):
         assert "wandb" not in (root / name).read_text().lower()
-    optional = root / "requirements-mot2612-wandb.txt"
+    optional = root / "requirements-oss10-wandb.txt"
     assert optional.read_text().strip() == "wandb==0.24.2"
 
 
-def test_oss10_and_mot2612_use_same_installer(tmp_path):
+def test_installer_selects_model_dependencies(tmp_path):
     # Stub both tools so the CPU test never installs packages or requires CUDA.
     script = Path(__file__).resolve().parents[1] / "scripts/install_gpu.sh"
     tools = tmp_path / "bin"
@@ -253,10 +267,9 @@ def test_oss10_and_mot2612_use_same_installer(tmp_path):
 
     public = commands("oss10")
     assert (
-        "0 -m pip install --no-build-isolation -r requirements-mot2612-training.txt"
+        "0 -m pip install --no-build-isolation -r requirements-oss10-training.txt"
         in public
     )
-    assert public == commands("mot2612").replace("mot2612\n", "oss10\n")
     assert (
         "1 -m pip install --no-build-isolation -r requirements-oss05-training.txt"
         in commands("oss05")

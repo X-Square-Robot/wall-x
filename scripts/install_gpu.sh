@@ -4,8 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
   oss05) requirements=requirements-oss05-training.txt; export WALLX_BUILD_CUDA=1 ;;
-  oss10|mot2612) requirements=requirements-mot2612-training.txt; export WALLX_BUILD_CUDA=0 ;;
-  *) echo "Usage: bash scripts/install_gpu.sh {oss05|oss10|mot2612}" >&2; exit 2 ;;
+  oss10) requirements=requirements-oss10-training.txt; export WALLX_BUILD_CUDA=0 ;;
+  *) echo "Usage: bash scripts/install_gpu.sh {oss05|oss10}" >&2; exit 2 ;;
 esac
 
 TORCH_VERSION="${TORCH_VERSION:-2.10.0+cu128}"
@@ -35,7 +35,7 @@ python -m pip install --index-url "$TORCH_INDEX_URL" "${torch_packages[@]}"
 tmp_wheels=$(mktemp -d)
 trap 'rm -rf -- "$tmp_wheels"' EXIT
 if [[ "$TORCH_VERSION" != 2.10.0+cu128 || "$TORCHVISION_VERSION" != 0.25.0+cu128 || "$TORCHAUDIO_VERSION" != 2.10.0+cu128 ]]; then
-  if [[ "$1" == oss05 ]]; then base=requirements.txt; else base=requirements-mot2612.txt; fi
+  if [[ "$1" == oss05 ]]; then base=requirements.txt; else base=requirements-oss10.txt; fi
   grep -Ev '^(torch|torchvision|torchaudio)==' "$base" > "$tmp_wheels/$base"
   printf '%s\n' "${torch_packages[@]}" >> "$tmp_wheels/$base"
   cp "$requirements" "$tmp_wheels/"
@@ -87,7 +87,7 @@ if sys.argv[1] == "oss05":
     print("Wall-X CUDA extension", load().__file__)
 else:
     from wall_x.inference.dual_head.engine import configure_runtime
-    from wall_x.inference.mot2612.engine import MoT2612Engine
+    from wall_x.inference.oss10.engine import OSS10Engine
 
     configure_runtime()
     import causal_conv1d

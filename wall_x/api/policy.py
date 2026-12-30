@@ -75,7 +75,7 @@ def _images(images):
     import numpy as np
     from PIL import Image
 
-    from wall_x.inference.mot2612.form2 import LocalRGB
+    from wall_x.inference.oss10.form2 import LocalRGB
 
     result = {}
     for name, value in images.items():
@@ -139,8 +139,8 @@ class WallOSSPolicy:
             get_wallx_policy,
         )
         from wall_x.embodiments import get_embodiment
-        from wall_x.inference.mot2612.form2 import PUBLIC_PROFILES
-        from wall_x.inference.routing import is_mot2612_checkpoint
+        from wall_x.inference.oss10.form2 import PUBLIC_PROFILES
+        from wall_x.inference.routing import is_oss10_checkpoint
         from wall_x.robot_types import public_robot_type
 
         profile = get_embodiment(robot_type if embodiment is None else embodiment)
@@ -154,7 +154,7 @@ class WallOSSPolicy:
         path, temporary = _checkpoint(
             pretrained_model_name_or_path, revision, local_files_only
         )
-        dual = is_mot2612_checkpoint(path)
+        dual = is_oss10_checkpoint(path)
         if not dual and (
             robot != profile.robot_type
             or robot not in ("teletwin_desktop", "quanta_x1_pro")
@@ -180,7 +180,7 @@ class WallOSSPolicy:
         if num_inference_timesteps is not None:
             cfg.num_inference_timesteps = num_inference_timesteps
         if robot == "libero_panda":
-            from wall_x.inference.mot2612.panda import PandaEngine
+            from wall_x.inference.oss10.panda import PandaEngine
 
             if enable_rtc or max_inference_delay != 4:
                 raise ValueError("RTC is unavailable for Panda")
@@ -222,7 +222,7 @@ class WallOSSPolicy:
         Wall-OSS-0.5 accepts its native state, or public_v2 arm observations.
         """
         from wall_x.embodiments import get_embodiment
-        from wall_x.inference.mot2612 import form2
+        from wall_x.inference.oss10 import form2
 
         profile = self.profile if embodiment is None else get_embodiment(embodiment)
         frames = _images(images)

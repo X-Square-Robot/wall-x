@@ -1,4 +1,4 @@
-"""Resolve 2612-2B processor and dynamics files from the selected package."""
+"""Resolve WALL-OSS-1.0 processor and dynamics files from the selected package."""
 
 from __future__ import annotations
 
@@ -165,7 +165,7 @@ def resolve_portable_data_config_path(
     checkpoint = Path(checkpoint_path).resolve() if checkpoint_path else None
     src = _resolve_existing_path(data_config_path, ckpt_dir=checkpoint)
     if src is None:
-        raise FileNotFoundError(f"Missing 2612-2B data config: {data_config_path}")
+        raise FileNotFoundError(f"Missing WALL-OSS-1.0 data config: {data_config_path}")
     raw = src.read_text(encoding="utf-8")
     cfg = yaml.safe_load(raw)
     ds = cfg["dataset"]
@@ -220,12 +220,12 @@ def heal_missing_infer_config_paths(
     data = train_config.setdefault("data", {})
     value = train_config.get("processor_path") or model.get("processor_path")
     if not value:
-        raise FileNotFoundError("Missing 2612-2B processor_path")
+        raise FileNotFoundError("Missing WALL-OSS-1.0 processor_path")
     proc = Path(value).expanduser()
     if checkpoint and not proc.is_absolute():
         proc = checkpoint / proc
     if not (proc / "processor_config.json").is_file():
-        raise FileNotFoundError(f"Missing 2612-2B processor config in {proc}")
+        raise FileNotFoundError(f"Missing WALL-OSS-1.0 processor config in {proc}")
     train_config["processor_path"] = model["processor_path"] = str(proc.resolve())
     if typed_cfg is not None:
         typed_cfg.model.processor_path = model["processor_path"]

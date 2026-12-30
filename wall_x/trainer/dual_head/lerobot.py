@@ -28,7 +28,7 @@ def check_keys(options, allowed, name):
 
 
 def read_config(path, checkpoint_path=None):
-    from wall_x.inference.mot2612.bundle import model_directory
+    from wall_x.inference.oss10.bundle import model_directory
 
     config = yaml.safe_load(Path(path).read_text())
     checkpoint = checkpoint_path or config.get("checkpoint_path")

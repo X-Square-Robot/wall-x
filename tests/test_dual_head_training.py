@@ -89,7 +89,7 @@ def test_native_task_b_uses_aligned_master_labels():
 
 
 def test_corrupt_release_statistics_fail_before_sampling(tmp_path):
-    from wall_x.inference.mot2612 import bundle
+    from wall_x.inference.oss10 import bundle
 
     root = tmp_path / "stats"
     root.mkdir()

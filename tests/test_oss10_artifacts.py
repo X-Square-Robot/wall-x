@@ -11,12 +11,12 @@ import torch
 import torch.distributed.checkpoint as dcp
 from safetensors.torch import save_file
 
-from wall_x.inference.mot2612 import bundle
+from wall_x.inference.oss10 import bundle
 from wall_x.trainer.dual_head.checkpointing import _resume_contract, training_config
 from wall_x.trainer.dual_head.data import fingerprint
 from wall_x.trainer.dual_head.export import EMBED, HEAD, NORMALIZERS, PREFIX
 from wall_x.trainer.dual_head.lerobot import normalize_config
-from wall_x.trainer.mot2612 import artifacts, export, train
+from wall_x.trainer.oss10 import artifacts, export, train
 
 
 @pytest.mark.parametrize("key", ["auto_export_final", "export_every_save"])

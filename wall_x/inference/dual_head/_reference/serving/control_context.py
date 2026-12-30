@@ -1,6 +1,6 @@
-"""Control context of the deployed robot in Physical Dynamics G[20:34] (2612-2B serving; off by default).
+"""Control context of the deployed robot in Physical Dynamics G[20:34] (WALL-OSS-1.0 serving; off by default).
 
-2612-2B training (``physical_dynamics.ctrl_params`` / ``cerebellum.ctrl_params``) exposes seven master-follow
+WALL-OSS-1.0 training (``physical_dynamics.ctrl_params`` / ``cerebellum.ctrl_params``) exposes seven master-follow
 tracking parameters per arm in G[20:27] (left) and G[27:34] (right), in this order:
 
     eff_delay_ms, lpf_T_ms, grip_delay_ms, grip_gain, grip_offset, z_offset_mm, rot_offset_deg
@@ -50,7 +50,7 @@ DEFAULT_KEPT = (
     "eff_delay_ms",
     "grip_delay_ms",
     "z_offset_mm",
-)  # ctrl_param_table_v3_S3 (2612-2B)
+)  # ctrl_param_table_v3_S3 (WALL-OSS-1.0)
 
 
 class ControlContextError(ValueError):

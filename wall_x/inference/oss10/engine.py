@@ -3,7 +3,7 @@
 from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head.engine import DualHeadEngine
 from wall_x.inference.dual_head.selfcheck import run_selfcheck as check_reference
-from wall_x.inference.routing import is_mot2612_checkpoint
+from wall_x.inference.routing import is_oss10_checkpoint
 from wall_x.robot_types import TELETWIN, internal_robot_type
 
 from . import form2, protocol, rtc
@@ -50,7 +50,7 @@ def supported_profiles(wrapper, mobile):
     return tuple(result)
 
 
-class MoT2612Engine(DualHeadEngine):
+class OSS10Engine(DualHeadEngine):
     plans = None
     trained_delay = 0
     control_mode = "auto"
@@ -88,7 +88,7 @@ class MoT2612Engine(DualHeadEngine):
         self.response_profile = response_profile
         self.robot_type = internal_robot_type(robot_type)
         checkpoint_path = model_directory(checkpoint_path)
-        if not is_mot2612_checkpoint(checkpoint_path):
+        if not is_oss10_checkpoint(checkpoint_path):
             raise ValueError("Expected a complete WALL-OSS-1.0 directory")
         self.package_identity = identity(checkpoint_path)
         self.model_id = self.package_identity["model_id"]

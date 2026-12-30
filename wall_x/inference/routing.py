@@ -3,10 +3,10 @@
 import json
 from pathlib import Path
 
-from .mot2612.bundle import model_directory, read_manifest
+from .oss10.bundle import model_directory, read_manifest
 
 
-def is_mot2612_checkpoint(path):
+def is_oss10_checkpoint(path):
     """Keep Wall-OSS-0.5 routing, but reject obsolete Qwen3.5 releases."""
     if not path:
         return False

@@ -1,1 +1,1 @@
-"""Physical Dynamics inference primitives for 2612-2B."""
+"""Physical Dynamics inference primitives for WALL-OSS-1.0."""

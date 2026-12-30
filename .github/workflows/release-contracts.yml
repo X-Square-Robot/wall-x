@@ -27,18 +27,18 @@ jobs:
           /tmp/wallx-wheel/bin/pip install pyyaml
           cd /tmp
           source /tmp/wallx-wheel/bin/activate
-          python -m wall_x.inference.mot2612.bundle --help
-          check_mot2612_numerics.py --help
+          python -m wall_x.inference.oss10.bundle --help
+          check_oss10_numerics.py --help
           wall_oss10_client_example.py --help
           make_synthetic_lerobot_example.py --help
-          bash /tmp/wallx-wheel/bin/run_training_mot2612.sh --help
+          bash /tmp/wallx-wheel/bin/run_training_oss10.sh --help
           bash /tmp/wallx-wheel/bin/run_serving.sh --help
 
   cpu-contracts:
     strategy:
       fail-fast: false
       matrix:
-        model: [oss05, mot2612]
+        model: [oss05, oss10]
     runs-on: ubuntu-latest
     env:
       WALLX_BUILD_CUDA: "0"
@@ -55,12 +55,12 @@ jobs:
           python -m pip install -r requirements.txt av==17.1.0 pyarrow==22.0.0 einops pytest
           python -m pip install --no-deps lerobot==0.4.4
       - name: Install WALL-OSS-1.0 CPU dependencies
-        if: matrix.model == 'mot2612'
+        if: matrix.model == 'oss10'
         run: |
           # Keep the tested Python pins while omitting GPU-only builds.
-          grep -Ev '^(torch|torchvision|flash-attn|flash-linear-attention|fla-core|causal-conv1d|triton)==' requirements-mot2612.txt > /tmp/mot-cpu.txt
-          grep -v '^-r ' requirements-mot2612-training.txt >> /tmp/mot-cpu.txt
-          python -m pip install -r /tmp/mot-cpu.txt pytest
+          grep -Ev '^(torch|torchvision|flash-attn|flash-linear-attention|fla-core|causal-conv1d|triton)==' requirements-oss10.txt > /tmp/oss10-cpu.txt
+          grep -v '^-r ' requirements-oss10-training.txt >> /tmp/oss10-cpu.txt
+          python -m pip install -r /tmp/oss10-cpu.txt pytest
       - run: python -m pip install --no-build-isolation --no-deps -e .
       - name: Test Wall-OSS-0.5 and shared services
         if: matrix.model == 'oss05'
@@ -68,7 +68,7 @@ jobs:
           python -m wall_x.trainer.export_oss05 --help
           python -m pytest -q tests/test_export_oss05.py tests/test_qwen25_compat.py tests/test_serving_routes.py tests/test_websocket.py tests/test_ops_fallback.py tests/test_release.py
       - name: Test WALL-OSS-1.0 and shared services
-        if: matrix.model == 'mot2612'
+        if: matrix.model == 'oss10'
         run: |
-          python scripts/check_mot2612_export.py --help
+          python scripts/check_oss10_export.py --help
           python -m pytest -q tests --ignore=tests/test_qwen25_compat.py

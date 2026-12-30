@@ -9,4 +9,4 @@ export PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF:-expandable_segments:True}"
 export NNODES="${NNODES:-1}" NPROC_PER_NODE="${NPROC_PER_NODE:-2}"
 export MASTER_PORT="${MASTER_PORT:-43899}"
 export NODE_RANK MASTER_ADDR
-exec python -m wall_x.trainer.mot2612.launch "$@"
+exec python -m wall_x.trainer.oss10.launch "$@"

@@ -288,7 +288,7 @@ def run(cfg, args, rank, local_rank, stack):
         )
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
-    from wall_x.inference.mot2612.bundle import identity
+    from wall_x.inference.oss10.bundle import identity
 
     cfg["base_manifest_sha256"] = identity(cfg["checkpoint_path"])["manifest_sha256"]
     contract = {

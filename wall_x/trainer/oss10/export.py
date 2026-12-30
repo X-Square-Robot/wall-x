@@ -12,7 +12,7 @@ from pathlib import Path
 from safetensors import safe_open
 
 from wall_x.inference.dual_head.bundle import WEIGHTS, sha256
-from wall_x.inference.mot2612.bundle import (
+from wall_x.inference.oss10.bundle import (
     encoded,
     model_directory,
     read_manifest,

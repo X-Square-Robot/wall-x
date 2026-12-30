@@ -96,7 +96,7 @@ def test_export_rejects_incompatible_inputs(checkpoint, tmp_path, bad):
         path = checkpoint / "config.yml"
         cfg = yaml.safe_load(path.read_text())
         if bad == "model":
-            cfg["model_type"] = "mot2612"
+            cfg["model_type"] = "oss10"
         else:
             cfg["data"]["key_mappings"] = {"state": "/private/path"}
         path.write_text(yaml.safe_dump(cfg))

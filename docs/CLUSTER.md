@@ -63,7 +63,7 @@ export PATH="$CUDA_HOME/bin:$PATH"
 # A800 example. Change both architecture settings for a different target.
 export TORCH_CUDA_ARCH_LIST=8.0 FLASH_ATTN_CUDA_ARCHS=80
 export MAX_JOBS=4 NVCC_THREADS=1
-MODEL=oss05  # or oss10 (alias: mot2612)
+MODEL=oss05  # or oss10
 bash scripts/install_gpu.sh "$MODEL"
 python -m pip check
 python -c 'import os, torch; print(torch.__version__, torch.version.cuda, torch.cuda.device_count()); assert torch.cuda.device_count() >= int(os.environ["NPROC_PER_NODE"])'
@@ -116,25 +116,25 @@ For serving, [export the completed checkpoint](../README.md#wall-oss-05-inferenc
 
 ### WALL-OSS-1.0
 
-Stage the [Hub layout](MOT2612.md#assets) on a shared mount. Use the same
+Stage the [Hub layout](WALL_OSS_1_0.md#assets) on a shared mount. Use the same
 `checkpoint_path` on every worker and keep run, dataset and cache directories
 outside `model/`. The launcher accepts the Hub root via `--checkpoint-path`
 to override the YAML. Keep that override on resume. A local-directory download
 avoids symlinks to a per-user Hub cache. Budget for a full hash read per worker.
 
-Choose the [teletwin_desktop](MOT2612.md#teletwin_desktop-fine-tuning) or
-[quanta_x1_pro](MOT2612.md#quanta_x1_pro-fine-tuning) config and its matching calibration.
+Choose the [teletwin_desktop](WALL_OSS_1_0.md#teletwin_desktop-fine-tuning) or
+[quanta_x1_pro](WALL_OSS_1_0.md#quanta_x1_pro-fine-tuning) config and its matching calibration.
 The wrapper calls torchrun internally. Preparation is optional and useful
 for checking data access before reserving the full training allocation.
 
 ~~~bash
 CONFIG=/path/to/train.yml
-bash scripts/run_training_mot2612.sh --config "$CONFIG" --prepare-only
-bash scripts/run_training_mot2612.sh --config "$CONFIG"
+bash scripts/run_training_oss10.sh --config "$CONFIG" --prepare-only
+bash scripts/run_training_oss10.sh --config "$CONFIG"
 ~~~
 
 For a short check, append `--max-steps 1` to the last command and use a
-separate run directory. Follow the [DCP export guide](MOT2612.md#export-and-verification)
+separate run directory. Follow the [DCP export guide](WALL_OSS_1_0.md#export-and-verification)
 after the step has a `_SUCCESS` marker.
 
 
@@ -149,7 +149,7 @@ hostname with the reachable address of host zero and use an available port.
 ~~~bash
 export NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4
 export MASTER_ADDR=train-0.example.org MASTER_PORT=29501
-bash scripts/run_training_mot2612.sh --config /shared/train.yml
+bash scripts/run_training_oss10.sh --config /shared/train.yml
 ~~~
 
 Use a private network with routing for both Gloo and NCCL. The script starts
@@ -162,7 +162,7 @@ logs to W&B and publishes `_SUCCESS` after all shards finish.
 
 For `micro_batch_size: 4` and `gradient_accumulation_steps: 1` the global batch
 is 32. Start with four workers per GPU, checkpointing enabled and the
-[batching recipe](MOT2612.md#batching-and-throughput). Validation draws a
+[batching recipe](WALL_OSS_1_0.md#batching-and-throughput). Validation draws a
 fixed global grid of `eval_samples_per_rank × WORLD_SIZE` anchors, partitions
 it between ranks and reduces loss totals and counts. Size the validation
 split accordingly.
@@ -171,7 +171,7 @@ In a short single-GPU test with FSDP2 CPU offload, batch four with prefetch
 processed 0.365 samples/s versus 0.154 for four single-sample microsteps.
 Compare global `samples_per_sec` divided by world size after warm-up on your
 own hosts. Compare `t_data` and `t_step` across configurations before adding
-more workers. See the [measurement conditions](MOT2612.md#batching-and-throughput).
+more workers. See the [measurement conditions](WALL_OSS_1_0.md#batching-and-throughput).
 
 ## Installation overrides
 
@@ -194,4 +194,4 @@ building without visible GPUs. Only the matching Linux x86-64 CPython 3.10,
 CUDA 12.8, Torch 2.10.0+cu128 C++11 ABI uses the verified causal-conv1d wheel.
 Other environments resolve causal-conv1d through pip and may need a compiler.
 Custom environments need their own compatibility and numerical checks.
-Keep the same [sampling configuration](MOT2612.md#sampling-options) on all ranks.
+Keep the same [sampling configuration](WALL_OSS_1_0.md#sampling-options) on all ranks.

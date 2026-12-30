@@ -7,7 +7,7 @@ Pass file and directory paths explicitly.
 [Install the matching environment](../README.md#environment-setup) first.
 Both models use `run_serving.sh --checkpoint-path DIR`. The service
 binds to `127.0.0.1:32195` by default. See [network settings](../README.md#network-settings)
-and the [WALL-OSS-1.0 guide](../docs/MOT2612.md) for model-specific options.
+and the [WALL-OSS-1.0 guide](../docs/WALL_OSS_1_0.md) for model-specific options.
 
 ## Inference smoke test (Wall-OSS-0.5)
 
@@ -115,7 +115,7 @@ bash scripts/run_serving.sh --checkpoint-path /path/to/checkpoint -- \
 ## Open-loop WebSocket evaluation
 
 `draw_openloop_plot.py` compares predicted action chunks from a running
-WebSocket server against LeRobot dataset ground truth. WALL-OSS-1.0 uses [`--mot2612-cache`](../docs/MOT2612.md#open-loop-evaluation).
+WebSocket server against LeRobot dataset ground truth. WALL-OSS-1.0 uses [`--oss10-cache`](../docs/WALL_OSS_1_0.md#open-loop-evaluation).
 For Wall-OSS-0.5, start the raw action server above and supply both
 `--dataset-root` and `--train-config`.
 
@@ -157,7 +157,7 @@ Most scripts support `--help` for their command-line options.
 
 ## WALL-OSS-1.0 teletwin_desktop and quanta_x1_pro tools
 
-Install with `oss10` (alias `mot2612`). Set `MODEL` to the Hub download root.
+Install with `oss10`. Set `MODEL` to the Hub download root.
 Start the server in the first terminal and run the client in a second one.
 
 ~~~bash
@@ -171,13 +171,13 @@ python scripts/make_synthetic_lerobot_example.py --checkpoint-path "$MODEL" --ou
 
 The client sends synthetic input without a training cache. For quanta_x1_pro pass
 `--robot-type quanta_x1_pro` on both sides and use `quanta_x1_pro/gripper-g`.
-See the [two-step example](../docs/MOT2612.md#synthetic-walkthrough) for the
+See the [two-step example](../docs/WALL_OSS_1_0.md#synthetic-walkthrough) for the
 generated config, resume and export commands.
 
 - `run_serving.sh --checkpoint-path DIR` selects the runtime from metadata.
-- `check_mot2612_numerics.py` compares the base model to an RGB v2 fixture.
-- `run_training_mot2612.sh` prepares the LeRobot cache and launches Task B.
-- `check_mot2612_export.py` compares an exported package with a DCP restore.
+- `check_oss10_numerics.py` compares the base model to an RGB v2 fixture.
+- `run_training_oss10.sh` prepares the LeRobot cache and launches Task B.
+- `check_oss10_export.py` compares an exported package with a DCP restore.
 - `draw_openloop_plot.py` also evaluates R arm commands and quanta_x1_pro S body predictions.
 
-See the [WALL-OSS-1.0 guide](../docs/MOT2612.md) for examples and limitations.
+See the [WALL-OSS-1.0 guide](../docs/WALL_OSS_1_0.md) for examples and limitations.

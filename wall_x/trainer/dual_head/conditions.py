@@ -40,7 +40,7 @@ def day(value):
 
 
 class GripperTable:
-    """2612-2B subtract mode. Each channel is independently eligible."""
+    """WALL-OSS-1.0 subtract mode. Each channel is independently eligible."""
 
     def __init__(self, table):
         self.excluded = defaultdict(list)

@@ -1,4 +1,4 @@
-"""Follow-gripper zero offset of the robot arm (2612-2B serving; off by default).
+"""Follow-gripper zero offset of the robot arm (WALL-OSS-1.0 serving; off by default).
 
 Some robots read a non-zero follow-gripper value when the gripper is fully closed (a per-arm zero offset, about
 10% of the training robots, 0.02..0.2).  When the training data subtracts that zero (``robot_gripper_zero_table``:

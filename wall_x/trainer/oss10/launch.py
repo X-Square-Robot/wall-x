@@ -4,8 +4,8 @@ import argparse
 import logging
 import os
 
-from wall_x.inference.mot2612.bundle import verify_release
-from wall_x.trainer.mot2612.tracking import options
+from wall_x.inference.oss10.bundle import verify_release
+from wall_x.trainer.oss10.tracking import options
 
 
 def check_capacity(data, cfg, workers):
@@ -121,7 +121,7 @@ def main():
         "--master_port",
         str(port),
         "-m",
-        "wall_x.trainer.mot2612.train",
+        "wall_x.trainer.oss10.train",
         "--config",
         args.config,
     ]

@@ -1,4 +1,4 @@
-"""Offline checks for the 2612-2B desktop inference path."""
+"""Offline checks for the WALL-OSS-1.0 desktop inference path."""
 
 import hashlib
 import json
@@ -13,8 +13,8 @@ from wall_x.inference.dual_head._dataset.physical_dynamics.blocks import (
 from wall_x.inference.dual_head._reference.infer.physical_dynamics.serving import (
     PdServing,
 )
-from wall_x.inference.mot2612 import bundle
-from wall_x.inference.mot2612.engine import run_selfcheck
+from wall_x.inference.oss10 import bundle
+from wall_x.inference.oss10.engine import run_selfcheck
 from wall_x.model.physical_dynamics.config import PhysicalDynamicsConfig
 from wall_x.model.physical_dynamics.forward import layout_args
 from wall_x.model.physical_dynamics.rows import output_heads
@@ -34,6 +34,10 @@ def test_verify_files_and_detect_modified_asset(tmp_path, monkeypatch):
     raw = json.dumps(manifest).encode()
     (tmp_path / "mot.json").write_bytes(raw)
     bundle.verify_release(tmp_path)
+    # Rebranding a release must not invalidate a parent recorded in an older DCP.
+    manifest["model_id"] = "legacy-model-id"
+    (tmp_path / "mot.json").write_text(json.dumps(manifest))
+    assert bundle.identity(tmp_path)["model_id"] == "legacy-model-id"
     asset.write_bytes(b"changed")
     with pytest.raises(ValueError, match="checksum mismatch"):
         bundle.verify_release(tmp_path)

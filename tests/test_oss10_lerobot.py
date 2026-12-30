@@ -247,7 +247,7 @@ def test_failure_never_publishes_partial_cache(tmp_path, config, monkeypatch):
 
 
 def test_launch_prepares_once_and_forwards_resume(tmp_path, config, monkeypatch):
-    from wall_x.trainer.mot2612 import launch
+    from wall_x.trainer.oss10 import launch
 
     verified = []
     monkeypatch.setattr(launch, "verify_release", verified.append)
@@ -279,7 +279,7 @@ def test_launch_prepares_once_and_forwards_resume(tmp_path, config, monkeypatch)
     launch.main()
     (cmd,) = calls
     data = prep.prepare(raw)
-    assert cmd[cmd.index("-m") + 1] == "wall_x.trainer.mot2612.train"
+    assert cmd[cmd.index("-m") + 1] == "wall_x.trainer.oss10.train"
     assert cmd[:3] == ["torchrun", "--nproc_per_node", "2"]
     assert cmd[-4:] == args
     assert cmd[cmd.index("--checkpoint-path") + 1] == str(model)
@@ -382,7 +382,7 @@ def test_cpu_offload_requires_a_boolean(tmp_path):
 
 def test_multinode_command(tmp_path, monkeypatch):
     from wall_x.trainer.dual_head import lerobot
-    from wall_x.trainer.mot2612 import launch
+    from wall_x.trainer.oss10 import launch
 
     monkeypatch.setattr(
         lerobot, "read_config", lambda *args: {"checkpoint_path": str(tmp_path)}
@@ -428,7 +428,7 @@ def _shared_worker(rank, root):
 
     import torch.distributed as dist
 
-    from wall_x.trainer.mot2612.launch import prepare_shared
+    from wall_x.trainer.oss10.launch import prepare_shared
 
     def build(cfg, automatic, resume_from=None):
         assert automatic and rank == 0
@@ -535,7 +535,7 @@ def test_layout_defaults_with_partial_mapping(views, monkeypatch):
 def test_train_direct_automatic_preparation(monkeypatch, tmp_path, auto_export):
     import sys
 
-    from wall_x.trainer.mot2612 import launch, train
+    from wall_x.trainer.oss10 import launch, train
 
     path = tmp_path / "train.yml"
     path.write_text(

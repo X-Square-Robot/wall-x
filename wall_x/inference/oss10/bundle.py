@@ -8,7 +8,7 @@ from pathlib import Path
 
 from wall_x.inference.dual_head.bundle import sha256
 
-MODEL_ID = "2612-mot-2b-api"
+MODEL_ID = "wall-oss-1.0"
 LOG = logging.getLogger(__name__)
 
 
@@ -63,10 +63,10 @@ def _training_hint(root):
             message += f" Available package: {folder}."
     if step:
         message += (
-            f"\npython -m wall_x.trainer.mot2612.export --step {shlex.quote(str(step))}"
+            f"\npython -m wall_x.trainer.oss10.export --step {shlex.quote(str(step))}"
         )
     else:
-        message += " Export a completed step_XXXXXX with python -m wall_x.trainer.mot2612.export --step <step_path>."
+        message += " Export a completed step_XXXXXX with python -m wall_x.trainer.oss10.export --step <step_path>."
     raise ValueError(message)
 
 

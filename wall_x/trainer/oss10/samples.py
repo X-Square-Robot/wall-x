@@ -1,4 +1,4 @@
-"""Sample recorded dual-arm episodes on the 2612-2B action clock."""
+"""Sample recorded dual-arm episodes on the WALL-OSS-1.0 action clock."""
 
 from types import SimpleNamespace
 

@@ -304,13 +304,13 @@ class InferConfig:
 
         import yaml
 
-        from wall_x.inference.mot2612.bundle import verify_release
+        from wall_x.inference.oss10.bundle import verify_release
 
         checkpoint = Path(self.checkpoint_path).resolve()
 
         if train_config_path:
             raise ValueError(
-                "2612-2B uses only the configuration in its model directory"
+                "WALL-OSS-1.0 uses only the configuration in its model directory"
             )
         verify_release(checkpoint)
         raw = yaml.safe_load((checkpoint / "config.yml").read_text())

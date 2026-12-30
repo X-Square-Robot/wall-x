@@ -1,16 +1,17 @@
 # WALL-OSS-1.0 inference and fine-tuning
 
 WALL-OSS-1.0 supports synchronous teletwin_desktop dual-arm and quanta_x1_pro full-body inference and fine-tuning with
-`2612-mot-2b-api` at step 100000. Use the [GPU setup](../README.md#environment-setup)
-for the `oss10` target (`mot2612` is an alias). Keep the Wall-OSS-0.5 environment separate.
+`wall-oss-1.0` at step 100000. Use the [GPU setup](../README.md#environment-setup)
+for the `oss10` target. Keep the Wall-OSS-0.5 environment separate.
 
 See [GPU cluster setup](CLUSTER.md) for scratch storage, CUDA builds and [multi-node training](CLUSTER.md#multi-node-wall-oss-10).
 
 ## Embodiment selection
 
-The v1.2.0 Hub package contains G statistics for TeleTwin and Quanta X1 Pro.
-The additional Form 2 profiles below require a separately reviewed package
-with matching action and observation normalizers and both S and R statistics.
+The v1.3 package supports **eight inference profiles with six sets of normalization statistics**.
+TeleTwin and Quanta X1 Pro share statistics for the same gripper type.
+Quanta X1 has separate G and H statistics. AgileX and YAM each have their own.
+Older G-only exports remain usable with the profiles they contain.
 Read `embodiments` and `grippers` from the handshake. Missing scopes return
 `unsupported_embodiment`. Never rename a tool or reuse another tool's statistics.
 
@@ -43,7 +44,7 @@ in the returned frame. Applying the transform twice displaces the tool.
 from wall_x import WallOSSPolicy
 
 policy = WallOSSPolicy.from_pretrained(
-    "./multi-embodiment-candidate", robot_type="teletwin_desktop",
+    "./wall-oss-1.0", robot_type="teletwin_desktop",
     embodiment="desktop_yam/gripper", accelerate="cached", local_files_only=True,
 )
 assert "desktop_yam/gripper" in policy.metadata["embodiments"]
@@ -67,7 +68,7 @@ for licensing and the full layout. Run all commands from the checkout root.
 export MODEL="$HOME/wall-oss-1.0"
 hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
 (cd "$MODEL" && sha256sum -c SHA256SUMS)
-python -m wall_x.inference.mot2612.bundle "$MODEL"
+python -m wall_x.inference.oss10.bundle "$MODEL"
 ~~~
 
 Keep `README.md`, `LICENSE`, `SHA256SUMS`, `.gitattributes`, `.cache/` and
@@ -78,7 +79,7 @@ override the YAML value. Export accepts it as an alias for `--base`.
 
 The strict format-2 directory is `model/`, containing `mot.json`, `config.yml`,
 `config.json`, `data_config.yml`, `model.safetensors`, the two normalizer
-files, `processor/` and `stats/`. Both original Hub profiles use the same Gripper-G
+files, `processor/` and `stats/`. TeleTwin and Quanta X1 Pro share Gripper-G
 scales. The loader checks the manifest and reads the entire weight file
 before constructing the model. This can take time on network storage.
 
@@ -155,7 +156,7 @@ reference outputs to this release manifest. Run from the checkout root.
 
 ~~~bash
 export GOLDEN="$MODEL/fixtures/teletwin_desktop"
-python scripts/check_mot2612_numerics.py \
+python scripts/check_oss10_numerics.py \
     --checkpoint-path "$MODEL" --fixture "$GOLDEN" \
     --cuda-id 0 --report selfcheck.json
 ~~~
@@ -265,7 +266,7 @@ to the example client. Full-body open-loop evaluation requires body outputs.
 
 ~~~bash
 export GOLDEN_QUANTA="$MODEL/fixtures/quanta_x1_pro"
-python scripts/check_mot2612_numerics.py --checkpoint-path "$MODEL" \
+python scripts/check_oss10_numerics.py --checkpoint-path "$MODEL" \
     --robot-type quanta_x1_pro --fixture "$GOLDEN_QUANTA" --report quanta_x1_pro.json
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type quanta_x1_pro \
     --host 127.0.0.1 --port 43821 --cuda-id 0 --selfcheck "$GOLDEN_QUANTA"
@@ -413,7 +414,7 @@ Shared GPU load and cache state can affect latency.
 Start the matching teletwin_desktop or quanta_x1_pro server. In a second terminal, set
 `CACHE` to the exact directory printed after `CACHE_READY` with accessible
 source videos. The client checks the cache embodiment against the server.
-Prepare a cache with `bash scripts/run_training_mot2612.sh --config train.yml --prepare-only`
+Prepare a cache with `bash scripts/run_training_oss10.sh --config train.yml --prepare-only`
 using the [teletwin_desktop](#teletwin_desktop-fine-tuning) or [quanta_x1_pro](#quanta_x1_pro-fine-tuning) mapping.
 Keep the cache and source videos accessible from the evaluation machine.
 Choose global IDs from the cache manifest or omit the option to use the first
@@ -422,7 +423,7 @@ validation episode.
 ~~~bash
 export ROBOT=teletwin_desktop  # Set quanta_x1_pro for full-body replay.
 python scripts/draw_openloop_plot.py --uri ws://127.0.0.1:43821 \
-    --robot-type "$ROBOT" --mot2612-cache "$CACHE" \
+    --robot-type "$ROBOT" --oss10-cache "$CACHE" \
     --seed 42 --save-dir ./openloop --plot-rotation-6d
 ~~~
 
@@ -438,7 +439,7 @@ Each episode produces an aligned NPZ (including native commands), JSON
 summary and the existing trajectory plot. The mean L1 averages all 14
 coordinates across frames, mixing meters and radians. The optional 6D plot
 represents rotations by the first two rows of each rotation matrix. The
-[client implementation](../wall_x/inference/mot2612/openloop.py) shows
+[client implementation](../wall_x/inference/oss10/openloop.py) shows
 request construction and response checks.
 
 For quanta_x1_pro, omit `--episode-indices` to replay the first validation episode.
@@ -469,12 +470,12 @@ export DEMO="$PWD/demo-$ROBOT"
 export NPROC_PER_NODE=2 MASTER_PORT=43897
 python scripts/make_synthetic_lerobot_example.py --robot-type "$ROBOT" \
     --output-dir "$DEMO" --checkpoint-path "$MODEL"
-bash scripts/run_training_mot2612.sh --config "$DEMO/train.yml" --prepare-only
-bash scripts/run_training_mot2612.sh --config "$DEMO/train.yml" --max-steps 1
-bash scripts/run_training_mot2612.sh --config "$DEMO/train.yml" \
+bash scripts/run_training_oss10.sh --config "$DEMO/train.yml" --prepare-only
+bash scripts/run_training_oss10.sh --config "$DEMO/train.yml" --max-steps 1
+bash scripts/run_training_oss10.sh --config "$DEMO/train.yml" \
     --resume-from "$DEMO/run/step_000001"
 export STEP="$DEMO/run/step_000002" PACKAGE="$DEMO/run/final"
-python scripts/check_mot2612_export.py --base "$MODEL" --step "$STEP" \
+python scripts/check_oss10_export.py --base "$MODEL" --step "$STEP" \
     --package "$PACKAGE" --fixture "$MODEL/fixtures/$ROBOT" --report "$DEMO/export-check.json"
 bash scripts/run_serving.sh --checkpoint-path "$PACKAGE" --robot-type "$ROBOT" \
     --host 127.0.0.1 --port 43821 --cuda-id 0
@@ -492,7 +493,7 @@ CACHE=$(dirname "$(find "$DEMO/cache" -name _SUCCESS -print -quit)")
 python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 4 \
     --manifest-sha256 "$(sha256sum "$PACKAGE/mot.json" | cut -d' ' -f1)"
 python scripts/draw_openloop_plot.py --uri ws://127.0.0.1:43821 \
-    --robot-type "$ROBOT" --mot2612-cache "$CACHE" --mot2612-package "$PACKAGE" \
+    --robot-type "$ROBOT" --oss10-cache "$CACHE" --oss10-package "$PACKAGE" \
     --save-dir "$DEMO/plots" --plot-rotation-6d
 ~~~
 
@@ -518,7 +519,7 @@ num_training_steps: 1000
 ~~~
 
 ~~~bash
-python -m wall_x.trainer.mot2612.train --config train.yml
+python -m wall_x.trainer.oss10.train --config train.yml
 ~~~
 
 Both the direct module and the launcher prepare data automatically. The
@@ -548,7 +549,7 @@ Lower rates and delta commands require a separate adapter.
 
 ## quanta_x1_pro fine-tuning
 
-Copy the [quanta_x1_pro example](../workspace/example/mot2612_quanta_x1_pro_lerobot.yml)
+Copy the [quanta_x1_pro example](../workspace/example/oss10_quanta_x1_pro_lerobot.yml)
 to `train.yml`. Use a separate run per embodiment. Map three synchronized
 videos and two absolute vectors in a video-backed LeRobot v2.1 or v3.0
 dataset. Provide at least two episodes per source for the train/validation split.
@@ -579,14 +580,14 @@ Set the model, output, dataset and camera paths as in the teletwin_desktop recip
 and run the same launcher. To validate preparation first, run
 
 ~~~bash
-bash scripts/run_training_mot2612.sh --config train.yml --prepare-only
-NPROC_PER_NODE=2 bash scripts/run_training_mot2612.sh --config train.yml
+bash scripts/run_training_oss10.sh --config train.yml --prepare-only
+NPROC_PER_NODE=2 bash scripts/run_training_oss10.sh --config train.yml
 ~~~
 
 ## teletwin_desktop fine-tuning
 
-Use the same `mot2612` environment. Copy the
-[example YAML](../workspace/example/mot2612_teletwin_desktop_lerobot.yml) to `train.yml`.
+Use the same `oss10` environment. Copy the
+[example YAML](../workspace/example/oss10_teletwin_desktop_lerobot.yml) to `train.yml`.
 Set `checkpoint_path` to the original model, choose a fresh `output_dir`,
 and set `dataset.root` or a list in `dataset.roots` for compatible recordings.
 The example expects 20 Hz teletwin_desktop episodes with three synchronized videos,
@@ -598,7 +599,7 @@ available. To prepare without launching workers, add `--prepare-only`.
 
 ~~~bash
 export NPROC_PER_NODE=2 MASTER_PORT=43897
-bash scripts/run_training_mot2612.sh --config train.yml
+bash scripts/run_training_oss10.sh --config train.yml
 ~~~
 
 This recipe runs FSDP2 with BF16 compute, FP32 gradient reduction and AdamW.
@@ -609,7 +610,7 @@ See the [cluster launch instructions](CLUSTER.md#multi-node-wall-oss-10).
 
 ~~~bash
 NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4 MASTER_ADDR=train-0.example.org MASTER_PORT=29501 \
-  bash scripts/run_training_mot2612.sh --config /shared/train.yml
+  bash scripts/run_training_oss10.sh --config /shared/train.yml
 ~~~
 
 Each image anchors one synchronous Task B block. The sampler interpolates
@@ -662,7 +663,7 @@ GPU count and cache. Set `RUN` to the configured output directory.
 
 ~~~bash
 export RUN=/path/to/runs/wall-oss-1.0_01
-bash scripts/run_training_mot2612.sh --config train.yml \
+bash scripts/run_training_oss10.sh --config train.yml \
     --resume-from "$RUN/step_000001"
 ~~~
 
@@ -744,7 +745,7 @@ To enable online tracking, install the optional dependency in the training
 environment from the repository root.
 
 ~~~bash
-python -m pip install -r requirements-mot2612-wandb.txt
+python -m pip install -r requirements-oss10-wandb.txt
 ~~~
 
 Then add this section to your training YAML before starting a new run.
@@ -817,7 +818,7 @@ keep_last_checkpoints: null
 
 ~~~bash
 export STEP="$RUN/step_000001"
-python -m wall_x.trainer.mot2612.export --step "$STEP"
+python -m wall_x.trainer.oss10.export --step "$STEP"
 export PACKAGE="$RUN/inference/$(basename "$STEP")"
 ~~~
 
@@ -839,7 +840,7 @@ teletwin_desktop use the teletwin_desktop fixture and `ROBOT_TYPE=teletwin_deskt
 ~~~bash
 export STEP="$RUN/step_000001"
 export PACKAGE="$RUN/inference/$(basename "$STEP")"
-python scripts/check_mot2612_export.py --base "$MODEL" --step "$STEP" \
+python scripts/check_oss10_export.py --base "$MODEL" --step "$STEP" \
     --package "$PACKAGE" --fixture "$GOLDEN" --report export-check.json
 bash scripts/run_serving.sh --checkpoint-path "$PACKAGE" --robot-type "$ROBOT_TYPE" \
     --host 127.0.0.1 --port 43821 --cuda-id 0
@@ -847,7 +848,7 @@ bash scripts/run_serving.sh --checkpoint-path "$PACKAGE" --robot-type "$ROBOT_TY
 
 The original Golden outputs apply only to the base weights. For fine-tuned
 [open-loop evaluation](#open-loop-evaluation), add
-`--mot2612-package "$PACKAGE"` to the evaluation command. The client verifies
+`--oss10-package "$PACKAGE"` to the evaluation command. The client verifies
 the serving manifest and `finetune_step`. The original `checkpoint_step`
 continues to identify the base release.
 

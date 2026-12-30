@@ -6,8 +6,8 @@ import pytest
 from wall_x.embodiments import get_embodiment
 from wall_x.embodiments.libero import align, mask_payload
 from wall_x.trainer.dual_head.lerobot import Layout
-from wall_x.trainer.mot2612.panda import fit
-from wall_x.trainer.mot2612.samples import PANDA_TCP
+from wall_x.trainer.oss10.panda import fit
+from wall_x.trainer.oss10.samples import PANDA_TCP
 
 
 def test_video_clock_is_not_control_clock():

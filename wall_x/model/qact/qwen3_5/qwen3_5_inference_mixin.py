@@ -1,4 +1,4 @@
-"""Dual-field sampling interface for the desktop 2612-2B model."""
+"""Dual-field sampling interface for the desktop WALL-OSS-1.0 model."""
 
 from typing import Optional
 

@@ -5,9 +5,9 @@ This guide explains how to fine-tune, evaluate in simulation, and deploy on real
 > All commands below assume you are in the **repository root** (`wall-x/`).
 
 > This guide covers Wall-OSS-0.5. For WALL-OSS-1.0, use the
-> [dual-head guide](../docs/MOT2612.md) and the
-> [synthetic LeRobot walkthrough](../docs/MOT2612.md#synthetic-walkthrough).
-> Use `oss10` (alias `mot2612`) and the downloaded Hub root for that workflow.
+> [dual-head guide](../docs/WALL_OSS_1_0.md) and the
+> [synthetic LeRobot walkthrough](../docs/WALL_OSS_1_0.md#synthetic-walkthrough).
+> Use `oss10` and the downloaded Hub root for that workflow.
 > Do not pass a Wall-OSS-0.5 training YAML to a dual-head server.
 
 ---

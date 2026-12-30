@@ -12,7 +12,7 @@ import numpy as np
 import websockets.asyncio.server as _server
 import websockets.frames
 
-from wall_x.inference.mot2612.protocol import (
+from wall_x.inference.oss10.protocol import (
     RequestError,
     correlation_id,
     public_request,

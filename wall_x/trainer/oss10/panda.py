@@ -24,7 +24,7 @@ from wall_x.inference.dual_head._dataset.physical_dynamics.se3 import (
     row6d_to_R,
 )
 from wall_x.inference.dual_head.bundle import NORMALIZERS, WEIGHTS, sha256
-from wall_x.inference.mot2612.bundle import encoded, read_manifest, verify_release
+from wall_x.inference.oss10.bundle import encoded, read_manifest, verify_release
 from wall_x.trainer.dual_head.data import fingerprint
 from wall_x.trainer.dual_head.export import PREFIX
 

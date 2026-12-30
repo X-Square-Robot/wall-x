@@ -19,6 +19,35 @@
 
 </div>
 
+## Choose your environment
+
+Start with a clean Python 3.10 environment and CUDA 12.8. Run the installer from the checkout root.
+
+| Goal | Install | Dependencies |
+| --- | --- | --- |
+| New users · WALL-OSS-1.0 | `bash scripts/install_gpu.sh oss10` | [requirements-oss10.txt](requirements-oss10.txt) |
+| Reproduce Wall-OSS-0.5 | [Separate 0.5 installation](#install-wall-oss-05) | [requirements.txt](requirements.txt) |
+
+## Quickstart without a robot
+
+Run these ten lines in the WALL-OSS-1.0 GPU environment. The first run downloads the weights.
+For a local copy, replace the Hub ID with the downloaded directory. This uses synthetic RGB images
+and states, starts no service and sends no commands. Expect 31 future rows, two arm keys with XYZ
+shapes `(31, 3)` and elapsed seconds for the first prediction, excluding loading.
+
+~~~python
+import time
+import numpy as np
+from wall_x import WallOSSPolicy
+policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0")
+images = {k: np.zeros((480, 640, 3), np.uint8) for k in ("front", "left_wrist", "right_wrist")}
+arm = dict(position=[0.30, 0.12, 0.22], rotation_rpy=[0.1, 0.2, 0.0], gripper=0.45)
+state = dict(left_ee=arm, right_ee=dict(arm, position=[0.30, -0.12, 0.22]))
+start = time.perf_counter()
+out = policy.predict("Pick up the ball.", images, state)
+print(out.valid_rows, {k: np.shape(v["position"]) for k, v in out.actions.items()}, time.perf_counter() - start)
+~~~
+
 ## Building General-Purpose Robots Based on Embodied Foundation Model
 
 We are building embodied foundation models to capture and compress the world's
@@ -55,15 +84,14 @@ package installation.
 | Checkpoint | Installer target | Where to start |
 | --- | --- | --- |
 | [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5) (Qwen2.5-VL) | `oss05` | [LeRobot training](#training), [serving and evaluation](#inference) |
-| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0) (Qwen3.5-2B, dual head) | `oss10` | [Model card](docs/MODEL_CARD_WALL_OSS_1_0.md) · [Smoke test](docs/MOT2612.md#synthetic-walkthrough) · [teletwin_desktop replay](docs/MOT2612.md) · [quanta_x1_pro full-body replay](docs/MOT2612.md#quanta_x1_pro-full-body-replay) · [Open-loop evaluation](docs/MOT2612.md#open-loop-evaluation) · [teletwin_desktop fine-tuning](docs/MOT2612.md#teletwin_desktop-fine-tuning) · [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) |
+| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0) (Qwen3.5-2B, dual head) | `oss10` | [Model card](docs/MODEL_CARD_WALL_OSS_1_0.md) · [Smoke test](docs/WALL_OSS_1_0.md#synthetic-walkthrough) · [teletwin_desktop replay](docs/WALL_OSS_1_0.md) · [quanta_x1_pro full-body replay](docs/WALL_OSS_1_0.md#quanta_x1_pro-full-body-replay) · [Open-loop evaluation](docs/WALL_OSS_1_0.md#open-loop-evaluation) · [teletwin_desktop fine-tuning](docs/WALL_OSS_1_0.md#teletwin_desktop-fine-tuning) · [quanta_x1_pro fine-tuning](docs/WALL_OSS_1_0.md#quanta_x1_pro-fine-tuning) |
 
 Both models use `bash scripts/run_serving.sh --checkpoint-path DIR`.
 Wall-OSS-0.5 returns raw actions by default. WALL-OSS-1.0 uses S and R together
-during denoising and returns R arm commands plus S body predictions on quanta_x1_pro. The installer
-accepts `mot2612` as an alias for `oss10`. The wire contract remains
-`model_id=2612-mot-2b-api`. Pass the downloaded Hub root or its `model/`
+during denoising and returns R arm commands plus S body predictions on quanta_x1_pro. The new package identifies itself as
+`model_id=wall-oss-1.0`. Pass the downloaded Hub root or its `model/`
 directory. Both use the same strict verification. [Download and check the
-base](docs/MOT2612.md#assets) before trying the standalone client.
+base](docs/WALL_OSS_1_0.md#assets) before trying the standalone client.
 
 Use `--robot-type teletwin_desktop` (default) for dual arms or `--robot-type quanta_x1_pro` for full-body inference. Use the same name for `dataset.embodiment` and the corresponding Golden fixture directory.
 
@@ -73,7 +101,7 @@ On a shared NVIDIA A800-SXM4-80GB, the PyTorch reference path with native PD
 acceleration disabled produced the following results for batch-one requests
 without history. Memory is per-process PyTorch tensor allocation. Timings use
 server `infer_ms`, with 20 requests after warm-up. See the
-[measurement method](docs/MOT2612.md#inference-measurements) for input sizes,
+[measurement method](docs/WALL_OSS_1_0.md#inference-measurements) for input sizes,
 cache conditions and exclusions.
 
 | Robot | Loaded (GiB) | Peak (GiB) | First request (ms) | Warm P50 (ms) | Warm P95 (ms) |
@@ -84,10 +112,10 @@ cache conditions and exclusions.
 For faster inference, pass `--accelerate cached` to the server or
 `accelerate="cached"` to `WallOSSPolicy.from_pretrained`. In a separate A800
 benchmark, warm P50 fell from 895/912 ms to 276/280 ms (arms/body), and
-to 170/164 ms with `cuda_graph`. See [conditions](docs/MOT2612.md#inference-measurements).
+to 170/164 ms with `cuda_graph`. See [conditions](docs/WALL_OSS_1_0.md#inference-measurements).
 The default is `none`.
 
-Native [real-time chunking](docs/MOT2612.md#real-time-chunking) is opt-in.
+Native [real-time chunking](docs/WALL_OSS_1_0.md#real-time-chunking) is opt-in.
 Use `--enable-rtc --max-inference-delay 4` with a compatible checkpoint and
 a client that returns the committed trajectory. The default remains synchronous.
 On the test A800, even CUDA Graph replay missed the four-row deadline.
@@ -124,15 +152,17 @@ On Linux, start from a clean checkout with Git, GCC/G++, Linux input headers
 Set *CUDA_HOME* to the toolkit root if nvcc is outside PATH. Run the commands
 for the model you need from the repository root.
 
+### Install Wall-OSS-0.5
+
 ~~~bash
-# Wall-OSS-0.5
 conda create -y -n wallx-oss05 python=3.10 pip=24.3.1
 conda activate wallx-oss05
 bash scripts/install_gpu.sh oss05
 ~~~
 
+### Install WALL-OSS-1.0
+
 ~~~bash
-# WALL-OSS-1.0
 conda create -y -n wallx-oss10 python=3.10 pip=24.3.1
 conda activate wallx-oss10
 bash scripts/install_gpu.sh oss10
@@ -173,10 +203,10 @@ The tested stack is the default. See [installation overrides](docs/CLUSTER.md#in
 for other toolchains. WALL-OSS-1.0 reads its identity and statistics from
 the model directory. Verify the download independently before use. You can
 start a new run from an exported package. Keep that same parent for export.
-See [sampling options](docs/MOT2612.md#sampling-options) for window choices
+See [sampling options](docs/WALL_OSS_1_0.md#sampling-options) for window choices
 and seed 42. Serving defaults to `--num-inference-timesteps 10`.
 
-For the dual-head model follow the [WALL-OSS-1.0 guide](docs/MOT2612.md)
+For the dual-head model follow the [WALL-OSS-1.0 guide](docs/WALL_OSS_1_0.md)
 for the package layout, numerical check and local replay.
 
 ## Python SDK
@@ -195,30 +225,41 @@ out = policy.predict("Pick up the ball.", images, state)
 print(out.valid_rows, out.actions["left_ee"]["position"][0])
 ~~~
 
-See [the runnable SDK example](docs/MOT2612.md#python-sdk) for input shapes,
+See [the runnable SDK example](docs/WALL_OSS_1_0.md#python-sdk) for input shapes,
 physical units and the Wall-OSS-0.5 output convention.
 
-### Additional inference profiles
+### WALL-OSS-1.0 inference profiles
 
-The original package supports `teletwin_desktop/gripper-g` and `quanta_x1_pro/gripper-g`.
-With matching statistics, the SDK and Form 2 server also support
-`teletwin_desktop/gripper-h`, `quanta_x1_pro/gripper-h`, `quanta_x1/gripper-g`,
-`quanta_x1/gripper-h`, `desktop_agilex/gripper` and `desktop_yam/gripper`.
-Select `embodiment=` explicitly and check the handshake. G accepts 0–1.526 rad.
-H has 0–4.6 rad nominal travel and a 5.5 rad validation ceiling. AgileX and YAM
-use 0–1. See [frames, tool limits and checkpoint requirements](docs/MOT2612.md#embodiment-selection).
+The v1.3 package supports **eight inference profiles with six sets of normalization statistics**.
+TeleTwin and Quanta X1 Pro share statistics for the same gripper type.
+Quanta X1 has separate G and H statistics. AgileX and YAM each have their own.
+
+| Form 2 profile | Observations | Gripper |
+| --- | --- | --- |
+| `teletwin_desktop/gripper-g`, `teletwin_desktop/gripper-h` | Both arms | G or H (rad) |
+| `quanta_x1_pro/gripper-g`, `quanta_x1_pro/gripper-h` | Both arms, optional full body | G or H (rad) |
+| `quanta_x1/gripper-g`, `quanta_x1/gripper-h` | Both arms | G or H (rad) |
+| `desktop_agilex/gripper` | Both arms | Normalized 0–1 |
+| `desktop_yam/gripper` | Both arms, grasp frame | Normalized 0–1 |
+
+G accepts 0–1.526 rad. H has a nominal range of 0–4.6 rad and a validation
+ceiling of 5.5 rad. Enforce calibrated mechanical limits on the controller.
+
+Select `embodiment=` and check the handshake. See [routing and tool frames](docs/WALL_OSS_1_0.md#embodiment-selection).
+[LIBERO single-arm fine-tuning and closed-loop evaluation](docs/LIBERO_OSS10.md)
+use a separate `libero_panda/gripper` export. Benchmark results are pending completion of training and evaluation.
 
 ## Training
 
 WALL-OSS-1.0 writes a standalone inference package to `<output_dir>/final/`
 by default. Use a completed `step_XXXXXX` to resume training. To export an
-earlier checkpoint run `python -m wall_x.trainer.mot2612.export --step /path/to/run/step_002000`.
-See [save, export and retention options](docs/MOT2612.md#export-and-verification).
+earlier checkpoint run `python -m wall_x.trainer.oss10.export --step /path/to/run/step_002000`.
+See [save, export and retention options](docs/WALL_OSS_1_0.md#export-and-verification).
 
-For **WALL-OSS-1.0**, follow [teletwin_desktop](docs/MOT2612.md#teletwin_desktop-fine-tuning) or [quanta_x1_pro fine-tuning](docs/MOT2612.md#quanta_x1_pro-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
+For **WALL-OSS-1.0**, follow [teletwin_desktop](docs/WALL_OSS_1_0.md#teletwin_desktop-fine-tuning) or [quanta_x1_pro fine-tuning](docs/WALL_OSS_1_0.md#quanta_x1_pro-fine-tuning) to prepare LeRobot recordings, resume a run and export a serving directory.
 
 For aligned 20 Hz dual-arm LeRobot recordings with the
-[default columns](docs/MOT2612.md#automatic-dataset-preparation), save this
+[default columns](docs/WALL_OSS_1_0.md#automatic-dataset-preparation), save this
 as `train.yml` and start a single GPU run. Rank zero builds or reuses
 `<output_dir>/data_cache` automatically.
 
@@ -231,11 +272,11 @@ num_training_steps: 1000
 ~~~
 
 ~~~bash
-python -m wall_x.trainer.mot2612.train --config train.yml
+python -m wall_x.trainer.oss10.train --config train.yml
 ~~~
 
 For large WALL-OSS-1.0 datasets start with `micro_batch_size: 4`, one accumulation
-step, four workers per rank and gradient checkpointing. The [training benchmark](docs/MOT2612.md#batching-and-throughput)
+step, four workers per rank and gradient checkpointing. The [training benchmark](docs/WALL_OSS_1_0.md#batching-and-throughput)
 measured 0.154 to 0.365 samples/s on one shared A800 with CPU offload.
 For small datasets keep the default batch size of one.
 Run the same command on each host for [distributed training](docs/CLUSTER.md#multi-node-wall-oss-10),
@@ -243,7 +284,7 @@ using a distinct `NODE_RANK` and a shared master address and port.
 
 ~~~bash
 NNODES=2 NODE_RANK=0 NPROC_PER_NODE=4 MASTER_ADDR=train-0.example.org MASTER_PORT=29501 \
-  bash scripts/run_training_mot2612.sh --config /shared/train.yml
+  bash scripts/run_training_oss10.sh --config /shared/train.yml
 ~~~
 
 The following training and inference examples use **Wall-OSS-0.5**.
@@ -308,7 +349,7 @@ observation with identical preprocessing and noise.
 
 ## Inference
 
-For WALL-OSS-1.0 see [teletwin_desktop](docs/MOT2612.md#local-replay) or [quanta_x1_pro full-body](docs/MOT2612.md#quanta_x1_pro-full-body-replay) inference.
+For WALL-OSS-1.0 see [teletwin_desktop](docs/WALL_OSS_1_0.md#local-replay) or [quanta_x1_pro full-body](docs/WALL_OSS_1_0.md#quanta_x1_pro-full-body-replay) inference.
 
 ### Basic Action Inference
 
@@ -359,7 +400,7 @@ bash scripts/run_serving.sh \
 ~~~
 
 From a second shell run `curl -f http://127.0.0.1:43821/healthz`.
-Use the [WALL-OSS-1.0 startup command](docs/MOT2612.md#local-replay) for the dual-head bundle.
+Use the [WALL-OSS-1.0 startup command](docs/WALL_OSS_1_0.md#local-replay) for the dual-head bundle.
 
 The wrapper has no built-in checkpoint path. It returns raw model action chunks
 by default, which is suitable for open-loop evaluation. Pass

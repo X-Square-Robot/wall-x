@@ -2,7 +2,7 @@
 
 > **Wall-OSS-0.5 only.** The wrappers below set 0.5-specific CUDA Graph,
 > experimental engine and training configuration options. For WALL-OSS-1.0
-> use a separate `oss10` environment and the [dual-head guide](../../docs/MOT2612.md).
+> use a separate `oss10` environment and the [dual-head guide](../../docs/WALL_OSS_1_0.md).
 > Pass the Hub root to `scripts/run_serving.sh` without these options. This
 > guide does not establish WALL-OSS-1.0 compatibility on an RTX 5090.
 

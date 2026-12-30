@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from torch.utils.data import DistributedSampler
 
-from wall_x.trainer.mot2612.loader import EpochSampler, make_loader
+from wall_x.trainer.oss10.loader import EpochSampler, make_loader
 
 
 class Anchors:
@@ -87,7 +87,7 @@ class LayoutAnchors:
 
 @pytest.mark.parametrize("micro", [2, 4, 8])
 def test_layout_global_shards(micro):
-    from wall_x.trainer.mot2612.loader import LayoutSampler
+    from wall_x.trainer.oss10.loader import LayoutSampler
 
     ds = LayoutAnchors()
     ranks = []

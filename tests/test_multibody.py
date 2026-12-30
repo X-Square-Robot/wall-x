@@ -7,9 +7,9 @@ import pytest
 
 from wall_x.embodiments import get_embodiment
 from wall_x.inference.dual_head.wire import yam_pose
-from wall_x.inference.mot2612 import form2
-from wall_x.inference.mot2612.engine import supported_profiles
-from wall_x.inference.mot2612.protocol import RequestError
+from wall_x.inference.oss10 import form2
+from wall_x.inference.oss10.engine import supported_profiles
+from wall_x.inference.oss10.protocol import RequestError
 
 
 def test_scope_intersection():

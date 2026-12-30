@@ -24,9 +24,9 @@ def main():
     parser.add_argument("--cuda-id", type=int, default=0)
     parser.add_argument("--report", required=True)
     args = parser.parse_args()
-    from wall_x.inference.mot2612.engine import MoT2612Engine, run_selfcheck
+    from wall_x.inference.oss10.engine import OSS10Engine, run_selfcheck
 
-    engine = MoT2612Engine(
+    engine = OSS10Engine(
         args.checkpoint_path, f"cuda:{args.cuda_id}", robot_type=args.robot_type
     )
     report = run_selfcheck(engine, args.fixture)

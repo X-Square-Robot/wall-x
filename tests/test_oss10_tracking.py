@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from wall_x.trainer.mot2612.tracking import log_step, options, start_run
+from wall_x.trainer.oss10.tracking import log_step, options, start_run
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def test_enabled_without_sdk_gives_install_command(monkeypatch, cfg):
     with (
         ExitStack() as stack,
         pytest.raises(
-            RuntimeError, match="pip install -r requirements-mot2612-wandb.txt"
+            RuntimeError, match="pip install -r requirements-oss10-wandb.txt"
         ),
     ):
         start_run(cfg, None, 0, 8, stack)

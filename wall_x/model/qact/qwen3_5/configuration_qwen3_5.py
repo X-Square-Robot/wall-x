@@ -520,7 +520,7 @@ class Qwen3_5Config(PreTrainedConfig):
 
                 self.vision_config = Qwen3_5VLAVisionConfig(**vision_config)
             elif _vision_model_type == "qwen3_5_dino_vision":
-                raise ValueError("2612-2B requires standard Qwen3.5 vision")
+                raise ValueError("WALL-OSS-1.0 requires standard Qwen3.5 vision")
             else:
                 self.vision_config = self.sub_configs["vision_config"](**vision_config)
         elif vision_config is None:

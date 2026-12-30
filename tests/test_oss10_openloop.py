@@ -51,8 +51,8 @@ def test_cli_sources(monkeypatch):
     monkeypatch.setattr(
         sys, "argv", ["eval", "--dataset-root", "data", "--train-config", "train.yml"]
     )
-    assert evaluator.parse_args().mot2612_cache is None
-    monkeypatch.setattr(sys, "argv", ["eval", "--mot2612-cache", "cache"])
+    assert evaluator.parse_args().oss10_cache is None
+    monkeypatch.setattr(sys, "argv", ["eval", "--oss10-cache", "cache"])
     assert evaluator.parse_args().dataset_root is None
     monkeypatch.setattr(sys, "argv", ["eval", "--dataset-root", "data"])
     with pytest.raises(SystemExit):

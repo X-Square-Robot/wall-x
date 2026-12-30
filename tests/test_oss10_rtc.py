@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from wall_x.inference.mot2612 import form2, rtc
-from wall_x.inference.mot2612.protocol import RequestError
+from wall_x.inference.oss10 import form2, rtc
+from wall_x.inference.oss10.protocol import RequestError
 
 
 def plan(shift=0):

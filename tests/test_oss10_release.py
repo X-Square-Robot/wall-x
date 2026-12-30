@@ -1,4 +1,4 @@
-"""Distribution boundaries for the two supported MoT embodiments."""
+"""Distribution boundaries for WALL-OSS-1.0 packages."""
 
 import hashlib
 
@@ -6,8 +6,8 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-from wall_x.inference.mot2612 import bundle, openloop
-from wall_x.inference.mot2612.engine import MoT2612Engine
+from wall_x.inference.oss10 import bundle, openloop
+from wall_x.inference.oss10.engine import OSS10Engine
 
 
 def test_public_package(tmp_path, monkeypatch):
@@ -92,7 +92,7 @@ def test_reject_original_as_public(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("robot", ["desktop", "ex001"])
 def test_handshake_for_public_base(robot):
-    engine = MoT2612Engine.__new__(MoT2612Engine)
+    engine = OSS10Engine.__new__(OSS10Engine)
     engine.robot_type = robot
     meta = engine.metadata
     meta["manifest_sha256"] = "e" * 64
@@ -117,7 +117,7 @@ def test_release_path_escape(tmp_path, name):
 
 
 def test_reexport_requires_direct_parent(tmp_path, monkeypatch):
-    from wall_x.trainer.mot2612 import export as exporter
+    from wall_x.trainer.oss10 import export as exporter
 
     root = tmp_path / "parent"
     root.mkdir()
@@ -164,7 +164,7 @@ def test_custom_stat_paths_and_snapshot(tmp_path, monkeypatch):
     import yaml
 
     from wall_x.trainer.dual_head import normalization as norm
-    from wall_x.trainer.mot2612.export import asset_hashes
+    from wall_x.trainer.oss10.export import asset_hashes
 
     root = tmp_path / "stats"
     root.mkdir()

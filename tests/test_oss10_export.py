@@ -71,7 +71,7 @@ def test_never_silently_drop_changes(tmp_path, miniature, bad_key):
 
 @pytest.mark.parametrize("flag", ["--base", "--checkpoint-path"])
 def test_export_resolves_hub_before_loading_dcp(tmp_path, monkeypatch, flag):
-    from wall_x.trainer.mot2612 import export
+    from wall_x.trainer.oss10 import export
 
     model = tmp_path / "model"
     model.mkdir()
@@ -105,7 +105,7 @@ def test_incomplete_and_overwrite(tmp_path):
     with pytest.raises(ValueError, match="Incomplete"):
         verified_training_step(tmp_path, {})
     with pytest.raises(FileExistsError):
-        from wall_x.trainer.mot2612.export import export
+        from wall_x.trainer.oss10.export import export
 
         export(tmp_path, tmp_path, tmp_path)
 

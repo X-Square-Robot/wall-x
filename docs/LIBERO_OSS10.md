@@ -9,7 +9,7 @@ original dual-arm package for robot serving. The older
 
 Use a local LeRobot dataset with contiguous episodes, task descriptions,
 `observation.state` (8 values), `action` (7 values), and two synchronized RGB
-videos. The [example](../workspace/example/mot2612_libero_panda_lerobot.yml)
+videos. The [example](../workspace/example/oss10_libero_panda_lerobot.yml)
 maps `observation.images.image` to the front and `observation.images.image2`
 to the wrist. Check the camera ordering before using another conversion.
 
@@ -34,13 +34,13 @@ to the wrist. Check the camera ordering before using another conversion.
 
 ## Train and resume
 
-Install the [WALL-OSS-1.0 environment](MOT2612.md) and edit the three paths
+Install the [WALL-OSS-1.0 environment](WALL_OSS_1_0.md) and edit the three paths
 in the example. Run the following commands from the repository root.
 
 ```bash
-CFG=workspace/example/mot2612_libero_panda_lerobot.yml
+CFG=workspace/example/oss10_libero_panda_lerobot.yml
 OUT=/path/to/runs/libero-panda  # same as output_dir
-NPROC_PER_NODE=8 bash scripts/run_training_mot2612.sh --config "$CFG"
+NPROC_PER_NODE=8 bash scripts/run_training_oss10.sh --config "$CFG"
 ```
 
 The eight-GPU example uses four samples per rank and one accumulation
@@ -50,7 +50,7 @@ step (global batch 32). With 1,608 training and 85 validation trajectories,
 2,000 steps. To resume an interrupted job, use the same config and world size.
 
 ```bash
-NPROC_PER_NODE=8 bash scripts/run_training_mot2612.sh --config "$CFG" \
+NPROC_PER_NODE=8 bash scripts/run_training_oss10.sh --config "$CFG" \
   --resume-from "$OUT/step_002000"
 ```
 
@@ -68,12 +68,12 @@ using `metrics.jsonl` before estimating the job duration.
 For the last completed training run, set `PKG="$OUT/final"` and use it
 directly for evaluation after `FINAL_EXPORT_OK`. Keep the matching
 `step_XXXXXX` for resuming. For an earlier completed step, run
-`python -m wall_x.trainer.mot2612.export --step "$STEP"` and use
+`python -m wall_x.trainer.oss10.export --step "$STEP"` and use
 `PKG="$OUT/inference/$(basename "$STEP")"`. Skip that export if
 `export_every_save: true` already published the step.
 The exporter reads the fitted base from the step. After relocating a run,
 pass `--base "$OUT/libero_base"` with the same fitted statistics.
-See [save and retention settings](MOT2612.md#export-and-verification).
+See [save and retention settings](WALL_OSS_1_0.md#export-and-verification).
 
 The following check assumes the final step is 20000. For the two-update
 smoke test, change STEP to `$OUT/step_000002`. Use a new fixture directory.
@@ -82,8 +82,8 @@ smoke test, change STEP to `$OUT/step_000002`. Use a new fixture directory.
 STEP="$OUT/step_020000"
 PKG="$OUT/final"
 FIX="$STEP-fixtures"
-python -m wall_x.trainer.mot2612.panda --step "$STEP" --fixture "$FIX" &&
-python scripts/check_mot2612_export.py --base "$OUT/libero_base" --step "$STEP" \
+python -m wall_x.trainer.oss10.panda --step "$STEP" --fixture "$FIX" &&
+python scripts/check_oss10_export.py --base "$OUT/libero_base" --step "$STEP" \
   --package "$PKG" --fixture "$FIX" --report "$STEP-parity.json"
 ```
 

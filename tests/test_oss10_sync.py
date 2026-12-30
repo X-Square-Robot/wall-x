@@ -13,8 +13,8 @@ from websockets.asyncio.server import serve
 from scripts import wall_oss10_client_example as client
 from wall_x._vendor.harrix.serving.websocket_policy_server import WebsocketPolicyServer
 from wall_x.inference.dual_head.engine import DualHeadEngine
-from wall_x.inference.mot2612 import form2, openloop, protocol
-from wall_x.inference.mot2612.engine import MoT2612Engine
+from wall_x.inference.oss10 import form2, openloop, protocol
+from wall_x.inference.oss10.engine import OSS10Engine
 from wall_x.robot_types import QUANTA, TELETWIN
 
 
@@ -58,7 +58,7 @@ def result(mobile):
 
 @pytest.fixture
 def engine(monkeypatch):
-    e = MoT2612Engine.__new__(MoT2612Engine)
+    e = OSS10Engine.__new__(OSS10Engine)
     e._lock = threading.RLock()
     e.robot = None
 
@@ -180,9 +180,9 @@ def quanta(monkeypatch):
     from types import SimpleNamespace
 
     from wall_x.inference.dual_head._reference.infer import infer_config, model_wrapper
-    from wall_x.inference.mot2612 import engine as module
+    from wall_x.inference.oss10 import engine as module
 
-    monkeypatch.setattr(module, "is_mot2612_checkpoint", lambda path: True)
+    monkeypatch.setattr(module, "is_oss10_checkpoint", lambda path: True)
     monkeypatch.setattr(
         module,
         "identity",
@@ -237,14 +237,14 @@ def quanta(monkeypatch):
 
     monkeypatch.setattr(DualHeadEngine, "infer", predict)
     return lambda mode: (
-        MoT2612Engine("sample", robot_type=QUANTA, control_mode=mode),
+        OSS10Engine("sample", robot_type=QUANTA, control_mode=mode),
         calls,
     )
 
 
 def test_dual_arm_only_robot():
     with pytest.raises(ValueError, match="full_body"):
-        MoT2612Engine("sample", control_mode="full_body")
+        OSS10Engine("sample", control_mode="full_body")
     for mode in ("auto", "arms_only"):
         assert not form2.needs_body(payload(), TELETWIN, mode)
         with pytest.raises(protocol.RequestError):

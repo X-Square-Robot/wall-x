@@ -5,7 +5,7 @@ Loads episodes from a local LeRobot v3 dataset, sends observations to a running
 Wall-X websocket server, collects predicted action chunks, and plots them against
 ground-truth trajectories.
 
-For WALL-OSS-1.0 teletwin_desktop or quanta_x1_pro predictions use --mot2612-cache (see docs/MOT2612.md).
+For WALL-OSS-1.0 teletwin_desktop or quanta_x1_pro predictions use --oss10-cache (see docs/WALL_OSS_1_0.md).
 
 Reference: ``infer_openloop_websocket.py`` (websocket client + open-loop loop).
 
@@ -1040,7 +1040,7 @@ def replay_windows(length, start_ratio, stride, limit):
 
 
 def save_body_report(root, summary, body):
-    from wall_x.inference.mot2612.openloop import BODY_LABELS
+    from wall_x.inference.oss10.openloop import BODY_LABELS
 
     active = body["body_valid"]
     labels = [label for label, use in zip(BODY_LABELS, active, strict=True) if use]
@@ -1065,18 +1065,18 @@ def save_body_report(root, summary, body):
         )
 
 
-async def run_mot2612_eval(args, episode_indices):
+async def run_oss10_eval(args, episode_indices):
     """Replay the same calibrated 20 Hz observations and labels used for fine-tuning."""
     from wall_x.robot_types import public_robot_type
     from wall_x.trainer.dual_head.data import PreparedEpisodes
 
-    data = PreparedEpisodes(args.mot2612_cache)
+    data = PreparedEpisodes(args.oss10_cache)
     if public_robot_type(data.robot_type) != args.robot_type:
         raise ValueError(
             f"Cache requires --robot-type {public_robot_type(data.robot_type)}"
         )
     mobile = data.robot_type == "ex001"
-    from wall_x.inference.mot2612 import form2, openloop
+    from wall_x.inference.oss10 import form2, openloop
 
     max_stride = openloop.max_stride(data.fps)
     indices = episode_indices if episode_indices is not None else data.val_ids[:1]
@@ -1093,7 +1093,7 @@ async def run_mot2612_eval(args, episode_indices):
     ) as ws:
         meta = msgpack.unpackb(await ws.recv(), raw=False)
         openloop.check_server(
-            meta, args.mot2612_package, data.robot_type, args.embodiment
+            meta, args.oss10_package, data.robot_type, args.embodiment
         )
         logger.info("Connected to %s, server metadata: %s", args.uri, meta)
         for index in indices:
@@ -1214,13 +1214,13 @@ def parse_args() -> argparse.Namespace:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
-        "--mot2612-package",
+        "--oss10-package",
         help="Pin the local exported model manifest for fine-tuned replay.",
     )
     parser.add_argument("--uri", default="ws://127.0.0.1:32195")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
-        "--mot2612-cache",
+        "--oss10-cache",
         help="Prepared teletwin_desktop or quanta_x1_pro LeRobot cache for WALL-OSS-1.0 Form 2 replay.",
     )
     parser.add_argument(
@@ -1303,11 +1303,11 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if args.dataset_root and not args.train_config:
         parser.error("--dataset-root requires --train-config")
-    if args.embodiment and not args.mot2612_cache:
-        parser.error("--embodiment requires --mot2612-cache")
-    if args.mot2612_package and not args.mot2612_cache:
-        parser.error("--mot2612-package requires --mot2612-cache")
-    cache = args.mot2612_cache
+    if args.embodiment and not args.oss10_cache:
+        parser.error("--embodiment requires --oss10-cache")
+    if args.oss10_package and not args.oss10_cache:
+        parser.error("--oss10-package requires --oss10-cache")
+    cache = args.oss10_cache
     if cache and (
         args.train_config
         or args.state_key
@@ -1339,8 +1339,8 @@ def main() -> int:
     episode_indices = parse_int_list(args.episode_indices)
 
     try:
-        if args.mot2612_cache:
-            asyncio.run(run_mot2612_eval(args, episode_indices))
+        if args.oss10_cache:
+            asyncio.run(run_oss10_eval(args, episode_indices))
             return 0
         asyncio.run(
             run_openloop_eval(

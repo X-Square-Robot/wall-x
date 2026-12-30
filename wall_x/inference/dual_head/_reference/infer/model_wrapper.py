@@ -322,7 +322,7 @@ class WallxModelWrapper:
         if self.pd is None:
             if bool(_cc.configured_path()) or os.environ.get(_cc.ENV_CLIENT) == "1":
                 raise ValueError(
-                    f"{_cc.ENV_FILE} / {_cc.ENV_CLIENT} are only defined for 2612-2B (Physical Dynamics) models"
+                    f"{_cc.ENV_FILE} / {_cc.ENV_CLIENT} are only defined for WALL-OSS-1.0 (Physical Dynamics) models"
                 )
             self.control_context = None
             return

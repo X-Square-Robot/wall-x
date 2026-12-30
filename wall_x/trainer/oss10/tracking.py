@@ -1,4 +1,4 @@
-"""Optional rank-zero W&B logging for synchronous 2612-2B fine-tuning."""
+"""Optional rank-zero W&B logging for synchronous WALL-OSS-1.0 fine-tuning."""
 
 import json
 import logging
@@ -58,7 +58,7 @@ def _init_run(cfg, settings, resume_from, world_size, stack):
             raise
         raise RuntimeError(
             "W&B tracking requires wandb. Run "
-            "'python -m pip install -r requirements-mot2612-wandb.txt' "
+            "'python -m pip install -r requirements-oss10-wandb.txt' "
             "or set wandb.enabled=false."
         ) from exc
 
@@ -107,7 +107,7 @@ def _init_run(cfg, settings, resume_from, world_size, stack):
         if k in cfg
     }
     params.update(
-        model="2612-2B",
+        model="WALL-OSS-1.0",
         task="B",
         world_size=world_size,
         global_batch_size=world_size

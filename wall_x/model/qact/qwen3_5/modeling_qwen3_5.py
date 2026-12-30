@@ -1934,7 +1934,7 @@ class Qwen3_5Model(Qwen3_5PreTrainedModel):
         """
         super().__init__(config)
         if config.vision_config.model_type == "qwen3_5_dino_vision":
-            raise ValueError("2612-2B requires standard Qwen3.5 vision")
+            raise ValueError("WALL-OSS-1.0 requires standard Qwen3.5 vision")
         else:
             self.visual = Qwen3_5VisionModel._from_config(
                 config.vision_config,

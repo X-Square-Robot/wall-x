@@ -10,7 +10,7 @@ from PIL import Image
 
 from wall_x import PolicyOutput, WallOSSPolicy
 from wall_x.api.policy import _checkpoint
-from wall_x.inference.mot2612 import form2
+from wall_x.inference.oss10 import form2
 
 
 def test_light_import():
@@ -95,7 +95,7 @@ def test_policy(tmp_path, monkeypatch, robot, dual, fmt):
         return SimpleNamespace(infer=infer, metadata={"ok": True})
 
     monkeypatch.setattr(
-        "wall_x.inference.routing.is_mot2612_checkpoint", lambda path: dual
+        "wall_x.inference.routing.is_oss10_checkpoint", lambda path: dual
     )
     monkeypatch.setattr(
         "wall_x._vendor.harrix.serving.launch_serving.get_wallx_policy", factory
@@ -130,9 +130,7 @@ def test_sdk_rtc_contract(tmp_path, monkeypatch):
 
         return SimpleNamespace(infer=infer, metadata={})
 
-    monkeypatch.setattr(
-        "wall_x.inference.routing.is_mot2612_checkpoint", lambda _: True
-    )
+    monkeypatch.setattr("wall_x.inference.routing.is_oss10_checkpoint", lambda _: True)
     monkeypatch.setattr(
         "wall_x._vendor.harrix.serving.launch_serving.get_wallx_policy", factory
     )

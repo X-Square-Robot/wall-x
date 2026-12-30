@@ -19,7 +19,7 @@ from wall_x.robot_types import TELETWIN
 
 
 def load_normalizer(checkpoint_path, embodiment=TELETWIN):
-    from wall_x.inference.mot2612.bundle import model_directory, read_manifest
+    from wall_x.inference.oss10.bundle import model_directory, read_manifest
 
     checkpoint = model_directory(checkpoint_path)
     files = read_manifest(checkpoint)["files"]

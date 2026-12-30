@@ -10,8 +10,8 @@ import tyro
 
 from wall_x._vendor.harrix.serving import launch_serving as serving
 from wall_x._vendor.harrix.utils.train_config import load_train_config_with_ckpt_overlay
-from wall_x.inference.mot2612 import bundle, engine
-from wall_x.inference.routing import is_mot2612_checkpoint
+from wall_x.inference.oss10 import bundle, engine
+from wall_x.inference.routing import is_oss10_checkpoint
 
 
 def parse(root, *extra, env=None):
@@ -51,7 +51,7 @@ def test_dual_uses_engine_and_checks_before_returning(dual, monkeypatch):
     args = parse(dual, "--selfcheck", "golden", "--robot-id", "14574")
     calls = []
     monkeypatch.setattr(
-        engine, "MoT2612Engine", lambda *a, **kw: (*a, kw["num_inference_timesteps"])
+        engine, "OSS10Engine", lambda *a, **kw: (*a, kw["num_inference_timesteps"])
     )
     monkeypatch.setattr(engine, "run_selfcheck", lambda *a: calls.append(a))
     policy = serving.create_policy(args)
@@ -80,32 +80,32 @@ def test_reject_single_head_and_incomplete_packages(dual):
     config = dual / "config.json"
     config.unlink()
     with pytest.raises(ValueError, match="inconsistent"):
-        is_mot2612_checkpoint(dual)
+        is_oss10_checkpoint(dual)
     config.write_text('{"model_type":"qwen3_5"}')
     with pytest.raises(ValueError, match="single-head"):
-        is_mot2612_checkpoint(dual)
+        is_oss10_checkpoint(dual)
 
 
 def test_reject_legacy_sibling_assets(dual):
     (dual / "mot.json").unlink()
     (dual.parent / "assets").mkdir()
     with pytest.raises(ValueError, match="Missing"):
-        is_mot2612_checkpoint(dual)
+        is_oss10_checkpoint(dual)
 
 
 def test_dynamic_model_metadata(dual, monkeypatch):
     marker = dual / "mot.json"
     marker.write_text(marker.read_text().replace("2b-api", "4b-api") + " ")
-    assert is_mot2612_checkpoint(dual)
+    assert is_oss10_checkpoint(dual)
     monkeypatch.setattr(
-        engine, "MoT2612Engine", lambda *a, **kw: (a[1], kw["num_inference_timesteps"])
+        engine, "OSS10Engine", lambda *a, **kw: (a[1], kw["num_inference_timesteps"])
     )
     assert serving.create_policy(
         parse(dual, "--model-device", "cuda:2", "--num-inference-timesteps", "6")
     ) == ("cuda:2", 6)
     marker.write_text(marker.read_text().replace("24", "-1"))
     with pytest.raises(ValueError, match="step"):
-        is_mot2612_checkpoint(dual)
+        is_oss10_checkpoint(dual)
 
 
 @pytest.mark.parametrize("serialize", [False, True])
@@ -148,7 +148,7 @@ def test_full_body_service(dual, monkeypatch, name):
     args = parse(dual, "--robot-type", name)
     assert args.model_config.robot_type == "quanta_x1_pro"
     monkeypatch.setattr(
-        engine, "MoT2612Engine", lambda *a, **kw: (*a, kw["num_inference_timesteps"])
+        engine, "OSS10Engine", lambda *a, **kw: (*a, kw["num_inference_timesteps"])
     )
     assert serving.create_policy(args) == (
         str(dual),
@@ -189,21 +189,21 @@ def test_shell_rejects_invalid_port_before_launch(tmp_path, port):
 def test_walloss05_unrelated_manifest_keeps_routing(tmp_path):
     (tmp_path / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
     (tmp_path / "manifest.json").write_text('{"format":"wall-x.other.v1"}')
-    assert not is_mot2612_checkpoint(tmp_path)
+    assert not is_oss10_checkpoint(tmp_path)
 
 
 def test_legacy_desktop_manifest_does_not_fall_back_to_oss05(tmp_path):
     (tmp_path / "manifest.json").write_text('{"format":"wall-x.old.desktop.v1"}')
     with pytest.raises(ValueError, match="Unsupported legacy dual-arm"):
-        is_mot2612_checkpoint(tmp_path)
+        is_oss10_checkpoint(tmp_path)
 
 
 def test_hub_routing_and_oss05_precedence(dual, monkeypatch):
     root = dual.parent
     inner = dual.rename(root / "model")
     (root / "README.md").touch()
-    assert is_mot2612_checkpoint(root)
-    assert is_mot2612_checkpoint(inner)
+    assert is_oss10_checkpoint(root)
+    assert is_oss10_checkpoint(inner)
 
     def fake_init(self, path, *_, **kw):
         self.selected = path
@@ -214,13 +214,13 @@ def test_hub_routing_and_oss05_precedence(dual, monkeypatch):
     assert policy.selected == inner
     assert policy.supported == ()
     (root / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
-    assert not is_mot2612_checkpoint(root)
+    assert not is_oss10_checkpoint(root)
     (root / "config.json").unlink()
     renamed = inner.rename(root / "linked")
     inner.symlink_to(renamed, target_is_directory=True)
     for folder in (root, inner):
         with pytest.raises(ValueError, match="linked"):
-            is_mot2612_checkpoint(folder)
+            is_oss10_checkpoint(folder)
 
 
 @pytest.mark.parametrize(
@@ -252,14 +252,14 @@ def test_standard_profile(dual):
 
 @pytest.mark.parametrize("mode", ["none", "cached", "cuda_graph"])
 def test_acceleration_modes(dual, monkeypatch, mode):
-    monkeypatch.setattr(engine, "MoT2612Engine", lambda *args, **kw: kw["accelerate"])
+    monkeypatch.setattr(engine, "OSS10Engine", lambda *args, **kw: kw["accelerate"])
     assert serving.create_policy(parse(dual, "--accelerate", mode)) == mode
 
 
 def test_rtc_options(dual, monkeypatch):
     monkeypatch.setattr(
         engine,
-        "MoT2612Engine",
+        "OSS10Engine",
         lambda *args, **kw: (kw["enable_rtc"], kw["max_inference_delay"]),
     )
     assert serving.create_policy(parse(dual)) == (False, 4)
@@ -284,7 +284,7 @@ def test_training_path_guidance(tmp_path, kind):
     assert shlex.split(str(exc.value).splitlines()[-1]) == [
         "python",
         "-m",
-        "wall_x.trainer.mot2612.export",
+        "wall_x.trainer.oss10.export",
         "--step",
         str(step),
     ]
@@ -293,7 +293,7 @@ def test_training_path_guidance(tmp_path, kind):
         (package / "mot.json").touch()
     for load in (
         bundle.read_manifest,
-        is_mot2612_checkpoint,
+        is_oss10_checkpoint,
         lambda p: serving.create_policy(parse(p)),
         lambda p: WallOSSPolicy.from_pretrained(
             p, robot_type="libero_panda", local_files_only=True
@@ -304,9 +304,9 @@ def test_training_path_guidance(tmp_path, kind):
         message = str(exc.value)
         assert str(run / "final") in message
         assert str(run / "inference" / step.name) in message
-        assert "python -m wall_x.trainer.mot2612.export --step" in message
+        assert "python -m wall_x.trainer.oss10.export --step" in message
     (run / "config.json").write_text('{"model_type":"qwen2_5_vl"}')
-    assert not is_mot2612_checkpoint(run)
+    assert not is_oss10_checkpoint(run)
 
 
 def test_only_final_and_hub_precedence(tmp_path):

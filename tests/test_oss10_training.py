@@ -6,12 +6,12 @@ import pytest
 import torch
 from scipy.spatial.transform import Rotation
 
-from wall_x.inference.mot2612 import bundle
+from wall_x.inference.oss10 import bundle
 from wall_x.model.physical_dynamics.forward import loss
 from wall_x.model.physical_dynamics.loss import channel_entries, field_block_loss
 from wall_x.trainer.dual_head.data import to_arms
 from wall_x.trainer.dual_head.metrics import LossBreakdown
-from wall_x.trainer.mot2612.samples import CompactDataset
+from wall_x.trainer.oss10.samples import CompactDataset
 
 
 class IdentityNorm:
@@ -216,7 +216,7 @@ def test_full_body_alignment(rotation, width):
 
 
 def test_ex001_prompt_uses_measured_body():
-    from wall_x.trainer.mot2612.samples import compact_batch
+    from wall_x.trainer.oss10.samples import compact_batch
 
     sample = recording(2, True)[10]
     sample["payload"]["G"][20:26] = -99
@@ -307,7 +307,7 @@ def test_loss_breakdown_across_microsteps_and_ranks(monkeypatch):
 
 @pytest.mark.parametrize("mobile", [False, True])
 def test_compact_micro_batch(mobile):
-    from wall_x.trainer.mot2612.samples import compact_batch
+    from wall_x.trainer.oss10.samples import compact_batch
 
     ds = recording(2, mobile)
     examples = [ds[0, i, 16, 2] for i in range(8, 12)]
@@ -404,7 +404,7 @@ def test_weighted_batch_loss_and_gradient():
 
 def test_yaml_sampling_and_rtc_batches(tmp_path):
     from wall_x.trainer.dual_head.lerobot import read_config, sampling_options
-    from wall_x.trainer.mot2612.loader import LayoutSampler
+    from wall_x.trainer.oss10.loader import LayoutSampler
 
     path = tmp_path / "train.yml"
     path.write_text(
@@ -451,7 +451,7 @@ def test_bad_sampling_config(options):
 
 def test_sampling_records_actual_full_rows():
     from wall_x.inference.dual_head._dataset.physical_dynamics.blocks import ROLE_KNOWN
-    from wall_x.trainer.mot2612.samples import row_pin_delay
+    from wall_x.trainer.oss10.samples import row_pin_delay
 
     for pin in (0.0, 1.0):
         ds = CompactDataset(

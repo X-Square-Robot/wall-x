@@ -831,7 +831,7 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
     def __init__(self, config, use_selective_recompute: bool = False):
         super(Qwen3_5Model, self).__init__(config)
         if config.vision_config.model_type == "qwen3_5_dino_vision":
-            raise ValueError("2612-2B requires standard Qwen3.5 vision")
+            raise ValueError("WALL-OSS-1.0 requires standard Qwen3.5 vision")
         elif isinstance(config.vision_config, Qwen3_5VLAVisionConfig):
             self.visual = Qwen3_5VLAVisionModel._from_config(
                 config.vision_config, use_selective_recompute=use_selective_recompute
@@ -1436,7 +1436,7 @@ class Qwen3_5_VLAForConditionalGeneration(
         pd_cfg = resolve_physical_dynamics_config(config)
         if not pd_cfg.enabled:
             raise ValueError(
-                "This Qwen3.5 VLA requires the 2612-2B dual-head configuration"
+                "This Qwen3.5 VLA requires the WALL-OSS-1.0 dual-head configuration"
             )
         if getattr(config.vla_config, "action_linear_attention", False):
             raise ValueError(

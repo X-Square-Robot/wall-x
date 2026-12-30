@@ -77,7 +77,7 @@ def main():
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--cuda-id", type=int, default=0)
     args = parser.parse_args()
-    from wall_x.inference.mot2612.bundle import model_directory
+    from wall_x.inference.oss10.bundle import model_directory
 
     args.base = model_directory(args.base)
     args.package = model_directory(args.package)
@@ -99,17 +99,17 @@ def main():
         raise ValueError(f"Expected all {cases} {robot} regression cases")
     engine_options = {"robot_type": robot}
     from wall_x.inference.dual_head.bundle import NORMALIZERS, SCOPES
-    from wall_x.inference.mot2612.bundle import read_manifest
-    from wall_x.inference.mot2612.engine import MoT2612Engine, run_selfcheck
+    from wall_x.inference.oss10.bundle import read_manifest
+    from wall_x.inference.oss10.engine import OSS10Engine, run_selfcheck
 
     if robot == "libero_panda":
-        from wall_x.inference.mot2612.panda import PandaEngine
+        from wall_x.inference.oss10.panda import PandaEngine
 
         engine_cls = PandaEngine
         SCOPES = (robot, robot + "/gripper")
         engine_options = {}
     else:
-        engine_cls = MoT2612Engine
+        engine_cls = OSS10Engine
         engine_options["robot_id"] = cfg["prompt_robot_id"]
     prefixes = tuple(f"model.action_processor.{key}." for key in NORMALIZERS)
     with safe_open(args.base / "model.safetensors", framework="pt") as base:
