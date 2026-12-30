@@ -134,7 +134,9 @@ python scripts/fake_inference.py \
 
 ## LIBERO 评测
 
-使用封装脚本运行 LIBERO 评测：
+WALL-OSS-1.0 请参阅 [LIBERO Panda 单臂微调、导出与闭环评测](docs/LIBERO_OSS10.md)。
+
+Wall-OSS-0.5 沿用原有评测脚本。
 
 ```bash
 bash scripts/run_libero.sh /path/to/checkpoint

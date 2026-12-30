@@ -8,6 +8,7 @@ OPS_DIR = Path("wall_x") / "model" / "core" / "ops"
 CSRC_DIR = OPS_DIR / "csrc"
 
 PUBLIC_SCRIPTS = [
+    "scripts/eval_libero_oss10.py",
     "scripts/wall_oss10_client_example.py",
     "scripts/make_synthetic_lerobot_example.py",
     "scripts/check_mot2612_numerics.py",
@@ -88,11 +89,17 @@ release_data = [
         [
             "workspace/example/mot2612_teletwin_desktop_lerobot.yml",
             "workspace/example/mot2612_quanta_x1_pro_lerobot.yml",
+            "workspace/example/mot2612_libero_panda_lerobot.yml",
         ],
     ),
     (
         "share/wall_x/docs",
-        ["docs/MOT2612.md", "docs/CLUSTER.md", "docs/MODEL_CARD_WALL_OSS_1_0.md"],
+        [
+            "docs/LIBERO_OSS10.md",
+            "docs/MOT2612.md",
+            "docs/CLUSTER.md",
+            "docs/MODEL_CARD_WALL_OSS_1_0.md",
+        ],
     ),
     ("share/wall_x/scripts", ["scripts/README.md"]),
     ("share/wall_x/workspace", ["workspace/README.md"]),

@@ -301,6 +301,10 @@ This script demonstrates how to:
 
 ### Simulator Evaluation
 
+For WALL-OSS-1.0, follow the [LIBERO Panda training and closed-loop evaluation guide](docs/LIBERO_OSS10.md).
+
+#### Wall-OSS-0.5
+
 Convenience launchers for closed-loop simulator evaluation live under
 `scripts/`. LIBERO simulator setup is optional and documented with the helper
 scripts; see `scripts/README.md`.
