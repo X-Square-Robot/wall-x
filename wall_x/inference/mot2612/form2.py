@@ -2,6 +2,7 @@
 
 import base64
 import io
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -35,6 +36,13 @@ BODY = {
     "lift": ("lift", 1),
     "head_pose": ("head_pos", 2),
 }
+
+
+@dataclass(frozen=True)
+class LocalRGB:
+    """In-process pixels only. MessagePack clients still supply encoded images."""
+
+    pixels: np.ndarray
 
 
 def wire_rows(profile, horizon=HORIZON):
@@ -258,7 +266,7 @@ def to_internal(payload, robot, *, robot_type=TELETWIN, horizon=HORIZON, nfe=10)
     with validate("invalid_image", "Expected front, left_wrist and right_wrist images"):
         _fields(images, VIEWS.keys())
     if payload.get("image_wire_format", "base64") not in ("base64", "jpeg") or any(
-        not isinstance(v, (str, bytes)) for v in images.values()
+        not isinstance(v, (str, bytes, LocalRGB)) for v in images.values()
     ):
         raise RequestError(
             "invalid_image", "Expected base64 or JPEG bytes for all three views"
@@ -404,6 +412,9 @@ def decode_views(request):
     from PIL import Image
 
     for key, value in request["views"].items():
+        if isinstance(value, LocalRGB):
+            request["views"][key] = cv2.cvtColor(value.pixels, cv2.COLOR_RGB2BGR)
+            continue
         try:
             if isinstance(value, str):
                 if value.lower().startswith("data:"):

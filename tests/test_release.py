@@ -94,6 +94,7 @@ def test_distribution_contains_public_assets_only(tmp_path):
             "wall_x/model/qact/qwen2_5/modeling_qwen2_5_vl.py",
             "wall_x/model/qact/qwen3_5/runtime/action/layout.py",
             "wall_x/robot_types.py",
+            "wall_x/api/policy.py",
             "wall_x/embodiments/profiles/teletwin_desktop.yaml",
             "wall_x/embodiments/profiles/quanta_x1_pro.yaml",
             "wall_x/inference/routing.py",
