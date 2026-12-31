@@ -117,6 +117,11 @@ def test_restricted_rng_roundtrip(tmp_path, legacy):
 
 
 def test_zero_uniform_init_stays_finite(monkeypatch):
+    pytest.importorskip(
+        "transformers",
+        minversion="5.2.0",
+        reason="Qwen3.5 requires the WALL-OSS-1.0 environment",
+    )
     from wall_x.model.qact.qwen3_5 import modeling_qwen3_5 as model
 
     monkeypatch.setattr(model, "FusedRMSNormGated", None)
@@ -163,6 +168,11 @@ def test_oversized_internal_jpeg_rejected_before_opencv(monkeypatch):
 
 
 def test_unsupported_interleaving_is_not_silently_ignored():
+    pytest.importorskip(
+        "transformers",
+        minversion="5.2.0",
+        reason="Qwen3.5 requires the WALL-OSS-1.0 environment",
+    )
     from wall_x.model.qact.qwen3_5.configuration_qwen3_5 import VLAConfig
 
     with pytest.raises(NotImplementedError, match="interleaving"):
