@@ -19,7 +19,7 @@ Wall-X 开源仓库提供 WALL 系列开源具身基础模型的训练与推理�
 import time
 import numpy as np
 from wall_x import WallOSSPolicy
-policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0")
+policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0-nano")
 images = {k: np.zeros((480, 640, 3), np.uint8) for k in ("front", "left_wrist", "right_wrist")}
 arm = dict(position=[0.30, 0.12, 0.22], rotation_rpy=[0.1, 0.2, 0.0], gripper=0.45)
 state = dict(left_ee=arm, right_ee=dict(arm, position=[0.30, -0.12, 0.22]))
@@ -42,7 +42,7 @@ print(out.valid_rows, {k: np.shape(v["position"]) for k, v in out.actions.items(
 | 权重 | 安装目标 | 使用指南 |
 | --- | --- | --- |
 | [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5)（Qwen2.5-VL） | `oss05` | [训练与部署](workspace/README.md) |
-| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0)（Qwen3.5-2B 双头） | `oss10` | [模型卡](docs/MODEL_CARD_WALL_OSS_1_0.md) · [下载与自检](docs/WALL_OSS_1_0.md#assets) · [合成数据全流程](docs/WALL_OSS_1_0.md#synthetic-walkthrough) |
+| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0-nano)（Qwen3.5-2B 双头） | `oss10` | [模型卡](docs/MODEL_CARD_WALL_OSS_1_0.md) · [下载与自检](docs/WALL_OSS_1_0.md#assets) · [合成数据全流程](docs/WALL_OSS_1_0.md#synthetic-walkthrough) |
 
 WALL-OSS-1.0 多本体包的协议标识为 `model_id=wall-oss-1.0`。可传入 HF 下载根目录或 `model/` 子目录。校验时只允许 `model/` 中存在清单指定的真实文件，请将报告及缓存保存在外部。
 
@@ -88,7 +88,7 @@ bash scripts/install_gpu.sh oss10
 
 ~~~bash
 export MODEL="$HOME/wall-oss-1.0" ROBOT=teletwin_desktop
-hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
+hf download x-square-robot/wall-oss-1.0-nano --local-dir "$MODEL"
 python -m wall_x.inference.oss10.bundle "$MODEL"
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
   --selfcheck "$MODEL/fixtures/$ROBOT" --host 127.0.0.1 --port 32195
@@ -106,7 +106,7 @@ bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
 from wall_x import WallOSSPolicy
 
 policy = WallOSSPolicy.from_pretrained(
-    "x-square-robot/wall-oss-1.0", robot_type="teletwin_desktop"
+    "x-square-robot/wall-oss-1.0-nano", robot_type="teletwin_desktop"
 )
 out = policy.predict("Pick up the ball.", images, state)
 print(out.valid_rows, out.actions["left_ee"]["position"][0])

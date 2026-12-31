@@ -77,7 +77,7 @@ and export. Benchmark results are pending completion of training and evaluation.
 import time
 import numpy as np
 from wall_x import WallOSSPolicy
-policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0")
+policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0-nano")
 images = {k: np.zeros((480, 640, 3), np.uint8) for k in ("front", "left_wrist", "right_wrist")}
 arm = dict(position=[0.30, 0.12, 0.22], rotation_rpy=[0.1, 0.2, 0.0], gripper=0.45)
 state = dict(left_ee=arm, right_ee=dict(arm, position=[0.30, -0.12, 0.22]))
@@ -106,13 +106,13 @@ and a compatible GPU. Run commands from a Wall-X v1.3.0 checkout.
 ~~~bash
 bash scripts/install_gpu.sh oss10
 export MODEL="$HOME/wall-oss-1.0"
-hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
+hf download x-square-robot/wall-oss-1.0-nano --local-dir "$MODEL"
 (cd "$MODEL" && sha256sum -c SHA256SUMS)
 python -m wall_x.inference.oss10.bundle "$MODEL"
 ~~~
 
 For a separate machine with the legacy Hugging Face Hub 0.x CLI, the equivalent
-download is `huggingface-cli download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"`.
+download is `huggingface-cli download x-square-robot/wall-oss-1.0-nano --local-dir "$MODEL"`.
 Use a local directory with real files. Hub snapshot symlinks fail validation.
 
 ~~~text
@@ -254,6 +254,6 @@ for source attribution and dependencies.
 @misc{xsquarerobot_walloss10,
   author = {{X-Square Robot}},
   title = {{WALL-OSS-1.0}: A Dual-Head Vision-Language-Action Policy},
-  url = {https://huggingface.co/x-square-robot/wall-oss-1.0}
+  url = {https://huggingface.co/x-square-robot/wall-oss-1.0-nano}
 }
 ~~~

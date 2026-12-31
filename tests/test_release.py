@@ -225,7 +225,7 @@ def test_hub_card_and_entry_points():
         (root / "README.zh-CN.md").read_text(),
     ):
         assert "WALL-OSS-1.0" in doc
-        assert "x-square-robot/wall-oss-1.0" in doc
+        assert "x-square-robot/wall-oss-1.0-nano" in doc
         assert "model_id=wall-oss-1.0" in doc
         for name in ("teletwin_desktop", "quanta_x1_pro", "quanta_x1"):
             for gripper in ("g", "h"):

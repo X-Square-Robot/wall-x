@@ -61,7 +61,10 @@ def _checkpoint(source, revision, local_files_only):
         temp = TemporaryDirectory(prefix="wall-x-")
     try:
         for entry in package.rglob("*"):
-            target = Path(temp.name) / entry.relative_to(package)
+            rel = entry.relative_to(package)
+            if rel.parts[0] in (".cache", ".git"):
+                continue
+            target = Path(temp.name) / rel
             if entry.is_dir() and not entry.is_symlink():
                 target.mkdir(exist_ok=True)
                 continue

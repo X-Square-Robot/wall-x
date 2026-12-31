@@ -59,13 +59,13 @@ No zero-shot Franka hardware result is claimed.
 
 ## Assets
 
-Download the [Hub release](https://huggingface.co/x-square-robot/wall-oss-1.0)
+Download the [Hub release](https://huggingface.co/x-square-robot/wall-oss-1.0-nano)
 into a new local directory. See the [model card](MODEL_CARD_WALL_OSS_1_0.md)
 for licensing and the full layout. Run all commands from the checkout root.
 
 ~~~bash
 export MODEL="$HOME/wall-oss-1.0"
-hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
+hf download x-square-robot/wall-oss-1.0-nano --local-dir "$MODEL"
 (cd "$MODEL" && sha256sum -c SHA256SUMS)
 python -m wall_x.inference.oss10.bundle "$MODEL"
 ~~~
@@ -115,7 +115,7 @@ state = {
     for arm, y in (("left_ee", 0.12), ("right_ee", -0.12))
 }
 policy = WallOSSPolicy.from_pretrained(
-    "x-square-robot/wall-oss-1.0", robot_type="teletwin_desktop", device="cuda:0"
+    "x-square-robot/wall-oss-1.0-nano", robot_type="teletwin_desktop", device="cuda:0"
 )
 out: PolicyOutput = policy.predict("Pick up the ball.", images, state, seed=42)
 print(out.valid_rows, out.row_dt_s, out.actions["left_ee"]["position"][0])

@@ -88,11 +88,31 @@ def model_directory(path):
     return nested
 
 
+_HUB_METADATA_FILES = frozenset(
+    {
+        Path(".gitattributes"),
+        Path(".gitignore"),
+        Path("README.md"),
+        Path("LICENSE"),
+        Path("SHA256SUMS"),
+    }
+)
+_HUB_METADATA_DIRS = frozenset({".cache", ".git"})
+
+
 def _check_tree(root, manifest):
     expected = {Path(name) for name in manifest["files"]} | {Path("mot.json")}
     directories = {parent for name in expected for parent in name.parents}
     for entry in root.rglob("*"):
         name = entry.relative_to(root)
+        if name.parts[0] in _HUB_METADATA_DIRS:
+            if len(name.parts) == 1 and (entry.is_symlink() or not entry.is_dir()):
+                raise ValueError(f"Unexpected public asset: {name}")
+            continue
+        if name in _HUB_METADATA_FILES:
+            if entry.is_symlink() or not entry.is_file():
+                raise ValueError(f"Unexpected public asset: {name}")
+            continue
         allowed = directories if entry.is_dir() else expected
         if entry.is_symlink() or name not in allowed:
             raise ValueError(f"Unexpected public asset: {name}")

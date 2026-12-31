@@ -210,3 +210,48 @@ def test_custom_stat_paths_and_snapshot(tmp_path, monkeypatch):
     result = norm.snapshot(norm.load_normalizer(tmp_path))
     assert result["sha256"]["stats/custom.json"] == bundle.sha256(root / "custom.json")
     assert result["state"]["S_lo"] == [0] * 20
+
+
+def test_root_hub_metadata_allowed_without_weakening_checks(tmp_path):
+    """Hub repositories may store mot.json at the repo root alongside README/.gitattributes."""
+    from safetensors.torch import save_file
+
+    weights = tmp_path / "model.safetensors"
+    save_file({"weight": torch.zeros(1)}, str(weights))
+    config = tmp_path / "config.yml"
+    config.write_bytes(b"config")
+    manifest = {
+        "format": 2,
+        "model_id": bundle.MODEL_ID,
+        "step": 100000,
+        "files": {
+            "config.yml": bundle.sha256(config),
+            "model.safetensors": bundle.sha256(weights),
+        },
+    }
+    (tmp_path / "mot.json").write_bytes(bundle.encoded(manifest))
+    (tmp_path / "README.md").write_text("# WALL-OSS-1.0-Nano\n")
+    (tmp_path / ".gitattributes").write_text("*.safetensors filter=lfs\n")
+    (tmp_path / "LICENSE").write_text("Apache-2.0\n")
+    (tmp_path / "SHA256SUMS").write_text("dummy\n")
+    cache = tmp_path / ".cache" / "huggingface" / "download"
+    cache.mkdir(parents=True)
+    (cache / "model.safetensors.metadata").write_text("ok")
+
+    bundle.verify_release(tmp_path)
+    assert bundle.identity(tmp_path)["model_id"] == bundle.MODEL_ID
+
+    # Symlinked metadata and unknown files must still fail strictly.
+    outside = tmp_path.parent / "outside_readme.md"
+    outside.write_text("outside")
+    (tmp_path / "README.md").unlink()
+    (tmp_path / "README.md").symlink_to(outside)
+    with pytest.raises(ValueError, match="Unexpected public asset"):
+        bundle.verify_release(tmp_path)
+    (tmp_path / "README.md").unlink()
+    (tmp_path / "README.md").write_text("# WALL-OSS-1.0-Nano\n")
+
+    stray = tmp_path / "extra.py"
+    stray.write_text("print(1)")
+    with pytest.raises(ValueError, match="Unexpected public asset"):
+        bundle.verify_release(tmp_path)

@@ -39,7 +39,7 @@ shapes `(31, 3)` and elapsed seconds for the first prediction, excluding loading
 import time
 import numpy as np
 from wall_x import WallOSSPolicy
-policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0")
+policy = WallOSSPolicy.from_pretrained("x-square-robot/wall-oss-1.0-nano")
 images = {k: np.zeros((480, 640, 3), np.uint8) for k in ("front", "left_wrist", "right_wrist")}
 arm = dict(position=[0.30, 0.12, 0.22], rotation_rpy=[0.1, 0.2, 0.0], gripper=0.45)
 state = dict(left_ee=arm, right_ee=dict(arm, position=[0.30, -0.12, 0.22]))
@@ -86,7 +86,7 @@ package installation.
 | Checkpoint | Installer target | Where to start |
 | --- | --- | --- |
 | [Wall-OSS-0.5](https://huggingface.co/x-square-robot/wall-oss-0.5) (Qwen2.5-VL) | `oss05` | [LeRobot training](#training), [serving and evaluation](#inference) |
-| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0) (Qwen3.5-2B, dual head) | `oss10` | [Model card](docs/MODEL_CARD_WALL_OSS_1_0.md) · [Smoke test](docs/WALL_OSS_1_0.md#synthetic-walkthrough) · [teletwin_desktop replay](docs/WALL_OSS_1_0.md) · [quanta_x1_pro full-body replay](docs/WALL_OSS_1_0.md#quanta_x1_pro-full-body-replay) · [Open-loop evaluation](docs/WALL_OSS_1_0.md#open-loop-evaluation) · [teletwin_desktop fine-tuning](docs/WALL_OSS_1_0.md#teletwin_desktop-fine-tuning) · [quanta_x1_pro fine-tuning](docs/WALL_OSS_1_0.md#quanta_x1_pro-fine-tuning) |
+| [WALL-OSS-1.0](https://huggingface.co/x-square-robot/wall-oss-1.0-nano) (Qwen3.5-2B, dual head) | `oss10` | [Model card](docs/MODEL_CARD_WALL_OSS_1_0.md) · [Smoke test](docs/WALL_OSS_1_0.md#synthetic-walkthrough) · [teletwin_desktop replay](docs/WALL_OSS_1_0.md) · [quanta_x1_pro full-body replay](docs/WALL_OSS_1_0.md#quanta_x1_pro-full-body-replay) · [Open-loop evaluation](docs/WALL_OSS_1_0.md#open-loop-evaluation) · [teletwin_desktop fine-tuning](docs/WALL_OSS_1_0.md#teletwin_desktop-fine-tuning) · [quanta_x1_pro fine-tuning](docs/WALL_OSS_1_0.md#quanta_x1_pro-fine-tuning) |
 
 Both models use `bash scripts/run_serving.sh --checkpoint-path DIR`.
 Wall-OSS-0.5 returns raw actions by default. WALL-OSS-1.0 uses S and R together
@@ -221,7 +221,7 @@ call the model in process. A local checkpoint directory also works offline.
 from wall_x import WallOSSPolicy
 
 policy = WallOSSPolicy.from_pretrained(
-    "x-square-robot/wall-oss-1.0", robot_type="teletwin_desktop"
+    "x-square-robot/wall-oss-1.0-nano", robot_type="teletwin_desktop"
 )
 out = policy.predict("Pick up the ball.", images, state)
 print(out.valid_rows, out.actions["left_ee"]["position"][0])
