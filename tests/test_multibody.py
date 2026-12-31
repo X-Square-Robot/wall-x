@@ -102,7 +102,9 @@ def test_gripper_zero_tolerance(name):
     tol = p.gripper_zero_tolerance
     assert tol > 0
     frame = {
-        k: dict(position=[0.0, 0.0, 0.0], rotation_rpy=[0.0, 0.0, 0.0], gripper=lo - tol)
+        k: dict(
+            position=[0.0, 0.0, 0.0], rotation_rpy=[0.0, 0.0, 0.0], gripper=lo - tol
+        )
         for k in form2.ARMS
     }
     state = form2._state(frame, profile=p)
