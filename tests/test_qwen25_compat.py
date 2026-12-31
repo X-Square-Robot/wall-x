@@ -249,3 +249,46 @@ def test_joint_requires_flash_only_at_forward(monkeypatch):
     monkeypatch.setattr(joint, "flash_attn_func", None)
     with pytest.raises(ImportError, match="flash-attn"):
         joint.JointQwen2VLFlashAttention.forward(None, None)
+
+
+def test_oss05_policy_serializes_requests(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+
+    from wall_x._vendor.harrix.serving.policy import wall_x_policy as module
+
+    robot = SimpleNamespace(
+        get_observation=lambda state, views: state,
+        get_serialized_actions=lambda output, **kw: output,
+    )
+    monkeypatch.setattr(module, "WallxModelWrapper", lambda config: object())
+    monkeypatch.setattr(
+        module.WallXPolicy, "_register_robot_preprocessor", lambda self: robot
+    )
+    policy = module.WallXPolicy(
+        SimpleNamespace(robot_type="desktop", smooth_action=False, smooth_gripper=False)
+    )
+    monkeypatch.setattr(policy, "_apply_smoothing", lambda output: None)
+    monkeypatch.setattr(policy, "_is_single_arm_right_only", lambda: False)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def predict(obs, *args):
+        if obs == 1:
+            entered.set()
+            assert release.wait(5)
+        policy.reset()
+        return {"id": obs}
+
+    monkeypatch.setattr(policy, "_run_action_infer", predict)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(policy.infer, dict(state=1, views={}, instruction="test"))
+        assert entered.wait(5)
+        second = pool.submit(policy.infer, dict(state=2, views={}, instruction="test"))
+        try:
+            assert not second.done()
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.1)
+        finally:
+            release.set()
+        assert [first.result()["id"], second.result()["id"]] == [1, 2]

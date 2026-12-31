@@ -89,7 +89,7 @@ checkpoint path.
 bash scripts/run_serving.sh \
   --checkpoint-path /path/to/checkpoint \
   --train-config-path /path/to/config.yml \
-  --host 127.0.0.1 --port 43821
+  --host 127.0.0.1 --port 32195
 ```
 
 By default the script returns raw model action chunks, which is the expected
@@ -121,7 +121,7 @@ For Wall-OSS-0.5, start the raw action server above and supply both
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:43821 \
+  --uri ws://127.0.0.1:32195 \
   --dataset-root /path/to/lerobot_dataset \
   --train-config /path/to/train_config.yml \
   --episode-indices 0,1,2 \
@@ -161,7 +161,7 @@ Install with `oss10`. Set `MODEL` to the Hub download root.
 Start the server in the first terminal and run the client in a second one.
 
 ~~~bash
-bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type teletwin_desktop --port 43821
+bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type teletwin_desktop --port 32195
 ~~~
 
 ~~~bash

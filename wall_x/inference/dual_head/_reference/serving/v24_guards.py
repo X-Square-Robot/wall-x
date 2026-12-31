@@ -1,7 +1,7 @@
 """Surgical v24/v24.1 serving safeguards for gripper-G (1.89) and 26D mobile tail/approach.
 
 Guards included (all bypassed automatically during ``_selfcheck`` or ``prenormalized`` requests):
-  - Guard 2A: Clamp predicted & RTC-prefix gripper-G commands to physical ``[0.0, 1.52] rad``.
+  - Guard 2A: Clamp predicted & RTC-prefix gripper-G commands to physical ``[0.0, 1.526] rad``.
   - Guard 2B: Remap observed follow gripper-G readings in the mechanical full-open stop band
               ``[1.38, 1.52] -> [1.38, 1.87] rad`` ONLY when the loaded normalizer delta > 1.70
               (1.89 checkpoints; auto-bypasses when v24.2 restores 1.52). Never touches master ``cmd``.
@@ -29,7 +29,7 @@ _SELFCHECK_BYPASS: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 _DEFAULT_GRIPPER_G_CLAMP_MIN = 0.0
-_DEFAULT_GRIPPER_G_CLAMP_MAX = 1.52
+_DEFAULT_GRIPPER_G_CLAMP_MAX = 1.526
 _RAMP_DELTA_THRESHOLD = 1.70
 _RAMP_START_RAD = 1.38
 _RAMP_END_RAD = 1.52

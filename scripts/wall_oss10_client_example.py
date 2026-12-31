@@ -31,7 +31,7 @@ def check_handshake(
     length = 31 if profile == "x2robot_sync" else 32
     expected = dict(
         api_schema="public_v2",
-        protocol_version="2610-dualhead-v2",
+        protocol_version="wall-oss-1.0-v2",
         task="B",
         robot_type=robot,
         infer_type="sync",
@@ -191,7 +191,7 @@ def parse_reply(reply, robot, embodiment, history, *, metadata=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--uri", default="ws://127.0.0.1:43821")
+    parser.add_argument("--uri", default="ws://127.0.0.1:32195")
     parser.add_argument(
         "--robot-type",
         choices=("teletwin_desktop", "quanta_x1_pro"),

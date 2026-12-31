@@ -304,21 +304,7 @@ def check_training_table(
     return f"table {want} = training table"
 
 
-def _effective_settings(settings: Any = None) -> Any:
-    if settings is not None:
-        return settings
-    try:
-        from wall_x.inference.dual_head._reference.serving.settings import (
-            current_serving_settings,
-        )
-
-        return current_serving_settings()
-    except ImportError:
-        return None
-
-
 def client_override_enabled(settings: Any = None) -> bool:
-    settings = _effective_settings(settings)
     if ENV_CLIENT in os.environ:
         return os.environ.get(ENV_CLIENT, "0") == "1"
     if (
@@ -330,7 +316,6 @@ def client_override_enabled(settings: Any = None) -> bool:
 
 
 def configured_path(settings: Any = None) -> Optional[str]:
-    settings = _effective_settings(settings)
     if settings is not None:
         st_val = getattr(settings, "control_context_file", None)
         if st_val == "":
@@ -354,7 +339,6 @@ def enabled(settings: Any = None) -> bool:
 def from_env(
     embodiment: Optional[str], robot_id: Optional[str], settings: Any = None
 ) -> Optional[ControlContext]:
-    settings = _effective_settings(settings)
     if settings is not None:
         st_val = getattr(settings, "control_context_file", None)
         if st_val == "":
@@ -378,7 +362,6 @@ def from_env(
 def _client_kept(
     default: Optional[ControlContext], settings: Any = None
 ) -> Tuple[str, ...]:
-    settings = _effective_settings(settings)
     if default is not None:
         return tuple(default.kept_params)
     raw = os.environ.get(ENV_KEPT, "").strip()
@@ -540,7 +523,6 @@ def write_startup_record(
     itself, so every recorded session can be traced back to the calibration it ran with.
     Falls back to ``/tmp/wall_x.inference.dual_head._reference_serving/<pid>/records`` if ``record_dir`` is on a read-only mount. Never raises.
     """
-    settings = _effective_settings(settings)
     record_dir = (
         record_dir
         if record_dir is not None

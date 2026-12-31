@@ -65,7 +65,6 @@ from wall_x.model.qact.qwen3_5.runtime.attention.selector import (
     ATTENTION_TYPES_WITH_2D_MASK,
     ATTENTION_TYPES_WITH_FLASH_MASK,
 )
-from wall_x.model.qact.qwen3_5.runtime.ops import interleave
 from wall_x.model.qact.qwen3_5.runtime.ops.packed_position_ids import (
     packed_position_ids,
 )
@@ -360,8 +359,6 @@ class Qwen3_5VLADecoderLayer(GradientCheckpointingLayer):
                 action_mask=action_mask,
                 two_expert_layout=two_expert_layout,
                 pack_cu_seqlens=kwargs.get("pack_cu_seqlens"),
-                interleave_scan_indices=kwargs.get("interleave_scan_indices"),
-                interleave_scan_cu=kwargs.get("interleave_scan_cu"),
                 vlm_gdn_idx=vlm_gdn_idx if _compact_vlm else None,
             )
         elif self.layer_type == "full_attention":
@@ -699,10 +696,6 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
             pack_cu_seqlens = torch.tensor(
                 cumulative, dtype=torch.int32, device=inputs_embeds.device
             )
-        if interleave.enabled(positional_masks):
-            (keep, scan_cu) = interleave.scan_layout(positional_masks)
-            kwargs["interleave_scan_indices"] = keep
-            kwargs["interleave_scan_cu"] = scan_cu
         hidden_states = inputs_embeds
         if (
             self.config._attn_implementation != "flash_attention_2"
@@ -730,7 +723,7 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
                 or self.config.vla_config.norm_moe
             )
         ):
-            if pack_seq_lens is not None or interleave.enabled(positional_masks):
+            if pack_seq_lens is not None:
                 two_expert_layout = prepare_two_expert_layout_packed(
                     action_mask.to(dtype=torch.int64), device=inputs_embeds.device
                 )
@@ -763,7 +756,6 @@ class Qwen3_5_VLATextModel(Qwen3_5TextModel, ActionModelMixMin):
             and (not use_cache)
             and cache_position_were_none
             and (pack_seq_lens is None)
-            and (not interleave.enabled(positional_masks))
             and torch.is_tensor(attention_mask)
             and (attention_mask.ndim == 2)
         ):
@@ -945,83 +937,8 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             else None
         )
         packing_active = pack_seq_lens is not None
-        interleave_active = interleave.enabled(positional_masks)
-        if getattr(self.config.vla_config, "action_interleave_enabled", False) and (
-            not interleave_active
-        ):
-            has_real_action_tokens = (
-                input_ids is not None
-                and hasattr(self, "action_token_id_set")
-                and bool(
-                    (input_ids == self.action_token_id_set["action_token_id"]).any()
-                )
-            )
-            if (
-                packing_active
-                and (not has_real_action_tokens)
-                and (action_chunk is None)
-                and (sample_time is None)
-            ):
-                pad_pos = (
-                    positional_masks["padding_positions"].bool()
-                    if isinstance(positional_masks, dict)
-                    and "padding_positions" in positional_masks
-                    else (
-                        attention_mask == 0
-                        if attention_mask is not None
-                        else torch.zeros_like(input_ids, dtype=torch.bool)
-                    )
-                )
-                positional_masks = dict(positional_masks)
-                positional_masks[interleave.ROLE] = torch.where(
-                    pad_pos, torch.full_like(input_ids, -1), torch.zeros_like(input_ids)
-                )
-                positional_masks[interleave.INDEX] = torch.full_like(input_ids, -1)
-                positional_masks[interleave.SAMPLE] = torch.full_like(input_ids, -1)
-                kwargs["positional_masks"] = positional_masks
-                interleave_active = True
-            else:
-                raise ValueError(
-                    "interleave requires layout metadata; use its packed training loader"
-                )
-        has_interleave_actions = False
-        if interleave_active:
-            has_interleave_actions = bool((positional_masks[interleave.ROLE] > 0).any())
-            if has_interleave_actions or (action_chunk is None) != (
-                sample_time is None
-            ):
-                if action_chunk is None or sample_time is None:
-                    raise ValueError("interleave requires action_chunk and sample_time")
-            if (
-                isinstance(positional_masks, dict)
-                and "ar_action_mask" in positional_masks
-                and bool((positional_masks["ar_action_mask"] != 0).any())
-            ):
-                raise ValueError(
-                    "interleave does not support discrete AR action tokens"
-                )
-            vc = self.config.vla_config
-            if not getattr(vc, "action_interleave_enabled", False):
-                raise ValueError(
-                    "interleave metadata requires action_interleave_enabled"
-                )
-            if vc.action_linear_attention or not (vc.use_mot and vc.norm_moe):
-                raise ValueError(
-                    "interleave requires MoT, norm_moe and action_linear_attention=false"
-                )
-            if self.config._attn_implementation not in {"sdpa", "flash_mask"}:
-                raise ValueError("interleave requires sdpa or flash_mask")
-            if not vc.use_flow_action_expert:
-                raise ValueError("interleave requires use_flow_action_expert=True")
-            if (
-                past_key_values is not None
-                or cache_position is not None
-                or kwargs.get("use_cache", False)
-            ):
-                raise ValueError("interleave does not support caches")
-            kwargs["use_cache"] = False
-            if attention_mask is None:
-                attention_mask = torch.ones_like(input_ids)
+        if isinstance(positional_masks, dict) and "interleave_role" in positional_masks:
+            raise ValueError("Action interleaving is not supported by WALL-OSS-1.0")
         if packing_active and (not self.training):
             raise RuntimeError("Qwen3.5 sequence packing is training-only")
         if packing_active and inputs_embeds is not None:
@@ -1044,12 +961,6 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
         pd_adarms_cond = kwargs.pop(
             "pd_adarms_cond", kwargs.pop("cb_adarms_cond", None)
         )
-        if interleave_active and (
-            pd_action_embeds is not None or physical_dynamics_enabled(self.config)
-        ):
-            raise NotImplementedError(
-                "Physical Dynamics and action_interleave cannot be enabled simultaneously"
-            )
         packing_dp_dummy = bool(
             packing_active
             and pd_action_embeds is None
@@ -1123,12 +1034,7 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     continue
                 if key == "padding_positions":
                     fill = True
-                elif key in {
-                    "flow_block_id",
-                    interleave.ROLE,
-                    interleave.INDEX,
-                    interleave.SAMPLE,
-                }:
+                elif key == "flow_block_id":
                     fill = -1
                 else:
                     fill = False
@@ -1139,16 +1045,10 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
                     device=value.device,
                 )
                 extended_masks[key] = torch.cat((value, tail), dim=1)
-            if interleave_active:
-                extended_masks[interleave.ROLE][:, -dummy_action_horizon:] = 1
-                extended_masks[interleave.INDEX][:, -dummy_action_horizon:] = (
-                    0 if action_chunk is None else action_chunk.shape[0]
-                )
             positional_masks = extended_masks
             kwargs["positional_masks"] = positional_masks
         if inputs_embeds is None:
             inputs_embeds = self.get_input_embeddings()(input_ids)
-        interleave_noisy_rows = None
         noisy_action_embeds = None
         action_mask = None
         adarms_cond = None
@@ -1214,22 +1114,6 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             ].to(inputs_embeds.dtype)
             adarms_cond = pd_adarms_cond
             action_mask = input_ids == self.action_token_id_set["action_token_id"]
-        if interleave_active:
-            if noisy_action_embeds is None:
-                if has_interleave_actions or packing_dp_dummy:
-                    raise ValueError("interleave requires action_chunk and sample_time")
-            else:
-                (noisy_action_embeds, adarms_cond, interleave_noisy_rows) = (
-                    interleave.merge_action_embeddings(
-                        self.action_processor,
-                        processor_action_chunk,
-                        processor_dof_mask,
-                        noisy_action_embeds,
-                        adarms_cond,
-                        positional_masks,
-                        action_mask,
-                    )
-                )
         two_expert_layout = None
         _vla_cfg = getattr(self.config, "vla_config", None) or getattr(
             getattr(self.config, "text_config", None), "vla_config", None
@@ -1240,11 +1124,7 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             and (_vla_cfg is not None)
             and (_vla_cfg.use_mot or _vla_cfg.mlp_moe or _vla_cfg.norm_moe)
         ):
-            if (
-                packing_active
-                or interleave_active
-                or kwargs.pop("pd_cached_prefill", False)
-            ):
+            if packing_active or kwargs.pop("pd_cached_prefill", False):
                 two_expert_layout = prepare_two_expert_layout_packed(
                     action_mask.to(dtype=torch.int64), device=inputs_embeds.device
                 )
@@ -1357,22 +1237,6 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
         inputs_embeds = self.scatter_proprioception_embeddings(
             input_ids, inputs_embeds, proprioception, dataset_names, agent_pos_mask
         )
-        if interleave_active:
-            if position_ids is not None:
-                raise ValueError(
-                    "interleave builds shared logical position_ids internally"
-                )
-            position_ids = interleave.position_ids(
-                input_ids,
-                attention_mask,
-                positional_masks,
-                image_token_id=self.config.image_token_id,
-                video_token_id=self.config.video_token_id,
-                spatial_merge_size=self.config.vision_config.spatial_merge_size,
-                mm_token_type_ids=mm_token_type_ids,
-                image_grid_thw=image_grid_thw,
-                video_grid_thw=video_grid_thw,
-            )
         if position_ids is None:
             if packing_active:
                 position_ids = packed_position_ids(
@@ -1410,11 +1274,6 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
             two_expert_layout=two_expert_layout,
             **kwargs,
         )
-        if interleave_noisy_rows is not None:
-            states = outputs.action_embeds.reshape(
-                -1, processor_action_chunk.shape[1], outputs.action_embeds.shape[-1]
-            )
-            outputs.action_embeds = states[interleave_noisy_rows]
         if packing_dp_dummy:
             outputs.last_hidden_state = outputs.last_hidden_state[:, :original_seq_len]
         return Qwen3_5VLAModelOutputWithPast(
@@ -1449,10 +1308,6 @@ class Qwen3_5_VLAForConditionalGeneration(
         ):
             raise ValueError(
                 "Physical Dynamics requires use_x_pred=True and use_x_loss=True"
-            )
-        if getattr(config.vla_config, "action_interleave_enabled", False):
-            raise NotImplementedError(
-                "Physical Dynamics and action_interleave cannot be enabled simultaneously"
             )
         super(Qwen3_5ForConditionalGeneration, self).__init__(config)
         self.model = Qwen3_5_VLAModel(
@@ -1545,13 +1400,6 @@ class Qwen3_5_VLAForConditionalGeneration(
         _pre_pd_state = kwargs.pop("_pre_pd_state", None)
         _pd_denoms = kwargs.pop("_pd_denoms", None)
         pd_enabled = find_physical_dynamics_processor(self) is not None
-        if pd_enabled or pd:
-            if interleave.enabled(positional_masks) or getattr(
-                self.config.vla_config, "action_interleave_enabled", False
-            ):
-                raise NotImplementedError(
-                    "Physical Dynamics and action_interleave cannot be enabled simultaneously"
-                )
         _dev = input_ids.device if input_ids is not None else inputs_embeds.device
         if pd_enabled:
             bad_single_head = int(not pd and action_chunk is not None)
@@ -1641,7 +1489,6 @@ class Qwen3_5_VLAForConditionalGeneration(
                     labels=labels,
                     input_ids=input_ids,
                     packing=packing_active,
-                    interleave_active=interleave.enabled(positional_masks),
                     history=pixel_values_history is not None,
                     past_key_values=past_key_values,
                     cache_position=cache_position,
@@ -1670,7 +1517,6 @@ class Qwen3_5_VLAForConditionalGeneration(
             and torch.is_tensor(labels)
             and labels.ndim == 2
             and not packing_active
-            and not interleave.enabled(positional_masks)
         ):
             _lm_pred = torch.zeros_like(labels, dtype=torch.bool)
             _lm_pred[:, :-1] = labels[:, 1:] != -100

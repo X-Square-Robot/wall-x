@@ -1,7 +1,5 @@
 import torch
 
-from . import interleave
-
 
 def find_first_last_ones(tensor):
     """
@@ -30,7 +28,7 @@ def find_first_last_ones(tensor):
 
 def update_position_ids(position_ids, moe_token_types, positional_masks):
     """Extracted from ActionModelMixMin._update_position_ids (was @staticmethod)."""
-    if positional_masks is None or interleave.enabled(positional_masks):
+    if positional_masks is None:
         return position_ids
 
     new_position_ids = position_ids.clone()
@@ -232,8 +230,6 @@ def update_joint_attention_mask_2d(
     """Extracted from ActionModelMixMin._update_joint_attention_mask_2d.
     The only self attribute used was self.config.causal_action_attention_mask, now passed as parameter.
     """
-    if interleave.enabled(positional_masks):
-        return interleave.dense_mask(positional_masks)
 
     if attention_mask.dim() == 3:  # bs, seq_len, seq_len
         return attention_mask
@@ -410,8 +406,6 @@ def update_joint_attention_flash_mask(
     """Extracted from ActionModelMixMin._update_joint_attention_flash_mask.
     The only self attribute used was self.config.causal_action_attention_mask, now passed as parameter.
     """
-    if interleave.enabled(positional_masks):
-        return interleave.flash_mask(positional_masks)
 
     if moe_token_types is None:
         if batch_size is None or seq_len is None:

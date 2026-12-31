@@ -85,22 +85,10 @@ def resolve_anti_windup_bounds(
 ) -> Tuple[float, float]:
     """Resolve (max_pos_m, max_rot_rad) for a dataset/embodiment from config + optional env overrides."""
     max_pos, max_rot = _FALLBACK_ANTI_WINDUP_BOUNDS
-    settings = None
-    if apply_env:
-        try:
-            from wall_x.inference.dual_head._reference.serving.settings import (
-                current_serving_settings,
-            )
-
-            settings = current_serving_settings()
-        except ImportError:
-            settings = None
     env_cfg = pd_env(
         "SERVE_PD_ANTI_WINDUP_CONFIG_FILE", "SERVE_CB_ANTI_WINDUP_CONFIG_FILE"
     )
-    effective_cfg_path = (
-        config_path or env_cfg or getattr(settings, "pd_anti_windup_config_file", None)
-    )
+    effective_cfg_path = config_path or env_cfg
     try:
         cfg = load_anti_windup_bounds_config(effective_cfg_path)
         default_entry = cfg.get("default") or {}
@@ -123,13 +111,9 @@ def resolve_anti_windup_bounds(
         env_pos = pd_env("SERVE_PD_ANTI_WINDUP_POS_M", "SERVE_CB_ANTI_WINDUP_POS_M")
         if env_pos not in (None, ""):
             max_pos = float(env_pos)
-        elif getattr(settings, "pd_anti_windup_pos_m", None) is not None:
-            max_pos = float(settings.pd_anti_windup_pos_m)
         env_rot = pd_env("SERVE_PD_ANTI_WINDUP_ROT_RAD", "SERVE_CB_ANTI_WINDUP_ROT_RAD")
         if env_rot not in (None, ""):
             max_rot = float(env_rot)
-        elif getattr(settings, "pd_anti_windup_rot_rad", None) is not None:
-            max_rot = float(settings.pd_anti_windup_rot_rad)
     return max_pos, max_rot
 
 
@@ -209,27 +193,12 @@ class PdServing:
         default_layout = "dual" if "physical_dynamics" in ep else "shared"
         layout = str(pd_ep.get("token_layout") or default_layout)
         self.T = {"shared": 1, "dual": 2}[layout]
-        settings = None
-        try:
-            from wall_x.inference.dual_head._reference.serving.settings import (
-                current_serving_settings,
-            )
-
-            settings = current_serving_settings()
-        except ImportError:
-            settings = None
         raw_ctrl = pd_env("SERVE_PD_CTRL_ID", "SERVE_CB_CTRL_ID")
         if raw_ctrl not in (None, ""):
             self.ctrl_id = int(raw_ctrl)
-        elif getattr(settings, "pd_ctrl_id", None) is not None:
-            self.ctrl_id = int(settings.pd_ctrl_id)
         else:
             self.ctrl_id = 1
-        raw_task = (
-            pd_env("SERVE_PD_TASK", "SERVE_CB_TASK")
-            or getattr(settings, "pd_task", None)
-            or "B"
-        )
+        raw_task = pd_env("SERVE_PD_TASK", "SERVE_CB_TASK") or "B"
         self.task_name = str(raw_task).strip().upper()
         if self.task_name not in ("A", "B"):
             raise ValueError("SERVE_PD_TASK must be A (follow-only) or B (joint)")
@@ -238,7 +207,7 @@ class PdServing:
         rtc_requested = (
             pd_env_bool("SERVE_PD_RTC", "SERVE_CB_RTC", default=False)
             if raw_rtc not in (None, "")
-            else bool(getattr(settings, "pd_rtc", False))
+            else False
         )
         if self.task_name == "A" and rtc_requested:
             raise ValueError(

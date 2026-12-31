@@ -1,6 +1,7 @@
 """Distributed training checkpoints: model, AdamW, scheduler and per-rank RNG."""
 
 import json
+import shutil
 from pathlib import Path
 
 import torch
@@ -44,6 +45,15 @@ def _resume_contract(contract):
     return dict(contract, config=cfg)
 
 
+def _prepare_step(folder):
+    """Rank zero may retry a failed write, but never replace a completed step."""
+    if folder.is_symlink() or (folder / "_SUCCESS").exists():
+        raise FileExistsError(f"Refusing to overwrite checkpoint: {folder}")
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+
+
 def save_checkpoint(
     model,
     optimizer,
@@ -59,9 +69,16 @@ def save_checkpoint(
 ):
     rank = dist.get_rank()
     folder = output / f"step_{step:06d}"
-    if (folder / "_SUCCESS").exists():
-        raise FileExistsError(f"Refusing to overwrite completed checkpoint: {folder}")
-    folder.mkdir(parents=True, exist_ok=True)
+    error = [None]
+    if rank == 0:
+        try:
+            _prepare_step(folder)
+        except OSError as exc:
+            error[0] = exc
+    # All ranks must see the same result before DCP opens the directory.
+    dist.broadcast_object_list(error, src=0)
+    if error[0] is not None:
+        raise error[0]
     ms, opt = get_state_dict(model, optimizer)
     dcp.save({"model": ms, "optimizer": opt}, checkpoint_id=str(folder / "distributed"))
     torch.save(capture_rng(), folder / f"rng_rank_{rank}.pt")

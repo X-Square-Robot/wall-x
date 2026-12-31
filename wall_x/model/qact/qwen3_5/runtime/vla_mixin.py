@@ -25,7 +25,7 @@ from wall_x.model.qact.qwen3_5.runtime.ops.attention_mask import (
 )
 from wall_x.utils.constant import is_action_dataset_name
 
-A2L_VQA_DATASET_NAME = "x2_multimodal_from_action_caption"
+A2L_VQA_DATASET_NAME = "action_caption"
 
 logger = logging.get_logger(__name__)
 
@@ -570,20 +570,7 @@ class ActionGenerationMixin(GenerationMixin):
             and any(src_tags)
         ):
             dataset_names = [
-                (
-                    st
-                    if (
-                        st
-                        and dn
-                        in (
-                            "ex_normal",
-                            "robotwin30_arx5",
-                            "rd_normal",
-                            "desktop_flexiv",
-                        )
-                    )
-                    else dn
-                )
+                st if st and dn == "ex_normal" else dn
                 for dn, st in zip(dataset_names, src_tags)
             ]
 

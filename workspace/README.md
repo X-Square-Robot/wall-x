@@ -32,7 +32,7 @@ torchrun --nproc_per_node=4 -m wall_x.trainer.fsdp_trainer.train_fsdp --config /
 CKPT=/path/to/checkpoint
 ENABLE_FAST_PREPROCESS=false WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2 \
 bash scripts/run_serving.sh --checkpoint-path "$CKPT" --train-config-path "$CKPT/config.yml" \
-  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type quanta_x1_pro --serialize-actions \
+  --host 127.0.0.1 --port 32195 --cuda-id 0 --robot-type quanta_x1_pro --serialize-actions \
   --action-horizon 32
 ```
 
@@ -280,7 +280,7 @@ Use `scripts/run_serving.sh` to launch the inference server for real-robot clien
 bash scripts/run_serving.sh \
   --checkpoint-path /path/to/checkpoint \
   --train-config-path /path/to/my_robot_config.yml \
-  --port 43821
+  --port 32195
 ```
 
 By default this wrapper returns raw model action chunks, which is the expected
@@ -297,7 +297,7 @@ CKPT_PATH=/path/to/checkpoint
 
 python -m wall_x._vendor.harrix.serving.launch_serving \
   --env X2ROBOT \
-  --port 43821 \
+  --port 32195 \
   --no-serialize-actions \
   model-config:server-model-config \
   --model-config.checkpoint-path "$CKPT_PATH" \
@@ -308,7 +308,7 @@ python -m wall_x._vendor.harrix.serving.launch_serving \
   --model-config.robot-type teletwin_desktop
 ```
 
-Clients connect at `ws://127.0.0.1:43821` to send observations and receive predicted actions.
+Clients connect at `ws://127.0.0.1:32195` to send observations and receive predicted actions.
 
 ### 3.6 Plot Open-Loop Results to Verify the Server
 
@@ -320,7 +320,7 @@ Open-loop evaluation compares model-predicted action trajectories against datase
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:43821 \
+  --uri ws://127.0.0.1:32195 \
   --dataset-root /path/to/your_robot_dataset \
   --train-config /path/to/my_robot_config.yml \
   --episode-indices 0,1,2 \

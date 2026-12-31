@@ -38,7 +38,11 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
         raise ValueError(
             "Full-body replay requires body predictions. Select auto or full_body."
         )
-    for field, min_value in (("checkpoint_step", 0), ("num_inference_timesteps", 1)):
+    for field, min_value in (
+        ("checkpoint_step", 0),
+        ("finetune_step", 0),
+        ("num_inference_timesteps", 1),
+    ):
         if field in meta and (
             not isinstance(meta[field], int)
             or isinstance(meta[field], bool)
@@ -73,8 +77,8 @@ def check_server(meta, package=None, robot_type=TELETWIN, embodiment=None):
         terminal_repeat_rows=form2.wire_rows(meta.get("response_profile", "standard"))
         - form2.VALID,
     )
-    expected["finetune_step"] = None
     if package is not None:
+        expected["finetune_step"] = None
         expected.update(identity(package))
     for key, value in expected.items():
         if meta.get(key) != value:

@@ -12,6 +12,10 @@ import pytest
 
 _FORBIDDEN = re.compile(
     rb"weights_only\s*=\s*false\b|"
+    rb"2610-"
+    rb"dualhead-v2|"
+    rb"x2robot_"
+    rb"dataset_v2|"
     rb"mot"
     rb"2612|"
     rb"2612-"
@@ -41,6 +45,8 @@ def _check_public_file(name, data):
     "example",
     [
         b"weights_only=" b"False",
+        b"2610-" b"dualhead-v2",
+        b"x2robot_" b"dataset_v2",
         b"MoT" b"2612",
         b"2612-" b"mot",
         b"TR0" b"72",
@@ -95,7 +101,7 @@ def test_distribution_contains_public_assets_only(tmp_path):
             assert "teletwin_desktop" in help_text and "quanta_x1_pro" in help_text
             assert not re.search(r"\b(desktop|ex001)\b", help_text, re.I)
         (metadata,) = (n for n in wheel_names if n.endswith(".dist-info/METADATA"))
-        assert b"Version: 1.2.0" in archive.read(metadata).splitlines()
+        assert b"Version: 1.3.0" in archive.read(metadata).splitlines()
     for names in (source_names, wheel_names):
         assert not any("180k" in n.lower() for n in names)
         for suffix in (

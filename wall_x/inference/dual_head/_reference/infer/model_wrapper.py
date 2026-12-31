@@ -82,17 +82,6 @@ def _normalizer_key_set(normalizer) -> set[str]:
 _ALLOWED_PROMPT_DATASET_FAMILIES = ("", "ex_normal")
 
 
-def _current_serving_settings():
-    try:
-        from wall_x.inference.dual_head._reference.serving.settings import (
-            current_serving_settings,
-        )
-
-        return current_serving_settings()
-    except ImportError:
-        return None
-
-
 class WallxModelWrapper:
     def __init__(
         self, config: InferConfig, *, training: bool = False, shared_model=None
@@ -104,9 +93,6 @@ class WallxModelWrapper:
         self.logger = InferLogger.get_model_logger("WallxModelWrapper")
         self.norm_key = self.config.norm_key
         prompt_override = os.environ.get("SERVE_PROMPT_DATASET_FAMILY", "").strip()
-        if not prompt_override:
-            s = _current_serving_settings()
-            prompt_override = (getattr(s, "prompt_dataset_family", None) or "").strip()
         if prompt_override not in _ALLOWED_PROMPT_DATASET_FAMILIES:
             raise ValueError("Unsupported SERVE_PROMPT_DATASET_FAMILY")
         self.prompt_dataset_family = prompt_override or resolve_prompt_dataset_family(
@@ -597,10 +583,7 @@ class WallxModelWrapper:
         if think_env is not None and think_env.strip() != "":
             inject_think = think_env.strip().lower() not in ("0", "false", "no", "off")
         else:
-            s_think = getattr(_current_serving_settings(), "per_turn_think", None)
-            if s_think is not None:
-                inject_think = bool(s_think)
-            elif getattr(self, "pd", None) is not None:
+            if getattr(self, "pd", None) is not None:
                 ep = getattr(self.config.data_config, "epilogue_params", None) or {}
                 inject_think = float(ep.get("visible_predict_ar_ratio", 0.0)) != 0.0
             else:
@@ -719,9 +702,6 @@ class WallxModelWrapper:
         raw = os.environ.get("SERVE_AUTO_CAPITALIZE_INSTRUCTION")
         if raw is not None and raw.strip() != "":
             return raw.strip().lower() not in ("0", "false", "no", "off")
-        s = _current_serving_settings()
-        if getattr(s, "auto_capitalize_instruction", None) is not None:
-            return bool(s.auto_capitalize_instruction)
         return getattr(self, "pd", None) is not None
 
     @staticmethod

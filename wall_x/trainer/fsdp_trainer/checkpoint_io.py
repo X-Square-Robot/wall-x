@@ -689,7 +689,9 @@ def _read_ckpt_world_size(checkpoint_path: str, log_fn: Callable):
     if not os.path.exists(ws_path):
         return None
     try:
-        return int(torch.load(ws_path, map_location="cpu")["world_size"])
+        return int(
+            torch.load(ws_path, map_location="cpu", weights_only=True)["world_size"]
+        )
     except (KeyError, ValueError, RuntimeError, TypeError) as e:
         log_fn(
             f"world_size.pth unreadable ({e}); assuming same ws.",

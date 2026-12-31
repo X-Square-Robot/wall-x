@@ -8,7 +8,7 @@ See [GPU cluster setup](CLUSTER.md) for scratch storage, CUDA builds and [multi-
 
 ## Embodiment selection
 
-The v1.3 package supports **eight inference profiles with six sets of normalization statistics**.
+The v1.3.0 package supports **eight inference profiles with six sets of normalization statistics**.
 TeleTwin and Quanta X1 Pro share statistics for the same gripper type.
 Quanta X1 has separate G and H statistics. AgileX and YAM each have their own.
 Older G-only exports remain usable with the profiles they contain.
@@ -24,8 +24,7 @@ Read `embodiments` and `grippers` from the handshake. Missing scopes return
 
 The legacy handshake field `gripper_unit` describes the default G profile.
 For a selected profile use `grippers[embodiment].unit` and its `validation`
-range. The default G command guard further limits generated openings to
-1.52 rad.
+range. The default G command guard matches the profile maximum of 1.526 rad.
 
 Use `--robot-type teletwin_desktop` for the shared dual-arm server and
 pass the exact profile name in each request. Select `--robot-type quanta_x1_pro`
@@ -171,13 +170,13 @@ These checks do not measure task success or validate native PD acceleration.
 
 ~~~bash
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" \
-    --host 127.0.0.1 --port 43821 --cuda-id 0 --selfcheck "$GOLDEN"
+    --host 127.0.0.1 --port 32195 --cuda-id 0 --selfcheck "$GOLDEN"
 ~~~
 
 The optional self-check runs before the server accepts connections. For
 synchronous teletwin_desktop Task B, read the initial MessagePack metadata frame, then
 send one MessagePack request and wait for its reply. Check the model ID, step
-and manifest hash as well as the protocol (`2610-dualhead-v2`). These identify
+and manifest hash as well as the protocol (`wall-oss-1.0-v2`). These identify
 the bundle. They do not certify a signed release or a hardware deployment.
 
 The server reads the horizon, normalization key and end effector from the
@@ -269,7 +268,7 @@ export GOLDEN_QUANTA="$MODEL/fixtures/quanta_x1_pro"
 python scripts/check_oss10_numerics.py --checkpoint-path "$MODEL" \
     --robot-type quanta_x1_pro --fixture "$GOLDEN_QUANTA" --report quanta_x1_pro.json
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type quanta_x1_pro \
-    --host 127.0.0.1 --port 43821 --cuda-id 0 --selfcheck "$GOLDEN_QUANTA"
+    --host 127.0.0.1 --port 32195 --cuda-id 0 --selfcheck "$GOLDEN_QUANTA"
 ~~~
 
 Use the matching quanta_x1_pro fixture for this checkpoint. The check covers the
@@ -422,7 +421,7 @@ validation episode.
 
 ~~~bash
 export ROBOT=teletwin_desktop  # Set quanta_x1_pro for full-body replay.
-python scripts/draw_openloop_plot.py --uri ws://127.0.0.1:43821 \
+python scripts/draw_openloop_plot.py --uri ws://127.0.0.1:32195 \
     --robot-type "$ROBOT" --oss10-cache "$CACHE" \
     --seed 42 --save-dir ./openloop --plot-rotation-6d
 ~~~
@@ -478,7 +477,7 @@ export STEP="$DEMO/run/step_000002" PACKAGE="$DEMO/run/final"
 python scripts/check_oss10_export.py --base "$MODEL" --step "$STEP" \
     --package "$PACKAGE" --fixture "$MODEL/fixtures/$ROBOT" --report "$DEMO/export-check.json"
 bash scripts/run_serving.sh --checkpoint-path "$PACKAGE" --robot-type "$ROBOT" \
-    --host 127.0.0.1 --port 43821 --cuda-id 0
+    --host 127.0.0.1 --port 32195 --cuda-id 0
 ~~~
 
 In a second terminal with the same checkout and environment, pin the exported
@@ -492,7 +491,7 @@ export PACKAGE="$DEMO/run/final"
 CACHE=$(dirname "$(find "$DEMO/cache" -name _SUCCESS -print -quit)")
 python scripts/wall_oss10_client_example.py --robot-type "$ROBOT" --history 4 \
     --manifest-sha256 "$(sha256sum "$PACKAGE/mot.json" | cut -d' ' -f1)"
-python scripts/draw_openloop_plot.py --uri ws://127.0.0.1:43821 \
+python scripts/draw_openloop_plot.py --uri ws://127.0.0.1:32195 \
     --robot-type "$ROBOT" --oss10-cache "$CACHE" --oss10-package "$PACKAGE" \
     --save-dir "$DEMO/plots" --plot-rotation-6d
 ~~~
@@ -843,7 +842,7 @@ export PACKAGE="$RUN/inference/$(basename "$STEP")"
 python scripts/check_oss10_export.py --base "$MODEL" --step "$STEP" \
     --package "$PACKAGE" --fixture "$GOLDEN" --report export-check.json
 bash scripts/run_serving.sh --checkpoint-path "$PACKAGE" --robot-type "$ROBOT_TYPE" \
-    --host 127.0.0.1 --port 43821 --cuda-id 0
+    --host 127.0.0.1 --port 32195 --cuda-id 0
 ~~~
 
 The original Golden outputs apply only to the base weights. For fine-tuned

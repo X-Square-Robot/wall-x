@@ -140,3 +140,30 @@ def test_zero_uniform_init_stays_finite(monkeypatch):
     )
     layer = model.Qwen3_5GatedDeltaNet(cfg, 0)
     assert torch.isfinite(layer.A_log).all()
+
+
+def test_oversized_internal_jpeg_rejected_before_opencv(monkeypatch):
+    import io
+
+    import cv2
+    from PIL import Image
+
+    stream = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(stream, "JPEG")
+    image = bytearray(stream.getvalue())
+    # Only replace the JPEG SOF0 dimensions. Never allocate the advertised pixels.
+    offset = image.index(b"\xff\xc0") + 5
+    image[offset : offset + 4] = (3000).to_bytes(2, "big") * 2
+    monkeypatch.setattr(cv2, "imdecode", lambda *args: pytest.fail("unbounded decode"))
+    state = dict(follow1_pos=[0] * 7, follow2_pos=[0] * 7)
+    with pytest.raises(RequestError, match="oversized JPEG"):
+        DualHeadEngine.__new__(DualHeadEngine)._prepare(
+            dict(state=state, views={"camera_front": bytes(image)})
+        )
+
+
+def test_unsupported_interleaving_is_not_silently_ignored():
+    from wall_x.model.qact.qwen3_5.configuration_qwen3_5 import VLAConfig
+
+    with pytest.raises(NotImplementedError, match="interleaving"):
+        VLAConfig(action_interleave_enabled=True)

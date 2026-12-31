@@ -926,7 +926,7 @@ def _read_model_segments(episode_dir: str) -> Tuple[Tuple[int, int], ...]:
             a, b = (int(x) for x in str(span).split())
         except ValueError:
             continue
-        if str((info or {}).get("mode_type", "")) in ("推理",):
+        if str((info or {}).get("mode_type", "")).lower() == "inference":
             spans.append((a, b))
     return tuple(sorted(spans))
 

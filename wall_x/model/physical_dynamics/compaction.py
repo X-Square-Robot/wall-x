@@ -162,7 +162,6 @@ def enabled_for(
     labels: torch.Tensor | None,
     input_ids: torch.Tensor | None,
     packing: bool,
-    interleave_active: bool = False,
     history: bool = False,
     past_key_values=None,
     cache_position=None,
@@ -179,7 +178,6 @@ def enabled_for(
         and labels is not None
         and input_ids is not None
         and not packing
-        and not interleave_active
         and not history
         and past_key_values is None
         and cache_position is None

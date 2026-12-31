@@ -4,7 +4,6 @@ import json
 
 import torch
 import torch.distributed.checkpoint as dcp
-import yaml
 from safetensors.torch import save_file
 
 from wall_x.inference.dual_head._dataset.physical_dynamics.fetch import MODEL_DT_SEC
@@ -15,13 +14,6 @@ from .data import fingerprint
 EMBED = "model.language_model.embed_tokens.weight"
 HEAD = "lm_head.weight"
 PREFIX = "model.action_processor."
-
-
-def write_config(path, data):
-    text = yaml.safe_dump(data, sort_keys=False)
-    if "/mnt/" in text or "../" in text:
-        raise ValueError(f"Non-portable paths in {path}")
-    path.write_text(text)
 
 
 def verified_training_step(step, norm):

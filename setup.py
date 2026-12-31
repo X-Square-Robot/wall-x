@@ -124,7 +124,7 @@ release_data = [
 
 setup(
     name="wall_x",
-    version="1.2.0",
+    version="1.3.0",
     description="Training and inference code for WALL open-source embodied models.",
     long_description=read_readme(),
     long_description_content_type="text/markdown",

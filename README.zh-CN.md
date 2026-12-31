@@ -30,7 +30,7 @@ print(out.valid_rows, {k: np.shape(v["position"]) for k, v in out.actions.items(
 
 ## 最新动态
 
-- 1.2.0 引入 WALL-OSS-1.0 双头模型，支持 teletwin_desktop 双臂与 quanta_x1_pro 全身同步推理、LeRobot 微调和开环评测。它取代了临时的 Qwen3.5 单头模型，后续仅维护 Wall-OSS-0.5 和 WALL-OSS-1.0。已有单头权重请保留配套代码版本。
+- 1.3.0 引入 WALL-OSS-1.0 双头模型，支持 teletwin_desktop 双臂与 quanta_x1_pro 全身同步推理、LeRobot 微调和开环评测。它取代了临时的 Qwen3.5 单头模型，后续仅维护 Wall-OSS-0.5 和 WALL-OSS-1.0。已有 Qwen3.5 单头权重请使用旧 main 提交 `2c74289`。建议为该提交创建 `legacy-qwen35-single-head` 标签，便于复现。
 
 - 2026 年 6 月：Wall-X 1.1.0 更新 Wall-OSS-0.5 训练与推理栈，包含公开 serving/evaluation runtime、DMuon 训练支持，以及安装期 CUDA 算子编译。
 - 2026 年 5 月：发布 [WALL-WM: Carving World Action Modeling at the Event Joints](https://arxiv.org/pdf/2606.01955)。
@@ -91,7 +91,7 @@ export MODEL="$HOME/wall-oss-1.0" ROBOT=teletwin_desktop
 hf download x-square-robot/wall-oss-1.0 --local-dir "$MODEL"
 python -m wall_x.inference.oss10.bundle "$MODEL"
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
-  --selfcheck "$MODEL/fixtures/$ROBOT" --host 127.0.0.1 --port 43821
+  --selfcheck "$MODEL/fixtures/$ROBOT" --host 127.0.0.1 --port 32195
 ~~~
 
 [原生 RTC](docs/WALL_OSS_1_0.md#real-time-chunking) 默认关闭。服务端可加
@@ -116,7 +116,7 @@ print(out.valid_rows, out.actions["left_ee"]["position"][0])
 
 ### WALL-OSS-1.0 推理本体
 
-v1.3 多本体包包含 **8 种推理配置、6 组归一化统计**。TeleTwin 与 Quanta X1 Pro 在夹爪类型相同时共用统计。Quanta X1 的 G、H 各有一组，AgileX 与 YAM 各有一组。
+v1.3.0 多本体包包含 **8 种推理配置、6 组归一化统计**。TeleTwin 与 Quanta X1 Pro 在夹爪类型相同时共用统计。Quanta X1 的 G、H 各有一组，AgileX 与 YAM 各有一组。
 
 | Form 2 本体标识 | 观测 | 夹爪 |
 | --- | --- | --- |
@@ -232,7 +232,7 @@ python scripts/infer_libero.py \
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:43821 \
+  --uri ws://127.0.0.1:32195 \
   --dataset-root /path/to/lerobot_dataset \
   --train-config /path/to/config.yml \
   --episode-indices 0,1,2

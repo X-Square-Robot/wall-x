@@ -784,13 +784,10 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
         action_mask: torch.Tensor | None = None,
         two_expert_layout: TwoExpertLayout | None = None,
         pack_cu_seqlens: torch.Tensor | None = None,
-        interleave_scan_indices: torch.Tensor | None = None,
-        interleave_scan_cu: torch.Tensor | None = None,
         vlm_gdn_idx: torch.Tensor | None = None,
     ):
         if (
             vlm_gdn_idx is not None
-            and interleave_scan_indices is None
             and pack_cu_seqlens is None
             and cache_params is None
             and not self.action_linear_attention
@@ -870,17 +867,6 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
             )
             return output, output_action
 
-        original_scan_shape = hidden_states.shape
-        if interleave_scan_indices is not None:
-            if self.action_linear_attention or cache_params is not None:
-                raise ValueError(
-                    "interleave scan requires action_linear_attention=false and no cache"
-                )
-            hidden_states = hidden_states[:, interleave_scan_indices]
-            if attention_mask is not None:
-                attention_mask = attention_mask[:, interleave_scan_indices]
-            action_mask = action_mask[:, interleave_scan_indices]
-            pack_cu_seqlens = interleave_scan_cu
         linear_attention_mask = attention_mask
         if not self.action_linear_attention and action_mask is not None:
             # Combine action and padding masks and apply them once.
@@ -1062,9 +1048,5 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
             )
             output_action = output_action.reshape(
                 action_embeds.shape[0], action_embeds.shape[1], -1
-            )
-        if interleave_scan_indices is not None:
-            output = output.new_zeros(original_scan_shape).index_copy(
-                1, interleave_scan_indices, output
             )
         return output, output_action

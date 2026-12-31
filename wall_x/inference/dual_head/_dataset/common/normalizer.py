@@ -92,8 +92,7 @@ class ActionNormalizerBase(ABC):
         Parameters
         ----------
         key_present_mask :
-            Optional per-key boolean flags from
-            :func:`x2robot_dataset_v2.common.action_keys.build_present_mask`.
+            Optional boolean flags indicating which action keys are present.
             When provided, stats-based subclasses use it to validate that
             keys carrying real data have entries in the stats file.  Keys
             marked ``False`` are NaN-padded by the caller and may safely
@@ -203,8 +202,7 @@ class _StatsFileNormalizerBase(ActionNormalizerBase):
 
     Stats coverage validation
     -------------------------
-    When :meth:`normalize` is called with a ``key_present_mask`` (typically
-    produced by :func:`x2robot_dataset_v2.common.action_keys.build_present_mask`),
+    When :meth:`normalize` is called with a ``key_present_mask``,
     each key's coverage is checked once per ``(dataset_type, action_keys, mask)``
     tuple.  Missing stats on **real data** keys (mask True) trigger:
 

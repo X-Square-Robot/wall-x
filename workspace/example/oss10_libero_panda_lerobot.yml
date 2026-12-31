@@ -3,6 +3,7 @@ checkpoint_path: /path/to/wall-oss-1.0
 output_dir: /path/to/runs/libero-panda
 dataset:
   embodiment: libero_panda
+  fps: 20
   root: /path/to/lerobot-libero
   cameras:
     front: observation.images.image

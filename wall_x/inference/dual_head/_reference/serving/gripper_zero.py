@@ -58,21 +58,7 @@ def _parse(value: Any, name: str) -> float:
     return z
 
 
-def _effective_settings(settings: Any = None) -> Any:
-    if settings is not None:
-        return settings
-    try:
-        from wall_x.inference.dual_head._reference.serving.settings import (
-            current_serving_settings,
-        )
-
-        return current_serving_settings()
-    except ImportError:
-        return None
-
-
 def from_env(settings: Any = None) -> Optional[GripperZero]:
-    settings = _effective_settings(settings)
     left, right = os.environ.get(ENV_LEFT), os.environ.get(ENV_RIGHT)
     if left is not None or right is not None:
         return GripperZero(
@@ -98,7 +84,6 @@ def configured_path(settings: Any = None) -> Optional[str]:
 
 
 def client_override_enabled(settings: Any = None) -> bool:
-    settings = _effective_settings(settings)
     if ENV_CLIENT in os.environ:
         return os.environ.get(ENV_CLIENT, "0") == "1"
     if (

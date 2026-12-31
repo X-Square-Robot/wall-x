@@ -23,10 +23,11 @@ to the wrist. Check the camera ordering before using another conversion.
 * The model uses the right arm at indices 10 through 19 in both fields.
   The left arm and body are masked. The gripper geometry uses the Panda
   fingertip midpoint relative to the robosuite 1.4.1 grip site.
-* One recorded row must represent one 20 Hz simulator tick. The tested
-  conversion stores consecutive frames on a 10 Hz media clock. Seek videos
-  using their actual timestamps, but retain one control tick per row without
-  interpolation. A genuinely downsampled recording requires a separate conversion.
+* LIBERO requires 20 Hz in the dataset metadata, timestamps and videos.
+  Each row represents one simulator tick (50 ms). If an older conversion
+  stored consecutive ticks at 10 Hz, regenerate the video timing and
+  timestamps from the source trajectories. Changing only the YAML frame rate
+  cannot fix a mismatched recording. Rebuild the cache in a fresh run directory.
 * Preparation splits by episode and fits an isolated `libero_panda/gripper`
   scope on training data. It builds `libero_base/` and `data_cache/` under the
   output directory. Keep both for resume and export. Select a new directory

@@ -67,10 +67,12 @@ package installation.
 
 ## News
 
-- [1.2.0] WALL-OSS-1.0 adds dual-head inference, LeRobot fine-tuning and
+- [1.3.0] WALL-OSS-1.0 adds dual-head inference, LeRobot fine-tuning and
   open-loop evaluation for teletwin_desktop dual arms and quanta_x1_pro. It replaces the
   interim single-head Qwen3.5 model. Only Wall-OSS-0.5 and WALL-OSS-1.0
-  are maintained. Keep the original code revision for single-head weights.
+  are maintained. For single-head Qwen3.5 weights, check out the previous
+  main commit `2c74289`. We recommend tagging that commit as
+  `legacy-qwen35-single-head` for reproducibility (proposed tag).
 
 - [June 2026] Wall-X 1.1.0 updates the open-source training and inference
   stack for Wall-OSS-0.5, including the public serving/evaluation runtime,
@@ -230,7 +232,7 @@ physical units and the Wall-OSS-0.5 output convention.
 
 ### WALL-OSS-1.0 inference profiles
 
-The v1.3 package supports **eight inference profiles with six sets of normalization statistics**.
+The v1.3.0 package supports **eight inference profiles with six sets of normalization statistics**.
 TeleTwin and Quanta X1 Pro share statistics for the same gripper type.
 Quanta X1 has separate G and H statistics. AgileX and YAM each have their own.
 
@@ -395,11 +397,11 @@ export WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2
 CKPT=/path/to/output/0
 bash scripts/run_serving.sh \
   --checkpoint-path "$CKPT" --train-config-path "$CKPT/config.yml" \
-  --host 127.0.0.1 --port 43821 --cuda-id 0 --robot-type quanta_x1_pro \
+  --host 127.0.0.1 --port 32195 --cuda-id 0 --robot-type quanta_x1_pro \
   --serialize-actions --action-horizon 32
 ~~~
 
-From a second shell run `curl -f http://127.0.0.1:43821/healthz`.
+From a second shell run `curl -f http://127.0.0.1:32195/healthz`.
 Use the [WALL-OSS-1.0 startup command](docs/WALL_OSS_1_0.md#local-replay) for the dual-head bundle.
 
 The wrapper has no built-in checkpoint path. It returns raw model action chunks
@@ -414,7 +416,7 @@ Then run the evaluator against that server.
 
 ```bash
 python scripts/draw_openloop_plot.py \
-  --uri ws://127.0.0.1:43821 \
+  --uri ws://127.0.0.1:32195 \
   --dataset-root /path/to/lerobot_dataset \
   --train-config /path/to/config.yml \
   --episode-indices 0,1,2

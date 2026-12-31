@@ -1,5 +1,7 @@
 import base64
 import logging
+import threading
+from functools import wraps
 from typing import Any, Dict, List
 
 import cv2
@@ -35,6 +37,15 @@ ACTION_INFER_MODES = (
 )
 
 
+def _serialized(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return locked
+
+
 class WallXPolicy(BasePolicy):
     """Policy wrapper for Wall-X model that implements the BasePolicy interface."""
 
@@ -54,6 +65,7 @@ class WallXPolicy(BasePolicy):
             serialize_actions: If True, actions are serialized via robot_preprocessor;
                 if False, raw model output is returned directly.
         """
+        self._lock = threading.RLock()
         self.config = config
         self.model_wrapper = WallxModelWrapper(config)
         self.robot_preprocessor = self._register_robot_preprocessor()
@@ -95,6 +107,7 @@ class WallXPolicy(BasePolicy):
             raise ValueError("Failed to decode base64 image payload")
         return cv2.cvtColor(decoded_img, cv2.COLOR_BGR2RGB)
 
+    @_serialized
     def reset(self) -> None:
         """Reset the policy state."""
         self.action_buffer = []
@@ -197,6 +210,7 @@ class WallXPolicy(BasePolicy):
             f"Unsupported infer_mode={mode!r}, expected one of {ACTION_INFER_MODES}"
         )
 
+    @_serialized
     def infer(self, obs: Dict) -> Dict:
         """Infer action from observation.
 
@@ -270,6 +284,7 @@ class WallXPolicy(BasePolicy):
         observation = self.robot_preprocessor.get_observation(state, views)
         return observation, instruction
 
+    @_serialized
     def infer_batch(
         self, obs_list: List[Dict[str, Any]], skip_serialize: bool = False
     ) -> List[Dict[str, Any]]:

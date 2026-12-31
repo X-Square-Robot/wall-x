@@ -10,21 +10,25 @@ from wall_x.trainer.oss10.panda import fit
 from wall_x.trainer.oss10.samples import PANDA_TCP
 
 
-def test_video_clock_is_not_control_clock():
+def test_video_clock_matches_control_clock():
     info = dict(
-        fps=10,
+        fps=20,
         features={
             "observation.images." + k: {"dtype": "video"} for k in ["image", "image2"]
         },
     )
+    with pytest.raises(ValueError, match="20 Hz"):
+        Layout(dict(info, fps=10), {"embodiment": "libero_panda"})
+    with pytest.raises(ValueError, match="20 Hz"):
+        Layout(info, {"embodiment": "libero_panda", "fps": 10})
     layout = Layout(info, {"embodiment": "libero_panda"})
     u = np.tile([0, 0, 0, 0, 0, 0, 1.0], (5, 1))
     u[::2, 6] = -1
     x = np.zeros((5, 8))
-    _, r = layout.align(x, u, np.arange(5) * 0.1)
+    _, r = layout.align(x, u, np.arange(5) * 0.05)
     np.testing.assert_array_equal(r[1:, 19], [1, 0, 1, 0])
     with pytest.raises(ValueError, match="timestamps"):
-        layout.align(x, u, np.arange(5) * 0.05)
+        layout.align(x, u, np.arange(5) * 0.1)
     assert PANDA_TCP[2] == pytest.approx(0.0114)
 
 

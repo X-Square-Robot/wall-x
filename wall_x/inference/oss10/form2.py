@@ -12,7 +12,7 @@ from wall_x.robot_types import QUANTA, TELETWIN, public_robot_type
 from .bundle import MODEL_ID
 from .protocol import RequestError, normalize, validate
 
-PROTOCOL = "2610-dualhead-v2"
+PROTOCOL = "wall-oss-1.0-v2"
 _ARMS_PROFILE = get_embodiment(TELETWIN)
 _MOBILE_PROFILE = get_embodiment(QUANTA)
 ROW_DT = _ARMS_PROFILE.row_dt_s

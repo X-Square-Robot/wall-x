@@ -1,5 +1,7 @@
 """Small in-process adapters around the same policies used by run_serving.sh."""
 
+import errno
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -51,7 +53,12 @@ def _checkpoint(source, revision, local_files_only):
     blobs = root.parent.parent / "blobs"
     if blobs.is_symlink():
         raise ValueError("Unexpected linked blobs directory")
-    temp = TemporaryDirectory(prefix="wall-x-", dir=root.parent.parent)
+    try:
+        temp = TemporaryDirectory(prefix="wall-x-", dir=root.parent.parent)
+    except OSError as exc:
+        if not isinstance(exc, PermissionError) and exc.errno != errno.EROFS:
+            raise
+        temp = TemporaryDirectory(prefix="wall-x-")
     try:
         for entry in package.rglob("*"):
             target = Path(temp.name) / entry.relative_to(package)
@@ -64,7 +71,17 @@ def _checkpoint(source, revision, local_files_only):
             ):
                 raise ValueError("Unexpected file in Hub snapshot")
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.hardlink_to(src)
+            try:
+                target.hardlink_to(src)
+            except OSError as exc:
+                if exc.errno not in (
+                    errno.EXDEV,
+                    errno.EROFS,
+                    errno.EPERM,
+                    errno.EACCES,
+                ):
+                    raise
+                shutil.copyfile(src, target)
     except BaseException:
         temp.cleanup()
         raise
@@ -154,47 +171,56 @@ class WallOSSPolicy:
         path, temporary = _checkpoint(
             pretrained_model_name_or_path, revision, local_files_only
         )
-        dual = is_oss10_checkpoint(path)
-        if not dual and (
-            robot != profile.robot_type
-            or robot not in ("teletwin_desktop", "quanta_x1_pro")
-            or profile.name != get_embodiment(robot).name
-        ):
-            raise ValueError("Select the matching Wall-OSS-0.5 robot type")
-        cfg = ServerModelConfig(
-            checkpoint_path=str(path),
-            robot_type=(
-                robot
-                if robot in ("quanta_x1_pro", "libero_panda")
-                else "teletwin_desktop"
-            ),
-            model_device=device,
-            control_mode=control_mode,
-            response_profile=response_profile,
-            accelerate=accelerate,
-            enable_rtc=enable_rtc,
-            max_inference_delay=max_inference_delay,
-            norm_key=norm_key,
-            train_config_path=str(train_config_path) if train_config_path else None,
-        )
-        if num_inference_timesteps is not None:
-            cfg.num_inference_timesteps = num_inference_timesteps
-        if robot == "libero_panda":
-            from wall_x.inference.oss10.panda import PandaEngine
+        try:
+            dual = is_oss10_checkpoint(path)
+            if not dual and (
+                robot != profile.robot_type
+                or robot not in ("teletwin_desktop", "quanta_x1_pro")
+                or profile.name != get_embodiment(robot).name
+            ):
+                raise ValueError("Select the matching Wall-OSS-0.5 robot type")
+            cfg = ServerModelConfig(
+                checkpoint_path=str(path),
+                robot_type=(
+                    robot
+                    if robot in ("quanta_x1_pro", "libero_panda")
+                    else "teletwin_desktop"
+                ),
+                model_device=device,
+                control_mode=control_mode,
+                response_profile=response_profile,
+                accelerate=accelerate,
+                enable_rtc=enable_rtc,
+                max_inference_delay=max_inference_delay,
+                norm_key=norm_key,
+                train_config_path=str(train_config_path) if train_config_path else None,
+            )
+            if num_inference_timesteps is not None:
+                cfg.num_inference_timesteps = num_inference_timesteps
+            if robot == "libero_panda":
+                from wall_x.inference.oss10.panda import PandaEngine
 
-            if enable_rtc or max_inference_delay != 4:
-                raise ValueError("RTC is unavailable for Panda")
-            if accelerate != "none":
-                raise ValueError("Panda does not support acceleration")
-            if not dual or control_mode != "auto" or response_profile != "x2robot_sync":
-                raise ValueError(
-                    "Expected a local LIBERO WALL-OSS-1.0 policy with default control settings"
-                )
-            engine = PandaEngine(path, device, cfg.num_inference_timesteps)
-        else:
-            engine = get_wallx_policy(cfg, image_passing_mode="numpy", dual=dual)
-        policy = cls(engine, profile, robot, control_mode, dual)
-        policy._snapshot = temporary
+                if enable_rtc or max_inference_delay != 4:
+                    raise ValueError("RTC is unavailable for Panda")
+                if accelerate != "none":
+                    raise ValueError("Panda does not support acceleration")
+                if (
+                    not dual
+                    or control_mode != "auto"
+                    or response_profile != "x2robot_sync"
+                ):
+                    raise ValueError(
+                        "Expected a local LIBERO WALL-OSS-1.0 policy with default control settings"
+                    )
+                engine = PandaEngine(path, device, cfg.num_inference_timesteps)
+            else:
+                engine = get_wallx_policy(cfg, image_passing_mode="numpy", dual=dual)
+            policy = cls(engine, profile, robot, control_mode, dual)
+            policy._snapshot = temporary
+        except BaseException:
+            if temporary is not None:
+                temporary.cleanup()
+            raise
         return policy
 
     @property

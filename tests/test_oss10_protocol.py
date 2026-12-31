@@ -99,7 +99,7 @@ def test_wire_preserves_anchor_and_clamps_future_gripper(payload):
     )
     assert np.array_equal(out["follow1_pos"][0], payload["state"]["follow1_pos"])
     assert np.min(out["follow2_pos"][1:, 6]) >= 0
-    assert np.max(out["follow1_pos"][1:, 6]) <= 1.52 + 1e-6
+    assert np.max(out["follow1_pos"][1:, 6]) == pytest.approx(1.526)
     assert out["action_pred"].shape == (33, 14)
     assert np.isfinite(out["action_pred"]).all()
 

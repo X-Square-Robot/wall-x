@@ -554,15 +554,7 @@ def loss(
         and any(src_tags)
     ):
         dataset_names = [
-            (
-                st
-                if (
-                    st
-                    and dn
-                    in ("ex_normal", "robotwin30_arx5", "rd_normal", "desktop_flexiv")
-                )
-                else dn
-            )
+            st if st and dn == "ex_normal" else dn
             for dn, st in zip(dataset_names, src_tags)
         ]
 

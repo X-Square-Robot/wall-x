@@ -322,3 +322,22 @@ def test_direct_export_refuses_unrelated_directories(tmp_path):
     with pytest.raises(FileExistsError):
         export.export(step=tmp_path, out=keep, overwrite=True)
     assert keep.exists()
+
+
+def test_retry_only_incomplete_real_directory(tmp_path):
+    from wall_x.trainer.dual_head.checkpointing import _prepare_step
+
+    step = tmp_path / "step_000001"
+    _prepare_step(step)
+    (step / "distributed").mkdir()
+    (step / "distributed/stale").touch()
+    _prepare_step(step)
+    assert not list(step.iterdir())
+    (step / "_SUCCESS").touch()
+    with pytest.raises(FileExistsError):
+        _prepare_step(step)
+    link = tmp_path / "step_000002"
+    link.symlink_to(step, target_is_directory=True)
+    with pytest.raises(FileExistsError):
+        _prepare_step(link)
+    assert (step / "_SUCCESS").exists()

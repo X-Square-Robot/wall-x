@@ -368,8 +368,8 @@ class Layout:
             self.state = SimpleNamespace(key="observation.state", width=8)
             self.action = SimpleNamespace(key="action", width=7)
             self.fps = float(info["fps"])
-            if self.fps not in (10, 20) or float(data.get("fps", self.fps)) != self.fps:
-                raise ValueError("Expected LIBERO video clock of 10 or 20 Hz")
+            if self.fps != 20 or float(data.get("fps", self.fps)) != self.fps:
+                raise ValueError("LIBERO requires a 20 Hz dataset and video clock")
             self.offset = 0
             self.instruction = data.get("instruction")
             cameras = data.get("cameras", {})

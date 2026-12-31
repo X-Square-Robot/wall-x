@@ -147,3 +147,43 @@ def test_sdk_rtc_contract(tmp_path, monkeypatch):
         inference_delay=2,
         executed_trajectory=trajectory,
     )
+
+
+def test_read_only_hub_and_failed_policy_cleanup(tmp_path, monkeypatch):
+    import errno
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from wall_x.api import policy
+    from wall_x.inference import routing
+
+    root = tmp_path / "snapshots/rev"
+    root.mkdir(parents=True)
+    blobs = tmp_path / "blobs"
+    blobs.mkdir()
+    (blobs / "manifest").write_text("copied")
+    (root / "mot.json").symlink_to(blobs / "manifest")
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda **kw: str(root))
+    pending = []
+
+    def temp(**kw):
+        if "dir" in kw:
+            raise PermissionError()
+        handle = TemporaryDirectory(**kw)
+        pending.append(handle)
+        return handle
+
+    def cross_device(*args):
+        raise OSError(errno.EXDEV, "cross-device")
+
+    def reject(path):
+        assert (path / "mot.json").read_text() == "copied"
+        raise ValueError("bad manifest")
+
+    monkeypatch.setattr(policy, "TemporaryDirectory", temp)
+    monkeypatch.setattr(Path, "hardlink_to", cross_device)
+    monkeypatch.setattr(routing, "is_oss10_checkpoint", reject)
+    with pytest.raises(ValueError, match="bad manifest"):
+        WallOSSPolicy.from_pretrained("test/model", local_files_only=True)
+    assert not Path(pending[0].name).exists()
+    assert (blobs / "manifest").read_text() == "copied"

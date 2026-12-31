@@ -91,14 +91,19 @@ def test_reject_original_as_public(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("robot", ["desktop", "ex001"])
-def test_handshake_for_public_base(robot):
+def test_handshake_for_public_base(robot, monkeypatch):
     engine = OSS10Engine.__new__(OSS10Engine)
     engine.robot_type = robot
     meta = engine.metadata
     meta["manifest_sha256"] = "e" * 64
     openloop.check_server(meta, robot_type=robot)
+    tuned = dict(meta, finetune_step=1)
+    openloop.check_server(tuned, robot_type=robot)
+    monkeypatch.setattr(openloop, "identity", lambda _: {})
     with pytest.raises(ValueError, match="finetune_step"):
-        openloop.check_server(dict(meta, finetune_step=1), robot_type=robot)
+        openloop.check_server(tuned, package="base", robot_type=robot)
+    monkeypatch.setattr(openloop, "identity", lambda _: {"finetune_step": 1})
+    openloop.check_server(tuned, package="tuned", robot_type=robot)
 
 
 @pytest.mark.parametrize(

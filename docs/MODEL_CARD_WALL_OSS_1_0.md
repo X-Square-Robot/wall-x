@@ -19,7 +19,7 @@ processor, prompt and normalization files. The backbone size does not count
 all policy parameters.
 
 The step 100000 package has `model_id=wall-oss-1.0`. Use the
-[Wall-X](https://github.com/X-Square-Robot/wall-x) v1.3 framework with the
+[Wall-X](https://github.com/X-Square-Robot/wall-x) v1.3.0 framework with the
 `oss10` installer target. The earlier single-head Qwen3.5 checkpoint is incompatible.
 
 ## Inputs and outputs
@@ -30,7 +30,7 @@ cameras (base64 JPEG or JPEG bytes), and physical observations in a
 past follower states, oldest first. Matching command history is optional.
 Synchronous prediction is the default. Real-time chunking (RTC) is optional.
 
-The v1.3 package supports **eight inference profiles with six sets of normalization statistics**.
+The v1.3.0 package supports **eight inference profiles with six sets of normalization statistics**.
 TeleTwin and Quanta X1 Pro share statistics for the same gripper type.
 Quanta X1 has separate G and H statistics. AgileX and YAM each have their own.
 
@@ -66,7 +66,7 @@ With `--response-profile standard` use **only the first 31** of 32 rows (`valid_
 The first command is at +33.7 ms and the last valid one at +1.0447 s. The
 additional standard row repeats the previous row. There is no observation anchor to discard.
 
-## Framework v1.3 options
+## Framework v1.3.0 options
 
 Software parity tests do not establish physical task success. A physical
 Franka requires separate registration, calibrated data and fine-tuning.
@@ -101,7 +101,7 @@ in the matching framework revision. LIBERO requires a separate Panda export.
 ## Download and verify
 
 Use a fresh Linux Python 3.10 environment with CUDA 12.8, a matching compiler
-and a compatible GPU. Run commands from a Wall-X v1.3 checkout.
+and a compatible GPU. Run commands from a Wall-X v1.3.0 checkout.
 
 ~~~bash
 bash scripts/install_gpu.sh oss10
@@ -154,7 +154,7 @@ export ROBOT=teletwin_desktop
 python scripts/check_oss10_numerics.py --checkpoint-path "$MODEL" \
   --robot-type "$ROBOT" --fixture "$MODEL/fixtures/$ROBOT" --report "$ROBOT.json"
 bash scripts/run_serving.sh --checkpoint-path "$MODEL" --robot-type "$ROBOT" \
-  --host 127.0.0.1 --port 43821 --cuda-id 0
+  --host 127.0.0.1 --port 32195 --cuda-id 0
 ~~~
 
 ~~~bash
@@ -200,10 +200,10 @@ NPROC_PER_NODE=2 bash scripts/run_training_oss10.sh --config ./demo/train.yml --
 
 For real recordings map synchronized cameras, measured states and absolute
 master commands as shown in `docs/WALL_OSS_1_0.md` in the
-[Wall-X v1.3 checkout](https://github.com/X-Square-Robot/wall-x).
+[Wall-X v1.3.0 checkout](https://github.com/X-Square-Robot/wall-x).
 Check rotation conventions, units, follower gripper calibration and timestamp
 alignment. Keep the frozen model statistics. Resume from a complete DCP step
-and use an exported inference directory for serving. The v1.3 training
+and use an exported inference directory for serving. The v1.3.0 training
 launcher exports `<output_dir>/final/` on normal completion by default.
 To export an earlier step, run
 `python -m wall_x.trainer.oss10.export --step /path/to/run/step_002000`.
