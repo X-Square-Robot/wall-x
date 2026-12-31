@@ -5,8 +5,8 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import torch
-from transformers import AutoProcessor
 
+from wall_x.model.qact.qwen25_processor import load_action_tokenizer
 from wall_x.utils.constant import is_action_dataset_name
 
 # Delay imports so missing optional packages do not fail at import time
@@ -311,9 +311,7 @@ class FastTokenizerMixin(ActionTokenizerMixin):
 
     def load_tokenizer(self, config: dict, normalizer, device: str = "cpu") -> Any:
         """Load the fast tokenizer"""
-        self._tokenizer = AutoProcessor.from_pretrained(
-            config["action_tokenizer_path"], trust_remote_code=True
-        )
+        self._tokenizer = load_action_tokenizer(config["action_tokenizer_path"])
         self.action_normalizer = normalizer
         return self._tokenizer
 

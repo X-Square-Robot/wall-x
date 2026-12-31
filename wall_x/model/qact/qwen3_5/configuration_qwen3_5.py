@@ -1,5 +1,4 @@
-# Derived from the Qwen/Hugging Face implementation and modified for Wall-X.
-# VLA changes are maintained locally; no modular-code regeneration runs here.
+# Wall-X adaptation of the Qwen3.5 implementation for WALL-OSS-1.0.
 # Copyright 2025 The Qwen Team and The HuggingFace Inc. team. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -73,10 +72,6 @@ class VLAConfig(PreTrainedConfig):
             Whether to force deterministic (non-Flash) attention for reproducibility.
         use_x_loss (`bool`, *optional*, defaults to `False`):
             Whether to add an auxiliary x0-prediction loss during flow-matching training.
-        refiner (`dict`, *optional*):
-            Residual refiner (``enabled``, ``num_steps``, ``timestep``): one extra
-            action-branch pass on twin weights after flow sampling. See
-            ``wall_x.model.qact.qwen3_5.runtime.refiner``.
 
     Example::
 
@@ -114,13 +109,23 @@ class VLAConfig(PreTrainedConfig):
         use_x_loss: bool = False,
         action_linear_attention: bool = True,
         num_flow_samples: int = 1,
+        action_interleave_enabled: bool = False,
         rtc_train=None,
         use_per_token_tau: bool = False,
         rtc_rope_gap: int = 0,
-        refiner=None,
+        physical_dynamics: dict | None = None,
+        flow_loss_weight: float = 1.0,
+        a2l_vqa_ce_weight: float = 1.0,
+        enable_lang_grounding_monitor: bool = False,
+        vlm_token_compaction: bool = True,
         **kwargs,
     ):
+        legacy_cb = kwargs.pop("cerebellum", None)
         super().__init__(**kwargs)
+
+        from wall_x.model.physical_dynamics.config import (
+            normalize_physical_dynamics_mapping,
+        )
 
         self.action_hidden_size = action_hidden_size
         self.state_hidden_size = state_hidden_size
@@ -153,7 +158,17 @@ class VLAConfig(PreTrainedConfig):
         self.rtc_train = rtc_train
         self.use_per_token_tau = use_per_token_tau
         self.rtc_rope_gap = rtc_rope_gap
-        self.refiner = refiner
+        self.flow_loss_weight = float(flow_loss_weight)
+        self.a2l_vqa_ce_weight = float(a2l_vqa_ce_weight)
+        self.enable_lang_grounding_monitor = bool(enable_lang_grounding_monitor)
+        self.vlm_token_compaction = bool(vlm_token_compaction)
+        self.physical_dynamics = normalize_physical_dynamics_mapping(
+            physical_dynamics, legacy_cerebellum=legacy_cb
+        )
+        if action_interleave_enabled:
+            raise NotImplementedError(
+                "WALL-OSS-1.0 does not support action interleaving"
+            )
 
 
 class Qwen3_5TextConfig(PreTrainedConfig):
@@ -374,7 +389,7 @@ class Qwen3_5VisionConfig(PreTrainedConfig):
         out_hidden_size=3584,
         num_position_embeddings=2304,
         initializer_range=0.02,
-        _attn_implementation="flash_attention_2",  # Keep the vision attention default separate from text attention.
+        _attn_implementation="flash_attention_2",  # Keep vision on FlashAttention.
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -392,70 +407,6 @@ class Qwen3_5VisionConfig(PreTrainedConfig):
         self.num_position_embeddings = num_position_embeddings
         self.initializer_range = initializer_range
         self._attn_implementation = _attn_implementation
-
-
-class Qwen3_5DinoVisionConfig(PreTrainedConfig):
-    """DINOv3 encoder plus a per-patch projector exposed as a Qwen vision tower."""
-
-    model_type = "qwen3_5_dino_vision"
-    base_config_key = "vision_config"
-
-    def __init__(
-        self,
-        encoder_config=None,
-        projector_config=None,
-        in_channels=3,
-        patch_size=16,
-        spatial_merge_size=1,
-        temporal_patch_size=1,
-        out_hidden_size=3584,
-        _attn_implementation="sdpa",
-        **kwargs,
-    ):
-        super().__init__(**kwargs)
-        if not isinstance(encoder_config, dict):
-            raise ValueError("DINO vision requires an encoder_config dictionary")
-        if not isinstance(projector_config, dict):
-            raise ValueError("DINO vision requires a projector_config dictionary")
-
-        from transformers import AutoConfig
-
-        encoder_type = encoder_config.get("model_type")
-        if not encoder_type:
-            raise ValueError("DINO encoder_config requires model_type")
-        encoder_kwargs = {
-            key: value for key, value in encoder_config.items() if key != "model_type"
-        }
-        self.encoder_config = AutoConfig.for_model(encoder_type, **encoder_kwargs)
-        self.projector_config = dict(projector_config)
-        self.in_channels = int(in_channels)
-        self.patch_size = int(patch_size)
-        self.spatial_merge_size = int(spatial_merge_size)
-        self.temporal_patch_size = int(temporal_patch_size)
-        self.out_hidden_size = int(out_hidden_size)
-        self._attn_implementation = _attn_implementation
-
-        encoder_patch = int(self.encoder_config.patch_size)
-        encoder_channels = int(self.encoder_config.num_channels)
-        if self.patch_size != encoder_patch:
-            raise ValueError(
-                f"DINO patch_size mismatch: tower={self.patch_size}, "
-                f"encoder={encoder_patch}"
-            )
-        if self.in_channels != encoder_channels:
-            raise ValueError(
-                f"DINO channel mismatch: tower={self.in_channels}, "
-                f"encoder={encoder_channels}"
-            )
-        if self.spatial_merge_size not in (1, 2):
-            raise ValueError(
-                f"DINO projector supports spatial_merge_size 1 (per-patch) or "
-                f"2 (2x2 merge), got {self.spatial_merge_size}"
-            )
-        if self.temporal_patch_size != 1:
-            raise ValueError("2D DINO encoder requires temporal_patch_size=1")
-        if self.projector_config.get("projector_type") != "per_patch_mlp":
-            raise ValueError("DINO vision currently supports only per_patch_mlp")
 
 
 class Qwen3_5Config(PreTrainedConfig):
@@ -545,8 +496,7 @@ class Qwen3_5Config(PreTrainedConfig):
         else:
             self.text_config = text_config
 
-        # Preserve the vision config's attention implementation.
-        # Select the vision config class by model_type.
+        # Select by model type and preserve the vision attention backend.
         if isinstance(vision_config, dict):
             _vision_model_type = vision_config.get("model_type", "qwen3_5")
             if _vision_model_type == "qwen3_5_vla_vision":
@@ -556,7 +506,7 @@ class Qwen3_5Config(PreTrainedConfig):
 
                 self.vision_config = Qwen3_5VLAVisionConfig(**vision_config)
             elif _vision_model_type == "qwen3_5_dino_vision":
-                self.vision_config = Qwen3_5DinoVisionConfig(**vision_config)
+                raise ValueError("WALL-OSS-1.0 requires standard Qwen3.5 vision")
             else:
                 self.vision_config = self.sub_configs["vision_config"](**vision_config)
         elif vision_config is None:
@@ -564,7 +514,7 @@ class Qwen3_5Config(PreTrainedConfig):
         else:
             self.vision_config = vision_config
 
-        # Share the same VLA config object between top-level and text configs.
+        # Share the VLA configuration object with the text model.
         if hasattr(self.text_config, "vla_config"):
             self.vla_config = self.text_config.vla_config
         else:
@@ -579,6 +529,10 @@ class Qwen3_5Config(PreTrainedConfig):
         self.attn_deterministic = getattr(self.vla_config, "attn_deterministic", False)
         self.text_config.attn_deterministic = self.attn_deterministic
         self.vision_config.attn_deterministic = self.attn_deterministic
+        if hasattr(self.text_config, "vla_config"):
+            self.text_config.vla_config.physical_dynamics = (
+                self.vla_config.physical_dynamics
+            )
         self._validate_config()
 
         # Capability decides the vision attention backend: flash-attn 2 when
@@ -593,7 +547,24 @@ class Qwen3_5Config(PreTrainedConfig):
         if self._skip_validation:
             return
 
-        # vla_config.dim_inputs[0] must match the text hidden_size.
+        vc = self.vla_config
+        from wall_x.model.physical_dynamics.config import (
+            resolve_physical_dynamics_config,
+        )
+
+        pd_cfg = resolve_physical_dynamics_config(vc)
+        if pd_cfg.enabled:
+            if vc.action_linear_attention:
+                raise ValueError(
+                    "Physical Dynamics requires action_linear_attention=False "
+                    "(flow tokens must bypass the GatedDeltaNet scan)"
+                )
+            if not vc.use_x_pred or not vc.use_x_loss:
+                raise ValueError(
+                    "Physical Dynamics requires use_x_pred=True and use_x_loss=True"
+                )
+
+        # The first VLA input dimension must match the text hidden size.
         if self.vla_config.dim_inputs[0] != self.text_config.hidden_size:
             raise ValueError(
                 f"`vla_config.dim_inputs[0]` ({self.vla_config.dim_inputs[0]}) "
@@ -619,7 +590,7 @@ class Qwen3_5Config(PreTrainedConfig):
                 "`_attn_implementation` is `flash_attention_2`."
             )
 
-        # Disable action linear attention when flash mask attention is enabled.
+        # Flash mask attention requires action linear attention to be disabled.
         if (
             self._attn_implementation in {"flash_mask", "flash_mask_ki"}
             and self.vla_config.action_linear_attention
@@ -631,10 +602,35 @@ class Qwen3_5Config(PreTrainedConfig):
 
     def update_model_config(self, train_config):
         data_config = train_config.get("data", train_config)
+        if (train_config.get("action_interleave") or {}).get("enabled"):
+            raise NotImplementedError(
+                "WALL-OSS-1.0 does not support action interleaving"
+            )
         self.vla_config.use_state_string_representation = data_config.get(
             "use_state_string_representation", False
         )
         self.vla_config.ar_loss_weight = train_config.get("ar_loss_weight", 1.0)
+        self.vla_config.flow_loss_weight = float(
+            train_config.get(
+                "flow_loss_weight", getattr(self.vla_config, "flow_loss_weight", 1.0)
+            )
+        )
+        _tc_a2l = train_config.get("a2l_vqa_ce_weight")
+        if _tc_a2l is not None:
+            self.vla_config.a2l_vqa_ce_weight = float(_tc_a2l)
+        _tc_lmon = train_config.get("enable_lang_grounding_monitor")
+        if _tc_lmon is not None:
+            self.vla_config.enable_lang_grounding_monitor = bool(_tc_lmon)
+        _tc_vcomp = train_config.get(
+            "vlm_token_compaction",
+            (
+                (train_config.get("model", {}) or {}).get("vlm_token_compaction")
+                if isinstance(train_config.get("model"), dict)
+                else None
+            ),
+        )
+        if _tc_vcomp is not None:
+            self.vla_config.vlm_token_compaction = bool(_tc_vcomp)
         self.vla_config.dof_config = train_config["dof_config"]
         self.vla_config.agent_pos_config = train_config["agent_pos_config"]
         self.vla_config.action_horizon_flow = data_config.get("action_horizon_flow", 32)
@@ -643,15 +639,39 @@ class Qwen3_5Config(PreTrainedConfig):
         self.vla_config.use_per_token_tau = data_config.get("use_per_token_tau", False)
         self.vla_config.rtc_rope_gap = data_config.get("rtc_rope_gap", 0)
 
+        model_section = train_config.get("model", {}) or {}
+        raw_pd = (
+            model_section.get("physical_dynamics")
+            if isinstance(model_section, dict)
+            and model_section.get("physical_dynamics") is not None
+            else train_config.get(
+                "physical_dynamics",
+                (
+                    model_section.get("cerebellum")
+                    if isinstance(model_section, dict)
+                    and model_section.get("cerebellum") is not None
+                    else train_config.get("cerebellum")
+                ),
+            )
+        )
+        if raw_pd is not None:
+            from wall_x.model.physical_dynamics.config import (
+                normalize_physical_dynamics_mapping,
+            )
+
+            self.vla_config.physical_dynamics = normalize_physical_dynamics_mapping(
+                raw_pd
+            )
+        if hasattr(self.text_config, "vla_config"):
+            self.text_config.vla_config.physical_dynamics = (
+                self.vla_config.physical_dynamics
+            )
+
         attn_impl = train_config.get(
             "_attn_implementation", train_config.get("attn_implementation")
         )
         if attn_impl is not None:
-            # The HF setter recurses into sub-configs; the vision backend is
-            # chosen by capability in __init__ and must not follow the text one.
-            vision_attn_impl = self.vision_config._attn_implementation
             self._attn_implementation = attn_impl
-            self.vision_config._attn_implementation = vision_attn_impl
 
         # attn_deterministic derived from the single hyperparams.deterministic_algorithms
         # switch (MR !556 review) — one knob turns determinism on across all paths.
@@ -686,7 +706,6 @@ class Qwen3_5Config(PreTrainedConfig):
 
 __all__ = [
     "Qwen3_5Config",
-    "Qwen3_5DinoVisionConfig",
     "Qwen3_5TextConfig",
     "VLAConfig",
 ]

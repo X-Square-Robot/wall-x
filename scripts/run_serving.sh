@@ -7,20 +7,29 @@ Usage:
   bash scripts/run_serving.sh --checkpoint-path /path/to/checkpoint [options]
 
 Required:
-  --checkpoint-path PATH         Checkpoint directory or checkpoint file.
+  --checkpoint-path PATH         Checkpoint file, directory, or WALL-OSS-1.0 Hub root.
 
 Common options:
   --train-config-path PATH       Training config used by the checkpoint.
   --port PORT                    WebSocket port. Default: 32195.
-  --host HOST                    Bind host. Default: 0.0.0.0.
+  --host HOST                    Bind host. Default: 127.0.0.1.
   --env X2ROBOT|LIBERO           Serving environment. Default: X2ROBOT.
   --cuda-id ID                   Sets CUDA_VISIBLE_DEVICES. Default: 0.
   --image-passing-mode MODE      base64 or numpy. Default: base64.
+  --num-inference-timesteps N   Denoising steps (default 10).
+  --model-device DEVICE          Model device (default cuda).
   --action-horizon N             Model action horizon. Default: 32.
-  --robot-type TYPE              desktop, turtle, or ex001. Default: desktop.
+  --robot-type TYPE              teletwin_desktop (default), quanta_x1_pro, or turtle (Wall-OSS-0.5 only).
   --raw-actions                  Alias for --no-serialize-actions.
   --serialize-actions            Return robot-serialized actions.
-  --no-serialize-actions         Return raw model action chunks. Default.
+  --no-serialize-actions         Return raw chunks (Wall-OSS-0.5 default only).
+  --selfcheck PATH               Verify WALL-OSS-1.0 with a robot-specific RGB v2 fixture before serving.
+  --enable-rtc                   Enable session-based row pinning for WALL-OSS-1.0.
+  --max-inference-delay N        Future RTC rows, 1..6 (default 4).
+  --accelerate MODE              WALL-OSS-1.0: none (default), cached, cuda_graph.
+  --control-mode MODE            WALL-OSS-1.0: auto (default), arms_only, or full_body.
+  --response-profile PROFILE     WALL-OSS-1.0: x2robot_sync (default, 31 rows) or standard (32).
+  --robot-id ID                  Override the WALL-OSS-1.0 prompt robot ID.
   --max-batch-size N             Enable dynamic batching.
   --enable-cuda-graph            Enable CUDA graph in the serving runtime.
   --enable-experimental-engine   Enable the experimental inference engine.
@@ -32,7 +41,7 @@ Additional arguments after "--" are forwarded to launch_serving.py, for example:
     --model-config.norm-key libero_all
 
 Environment variables can also be used, e.g. CHECKPOINT_PATH,
-TRAIN_CONFIG_PATH, PORT, CUDA_ID, ACTION_HORIZON, WALLX_ENV.
+TRAIN_CONFIG_PATH, WALLX_HOST, PORT, CUDA_ID, ACTION_HORIZON, WALLX_ENV.
 EOF
 }
 
@@ -47,18 +56,23 @@ PYTHON_BIN="${PYTHON_BIN:-python}"
 CHECKPOINT_PATH="${CHECKPOINT_PATH:-}"
 TRAIN_CONFIG_PATH="${TRAIN_CONFIG_PATH:-}"
 PORT="${PORT:-32195}"
-HOST="${HOST:-0.0.0.0}"
+# Conda toolchains sometimes export HOST as a compiler target.
+case "${HOST:-}" in
+    *-conda-*|*-conda_cos*-*) HOST="" ;;
+esac
+HOST="${WALLX_HOST:-${HOST:-127.0.0.1}}"
 WALLX_ENV="${WALLX_ENV:-X2ROBOT}"
 CUDA_ID="${CUDA_ID:-0}"
 IMAGE_PASSING_MODE="${IMAGE_PASSING_MODE:-base64}"
 ACTION_HORIZON="${ACTION_HORIZON:-32}"
-ROBOT_TYPE="${ROBOT_TYPE:-desktop}"
+ROBOT_TYPE="${ROBOT_TYPE:-teletwin_desktop}"
 ROBOT_ACTION_INTERPOLATE_MULTIPLIER="${ROBOT_ACTION_INTERPOLATE_MULTIPLIER:-1}"
 ROBOT_ACTION_END_RATIO="${ROBOT_ACTION_END_RATIO:-1.0}"
+NFE=10
 MODEL_DEVICE="${MODEL_DEVICE:-cuda}"
 MAX_BATCH_SIZE="${MAX_BATCH_SIZE:-}"
 DEFAULT_PROMPT="${DEFAULT_PROMPT:-}"
-SERIALIZE_ACTIONS="${SERIALIZE_ACTIONS:-0}"
+SERIALIZE_ACTIONS="${SERIALIZE_ACTIONS:-auto}"
 ENABLE_CUDA_GRAPH="${ENABLE_CUDA_GRAPH:-0}"
 ENABLE_EXPERIMENTAL_ENGINE="${ENABLE_EXPERIMENTAL_ENGINE:-0}"
 DEBUG="${DEBUG:-0}"
@@ -159,6 +173,16 @@ while [[ $# -gt 0 ]]; do
             ROBOT_ACTION_END_RATIO="${1#*=}"
             shift
             ;;
+        --num-inference-timesteps|--num-inference-timesteps=*)
+            if [[ "$1" == --num-inference-timesteps ]]; then
+                NFE="${2:?missing value for --num-inference-timesteps}"
+                shift 2
+            else
+                NFE="${1#*=}"
+                shift
+            fi
+            [[ "$NFE" =~ ^[1-9][0-9]*$ ]] || { echo "Expected a positive value for --num-inference-timesteps" >&2; exit 2; }
+            ;;
         --model-device)
             MODEL_DEVICE="${2:?missing value for --model-device}"
             shift 2
@@ -181,6 +205,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         --default-prompt=*)
             DEFAULT_PROMPT="${1#*=}"
+            shift
+            ;;
+        --enable-rtc)
+            EXTRA_ARGS+=("--model-config.enable-rtc")
+            shift
+            ;;
+        --max-inference-delay|--accelerate|--control-mode|--response-profile|--robot-id|--selfcheck)
+            EXTRA_ARGS+=("--model-config.${1#--}" "${2:?missing option value}")
+            shift 2
+            ;;
+        --max-inference-delay=*|--accelerate=*|--control-mode=*|--response-profile=*|--robot-id=*|--selfcheck=*)
+            EXTRA_ARGS+=("--model-config.${1#--}")
             shift
             ;;
         --serialize-actions)
@@ -226,8 +262,27 @@ if [[ -z "${CHECKPOINT_PATH}" ]]; then
     exit 2
 fi
 
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+    echo "error: --port must be between 1 and 65535." >&2
+    exit 2
+fi
+case "$SERIALIZE_ACTIONS" in
+    1|true|True) SERIALIZE_ACTIONS=1 ;;
+    0|false|False) SERIALIZE_ACTIONS=0 ;;
+    auto) ;;
+    *) echo "error: SERIALIZE_ACTIONS must be auto, true, false, 1 or 0." >&2; exit 2 ;;
+esac
+
+case "$ROBOT_TYPE" in
+    desktop) ROBOT_TYPE=teletwin_desktop ;;
+    ex001) ROBOT_TYPE=quanta_x1_pro ;;
+    teletwin_desktop|quanta_x1_pro|turtle) ;;
+    libero_panda) echo "LIBERO requires WallOSSPolicy or scripts/eval_libero_oss10.py" >&2; exit 2 ;;
+    *) echo "Expected --robot-type teletwin_desktop, quanta_x1_pro or turtle" >&2; exit 2 ;;
+esac
+
 export CUDA_VISIBLE_DEVICES="${CUDA_ID}"
-export ENABLE_FAST_PREPROCESS="${ENABLE_FAST_PREPROCESS:-true}"
+export ENABLE_FAST_PREPROCESS="${ENABLE_FAST_PREPROCESS:-false}"
 
 CMD=(
     "${PYTHON_BIN}" -m wall_x._vendor.harrix.serving.launch_serving
@@ -237,7 +292,9 @@ CMD=(
     --image-passing-mode "${IMAGE_PASSING_MODE}"
 )
 
-if [[ "${SERIALIZE_ACTIONS}" == "1" ]]; then
+if [[ "${SERIALIZE_ACTIONS}" == "auto" ]]; then
+    CMD+=(--auto-serialize-actions)
+elif [[ "${SERIALIZE_ACTIONS}" == "1" ]]; then
     CMD+=(--serialize-actions)
 else
     CMD+=(--no-serialize-actions)
@@ -265,6 +322,7 @@ CMD+=(
     --model-config.robot-type "${ROBOT_TYPE}"
     --model-config.robot-action-interpolate-multiplier "${ROBOT_ACTION_INTERPOLATE_MULTIPLIER}"
     --model-config.robot-action-end-ratio "${ROBOT_ACTION_END_RATIO}"
+    --model-config.num-inference-timesteps "$NFE"
     --model-config.model-device "${MODEL_DEVICE}"
 )
 

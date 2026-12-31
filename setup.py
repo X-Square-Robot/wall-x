@@ -8,10 +8,12 @@ OPS_DIR = Path("wall_x") / "model" / "core" / "ops"
 CSRC_DIR = OPS_DIR / "csrc"
 
 PUBLIC_SCRIPTS = [
-    "scripts/check_qwen35.py",
-    "scripts/prepare_qwen35_config.py",
-    "scripts/run_qwen35_training.sh",
-    "scripts/check_qwen35_release.py",
+    "scripts/eval_libero_oss10.py",
+    "scripts/wall_oss10_client_example.py",
+    "scripts/make_synthetic_lerobot_example.py",
+    "scripts/check_oss10_numerics.py",
+    "scripts/check_oss10_export.py",
+    "scripts/run_training_oss10.sh",
     "scripts/compute_norm_stats.py",
     "scripts/draw_openloop_plot.py",
     "scripts/fake_inference.py",
@@ -71,21 +73,50 @@ if build_cuda == "1":
     commands = {"build_ext": BuildExtension.with_options(use_ninja=True)}
 
 release_data = [
-    ("share/wall_x/train_configs", ["train_configs/qwen35_posttrain.yml"]),
     (
-        "share/wall_x/train_configs/assets",
-        ["train_configs/assets/qwen35_ex_normal.json"],
+        "share/wall_x/workspace/example/lerobot",
+        [
+            "workspace/example/lerobot/wall_oss05_dualarm_smoke.yml",
+            "workspace/example/lerobot/qwen2_5_lerobot_template.yml",
+        ],
     ),
     (
-        "share/wall_x/docs/qwen35",
-        [str(p.relative_to(ROOT)) for p in sorted((ROOT / "docs/qwen35").glob("*.md"))],
+        "share/wall_x/workspace/models_config",
+        ["workspace/models_config/qwen2_5_moe_flash.json"],
+    ),
+    (
+        "share/wall_x/workspace/example",
+        [
+            "workspace/example/oss10_teletwin_desktop_lerobot.yml",
+            "workspace/example/oss10_quanta_x1_pro_lerobot.yml",
+            "workspace/example/oss10_libero_panda_lerobot.yml",
+        ],
+    ),
+    (
+        "share/wall_x/docs",
+        [
+            "docs/LIBERO_OSS10.md",
+            "docs/WALL_OSS_1_0.md",
+            "docs/CLUSTER.md",
+            "docs/MODEL_CARD_WALL_OSS_1_0.md",
+        ],
+    ),
+    ("share/wall_x/scripts", ["scripts/README.md"]),
+    ("share/wall_x/workspace", ["workspace/README.md"]),
+    (
+        "share/wall_x/workspace/rtx5090",
+        ["workspace/rtx5090/README.md", "workspace/rtx5090/DEPLOY.md"],
     ),
     (
         "share/wall_x",
         [
+            "README.md",
+            "README.zh-CN.md",
             "requirements.txt",
-            "requirements-qwen35.txt",
-            "requirements-qwen35-training.txt",
+            "requirements-oss05-training.txt",
+            "requirements-oss10.txt",
+            "requirements-oss10-training.txt",
+            "requirements-oss10-wandb.txt",
             "THIRD_PARTY_NOTICES.md",
         ],
     ),
@@ -93,7 +124,7 @@ release_data = [
 
 setup(
     name="wall_x",
-    version="1.1.0",
+    version="1.3.0",
     description="Training and inference code for WALL open-source embodied models.",
     long_description=read_readme(),
     long_description_content_type="text/markdown",
@@ -101,6 +132,10 @@ setup(
     url="https://github.com/X-Square-Robot/wall-x",
     python_requires=">=3.10",
     packages=find_packages(exclude=("tests", "tests.*")),
+    package_data={
+        "wall_x.embodiments": ["profiles/*.yaml"],
+        "wall_x.inference.dual_head": ["fla_configs/*.json"],
+    },
     scripts=PUBLIC_SCRIPTS,
     data_files=release_data,
     ext_modules=extensions,

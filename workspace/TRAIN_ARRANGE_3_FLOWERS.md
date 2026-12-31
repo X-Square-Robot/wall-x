@@ -12,7 +12,7 @@ Task: **arranging three flowers** with a dual-arm robot, using flow action predi
 
 | Item | Configuration |
 |------|------|
-| Robot type | Dual-arm (ex001) |
+| Robot type | Dual-arm (quanta_x1_pro) |
 | Camera keys | `observation.images.faceImg`, `leftImg`, `rightImg` |
 | Training resolution | 448 x 448 (three views) |
 | Recommended frame rate | 20 fps |
@@ -55,8 +55,8 @@ Download these resources locally in advance:
 | [Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) | Processor | `model.processor_path`, `model.pretrained_path` |
 
 ```bash
-huggingface-cli download X-Square-Robot/wall-oss-0.5 --local-dir /path/to/wall-oss-0.5
-huggingface-cli download Qwen/Qwen2.5-VL-3B-Instruct --local-dir /path/to/Qwen2.5-VL-3B-Instruct
+hf download X-Square-Robot/wall-oss-0.5 --local-dir /path/to/wall-oss-0.5
+hf download Qwen/Qwen2.5-VL-3B-Instruct --local-dir /path/to/Qwen2.5-VL-3B-Instruct
 ```
 
 ### 2.3 Path Conventions (Adjust as Needed)
@@ -323,7 +323,7 @@ bash scripts/run_serving.sh \
   --checkpoint-path ${CKPT_ROOT}/arrange_3_flowers/3_50000 \
   --train-config-path ${CKPT_ROOT}/arrange_3_flowers/3_50000/config.yml \
   --port 44660 \
-  --robot-type ex001 \
+  --robot-type quanta_x1_pro \
   --serialize-actions
 
 python scripts/draw_openloop_plot.py \
@@ -364,7 +364,7 @@ Refer to `workspace/rtx5090/DEPLOY.md` to deploy the checkpoint on the inference
 
 ### Q5: Incorrect lerobot Version
 
-Pin to the **v0.4.4** tag and install with `pip install --no-deps -e .`.
+Use the [Wall-OSS-0.5 installer](../README.md#environment-setup) in a clean environment. It resolves LeRobot 0.4.4 with its dependencies.
 
 ---
 

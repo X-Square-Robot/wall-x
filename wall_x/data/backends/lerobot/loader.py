@@ -11,7 +11,6 @@ import torch
 from lerobot.datasets.lerobot_dataset import LeRobotDataset, LeRobotDatasetMetadata
 from qwen_vl_utils.vision_process import smart_resize
 from torch.utils.data import DistributedSampler, random_split
-from transformers import AutoProcessor
 
 from wall_x._vendor.x2robot_utils.geometry import (
     canonicalize_euler_zyx_batch_nb,
@@ -36,6 +35,11 @@ from wall_x.data.backends.lerobot.utils import (
     preprocesser_call,
     process_grounding_points,
     replace_action_token,
+)
+from wall_x.model.qact.qwen25_processor import (
+    load_action_tokenizer,
+    load_processor,
+    trust_action_tokenizer_code,
 )
 
 T_co = TypeVar("T_co", covariant=True)
@@ -269,9 +273,7 @@ class PreprocessedDataset(Dataset[T_co]):
             if k not in RELATIVE_SKIP_KEYS
         )
         action_active = sum(
-            int(d)
-            for k, d in self._dof_config.items()
-            if k not in RELATIVE_SKIP_KEYS
+            int(d) for k, d in self._dof_config.items() if k not in RELATIVE_SKIP_KEYS
         )
         if state_active and agent_pos.shape[-1] > state_active:
             agent_pos = agent_pos[..., :state_active]
@@ -441,28 +443,26 @@ class DataCollator:
 
     def load_processor(self):
         processor_path = self.config["processor_path"]
-        action_tokenizer_path = self.config.get("action_tokenizer_path", None)
+        self.train_action_tokenizer = None
+        processor_key = processor_path
+        if self.use_fast_tokenizer:
+            path = self.config["action_tokenizer_path"]
+            # Do not reuse a custom tokenizer or its vocabulary after opt-out.
+            key = (path, trust_action_tokenizer_code())
+            if key not in self._action_tokenizer_cache:
+                self._action_tokenizer_cache[key] = load_action_tokenizer(path)
+            self.train_action_tokenizer = self._action_tokenizer_cache[key]
+            processor_key = (processor_path, key)
 
-        if (
-            self.use_fast_tokenizer
-            and action_tokenizer_path not in self._action_tokenizer_cache
-        ):
-            self._action_tokenizer_cache[action_tokenizer_path] = (
-                AutoProcessor.from_pretrained(
-                    action_tokenizer_path, trust_remote_code=True
-                )
-            )
-
-        # Use cached processors if available
-        if processor_path not in self._processor_cache:
-            processor = AutoProcessor.from_pretrained(processor_path, use_fast=True)
+        if processor_key not in self._processor_cache:
+            processor = load_processor(processor_path)
             if self.config.get("padding_side", "left") == "left":
                 processor.tokenizer.padding_side = "left"
 
             new_tokens = ["<|propri|>", "<|action|>"]
             processor.tokenizer.add_tokens(new_tokens)
             if self.use_fast_tokenizer and self.config.get("model_type") == "qwen2_5":
-                action_tokenizer = self._action_tokenizer_cache[action_tokenizer_path]
+                action_tokenizer = self.train_action_tokenizer
                 new_tokens = [
                     f"<|action_token_{i}|>" for i in range(action_tokenizer.vocab_size)
                 ]
@@ -474,16 +474,9 @@ class DataCollator:
                     action_tokenizer.vocab_size
                 )
 
-            self._processor_cache[processor_path] = processor
+            self._processor_cache[processor_key] = processor
 
-        self.processor = self._processor_cache[processor_path]
-
-        if not self.use_fast_tokenizer:
-            self.train_action_tokenizer = None
-        else:
-            self.train_action_tokenizer = self._action_tokenizer_cache[
-                action_tokenizer_path
-            ]
+        self.processor = self._processor_cache[processor_key]
 
     @classmethod
     def _normalize(cls, action, min_stat, delta):

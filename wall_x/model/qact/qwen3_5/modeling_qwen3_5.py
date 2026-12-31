@@ -1,5 +1,4 @@
-# Derived from the Qwen/Hugging Face implementation and modified for Wall-X.
-# VLA changes are maintained locally; no modular-code regeneration runs here.
+# Wall-X adaptation of the Qwen3.5 implementation for WALL-OSS-1.0.
 # Copyright 2025 The Qwen Team and The HuggingFace Inc. team. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -370,8 +369,6 @@ class Qwen3_5RMSNormGated(nn.Module):
                 variance + self.variance_epsilon
             )
             return (self.weight * hidden_states.to(input_dtype)).to(input_dtype)
-        # Fused RMSNorm(input) * weight * silu(gate): compiled CUDA extension gated_rmsnorm with
-        # PyTorch fallback. Numerically matches the previous norm-then-gate path.
         return gated_rmsnorm_op(hidden_states, gate, self.weight, self.variance_epsilon)
 
 
@@ -380,8 +377,7 @@ def apply_mask_to_padding_states(hidden_states, attention_mask):
     Tunes out the hidden states for padding tokens, see https://github.com/state-spaces/mamba/issues/66
     """
     # NOTE: attention mask is a 2D boolean tensor
-    # Apply the mask even at batch size one. The upstream shape[0] > 1
-    # optimization would let action tokens contaminate the GatedDeltaNet state.
+    # Apply the mask even for batch size one to keep action tokens out of GatedDeltaNet state.
     if attention_mask is not None and attention_mask.shape[1] > 1:
         dtype = hidden_states.dtype
         hidden_states = (hidden_states * attention_mask[:, :, None]).to(dtype)
@@ -613,15 +609,7 @@ class Qwen3_5GatedDeltaNet(nn.Module):
         A = torch.empty(self.num_v_heads).uniform_(0, 16).clamp_(min=1e-4)
         self.A_log = nn.Parameter(torch.log(A))
 
-        # Prefer the compiled CUDA extension fused gated RMSNorm (Qwen3_5RMSNormGated routes
-        # through the gated_rmsnorm op → compiled CUDA extension, PyTorch fallback). Only use
-        # fla's FusedRMSNormGated when explicitly requested and available.
-        # Capability chain: compiled CUDA extension gated_rmsnorm when the loaded build
-        # provides it; otherwise fla's fused kernel when installed; otherwise
-        # the wrapper's PyTorch fallback. No switches — availability decides.
-        _use_fla_gated = (
-            FusedRMSNormGated is not None and not gated_rmsnorm_op.has_cuda_kernel()
-        )
+        _use_fla_gated = FusedRMSNormGated is not None
         self.norm = (
             FusedRMSNormGated(
                 self.head_v_dim,
@@ -848,8 +836,7 @@ def apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=1):
     # Even rotary_dim: fused rope.full does the rotary prefix AND writes the
     # pass-through part in one kernel, so we pass the FULL q/k (no slice) and
     # drop the Python-side torch.cat([rotated, pass_through]).
-    # Qwen3.5 cos/sin are duplicated as [freqs, freqs]; compiled CUDA extension expects the
-    # compact half-dim and re-duplicates internally.
+    # The operator expects only the first half of the duplicated frequencies.
     cos_half = cos[..., : rotary_dim // 2].float().contiguous()
     sin_half = sin[..., : rotary_dim // 2].float().contiguous()
     if unsqueeze_dim == 1:
@@ -928,6 +915,7 @@ class Qwen3_5Attention(nn.Module):
         self.deterministic = getattr(config, "attn_deterministic", False)
         # Fused QKV(+gate) projection: one GEMM producing [q|gate | k | v]
         # instead of three. Split back in forward. q carries an extra per-head
+        # gate (hence head_dim * 2).
         self._q_gate_dim = config.num_attention_heads * self.head_dim * 2
         self._kv_dim = config.num_key_value_heads * self.head_dim
         self.qkv_proj = nn.Linear(
@@ -1048,7 +1036,6 @@ def _fuse_split_weights_for_load(state_dict, prefix, fused_key, src_keys, dim=0)
     Lets fused-linear modules load old checkpoints that still store the
     projections separately (e.g. gate_proj/up_proj -> gate_up_proj). No-op when
     the checkpoint already has the fused key or is missing the split keys.
-    See docs qwen35_mfu_reimpl_notes (Fused linear).
     """
     fk = prefix + fused_key
     src_full = [prefix + s for s in src_keys]
@@ -1368,11 +1355,7 @@ class Qwen3_5PreTrainedModel(AttentionsSelectorMixin, PreTrainedModel):
             init.ones_(module.dt_bias)
             init.copy_(
                 module.A_log,
-                # uniform_ can return exactly 0 (1/256 odds in bf16); log(0) = -inf.
-                torch.empty_like(module.A_log, dtype=torch.float32)
-                .uniform_(0, 16)
-                .clamp_(min=1e-4)
-                .log_(),
+                torch.empty_like(module.A_log).uniform_(0, 16).clamp_(min=1e-4).log_(),
             )
         # We initialize with 0s to be 1 centered as the RMSNorm here does (1 + weight)
         elif isinstance(module, Qwen3_5RMSNorm):
@@ -1623,7 +1606,32 @@ class Qwen3_5VisionBlock(GradientCheckpointingLayer):
         return hidden_states
 
 
-class Qwen3_5VisionModel(Qwen3_5PreTrainedModel):
+class VisionPositionMixin:
+    """Shared spatial embeddings for the standard and temporal vision encoders."""
+
+    def rot_pos_emb(
+        self, grid_thw: torch.Tensor, total_output_tokens: int | None = None
+    ) -> torch.Tensor:
+        return rot_pos_emb_op(
+            self.rotary_pos_emb.inv_freq,
+            grid_thw,
+            self.spatial_merge_size,
+            total_output_tokens=total_output_tokens,
+        )
+
+    def fast_pos_embed_interpolate(
+        self, grid_thw: torch.Tensor, total_output_tokens: int | None = None
+    ) -> torch.Tensor:
+        return pos_embed_interp_op(
+            grid_thw,
+            self.pos_embed.weight,
+            self.num_grid_per_side,
+            self.config.spatial_merge_size,
+            total_output_tokens=total_output_tokens,
+        )
+
+
+class Qwen3_5VisionModel(VisionPositionMixin, Qwen3_5PreTrainedModel):
     config: Qwen3_5VisionConfig
     input_modalities = ("image", "video")
     _no_split_modules = ["Qwen3_5VisionBlock"]
@@ -1670,151 +1678,6 @@ class Qwen3_5VisionModel(Qwen3_5PreTrainedModel):
 
         self.post_init()
 
-    def rot_pos_emb(
-        self, grid_thw: torch.Tensor, total_output_tokens: int | None = None
-    ) -> torch.Tensor:
-        return rot_pos_emb_op(
-            self.rotary_pos_emb.inv_freq,
-            grid_thw,
-            self.spatial_merge_size,
-            total_output_tokens=total_output_tokens,
-        )
-
-    def _rot_pos_emb_fallback(self, grid_thw: torch.Tensor) -> torch.Tensor:
-        merge_size = self.spatial_merge_size
-        grid_thw_list = grid_thw.tolist()
-
-        max_hw = max(max(h, w) for _, h, w in grid_thw_list)
-        freq_table = self.rotary_pos_emb(max_hw)  # (max_hw, dim // 2)
-        device = freq_table.device
-
-        total_tokens = sum(t * h * w for t, h, w in grid_thw_list)
-        pos_ids = torch.empty((total_tokens, 2), dtype=torch.long, device=device)
-
-        offset = 0
-        for num_frames, height, width in grid_thw_list:
-            merged_h, merged_w = height // merge_size, width // merge_size
-
-            block_rows = torch.arange(merged_h, device=device)  # block row indices
-            block_cols = torch.arange(merged_w, device=device)  # block col indices
-            intra_row = torch.arange(
-                merge_size, device=device
-            )  # intra-block row offsets
-            intra_col = torch.arange(
-                merge_size, device=device
-            )  # intra-block col offsets
-
-            # Compute full-resolution positions
-            row_idx = (
-                block_rows[:, None, None, None] * merge_size
-                + intra_row[None, None, :, None]
-            )
-            col_idx = (
-                block_cols[None, :, None, None] * merge_size
-                + intra_col[None, None, None, :]
-            )
-
-            row_idx = row_idx.expand(
-                merged_h, merged_w, merge_size, merge_size
-            ).reshape(-1)
-            col_idx = col_idx.expand(
-                merged_h, merged_w, merge_size, merge_size
-            ).reshape(-1)
-
-            coords = torch.stack((row_idx, col_idx), dim=-1)
-
-            if num_frames > 1:
-                coords = coords.repeat(num_frames, 1)
-
-            num_tokens = coords.shape[0]
-            pos_ids[offset : offset + num_tokens] = coords
-            offset += num_tokens
-
-        embeddings = freq_table[pos_ids]  # lookup rotary embeddings
-        embeddings = embeddings.flatten(1)
-        return embeddings
-
-    def fast_pos_embed_interpolate(
-        self, grid_thw: torch.Tensor, total_output_tokens: int | None = None
-    ) -> torch.Tensor:
-        return pos_embed_interp_op(
-            grid_thw,
-            self.pos_embed.weight,
-            self.num_grid_per_side,
-            self.config.spatial_merge_size,
-            total_output_tokens=total_output_tokens,
-        )
-
-    def _fast_pos_embed_interpolate_fallback(self, grid_thw):
-        pos_embed_weight = self.pos_embed.weight
-        grid_thw_list = grid_thw.tolist()
-        grid_ts = [row[0] for row in grid_thw_list]
-        grid_hs = [row[1] for row in grid_thw_list]
-        grid_ws = [row[2] for row in grid_thw_list]
-        device = pos_embed_weight.device
-
-        idx_list = [[] for _ in range(4)]
-        weight_list = [[] for _ in range(4)]
-
-        for t, h, w in grid_thw_list:
-            h_idxs = torch.linspace(0, self.num_grid_per_side - 1, h)
-            w_idxs = torch.linspace(0, self.num_grid_per_side - 1, w)
-
-            h_idxs_floor = h_idxs.int()
-            w_idxs_floor = w_idxs.int()
-            h_idxs_ceil = (h_idxs.int() + 1).clip(max=self.num_grid_per_side - 1)
-            w_idxs_ceil = (w_idxs.int() + 1).clip(max=self.num_grid_per_side - 1)
-
-            dh = h_idxs - h_idxs_floor
-            dw = w_idxs - w_idxs_floor
-
-            base_h = h_idxs_floor * self.num_grid_per_side
-            base_h_ceil = h_idxs_ceil * self.num_grid_per_side
-
-            indices = [
-                (base_h[None].T + w_idxs_floor[None]).flatten(),
-                (base_h[None].T + w_idxs_ceil[None]).flatten(),
-                (base_h_ceil[None].T + w_idxs_floor[None]).flatten(),
-                (base_h_ceil[None].T + w_idxs_ceil[None]).flatten(),
-            ]
-
-            weights = [
-                ((1 - dh)[None].T * (1 - dw)[None]).flatten(),
-                ((1 - dh)[None].T * dw[None]).flatten(),
-                (dh[None].T * (1 - dw)[None]).flatten(),
-                (dh[None].T * dw[None]).flatten(),
-            ]
-
-            for i in range(4):
-                idx_list[i].extend(indices[i].tolist())
-                weight_list[i].extend(weights[i].tolist())
-
-        idx_tensor = torch.tensor(idx_list, dtype=torch.long, device=device)
-        weight_tensor = torch.tensor(
-            weight_list, dtype=pos_embed_weight.dtype, device=device
-        )
-        pos_embeds = pos_embed_weight[idx_tensor] * weight_tensor[:, :, None]
-        patch_pos_embeds = pos_embeds[0] + pos_embeds[1] + pos_embeds[2] + pos_embeds[3]
-
-        patch_pos_embeds = patch_pos_embeds.split(
-            [h * w for h, w in zip(grid_hs, grid_ws)]
-        )
-
-        patch_pos_embeds_permute = []
-        merge_size = self.config.spatial_merge_size
-        for pos_embed, t, h, w in zip(patch_pos_embeds, grid_ts, grid_hs, grid_ws):
-            pos_embed = pos_embed.repeat(t, 1)
-            pos_embed = (
-                pos_embed.view(
-                    t, h // merge_size, merge_size, w // merge_size, merge_size, -1
-                )
-                .permute(0, 1, 3, 2, 4, 5)
-                .flatten(0, 4)
-            )
-            patch_pos_embeds_permute.append(pos_embed)
-        patch_pos_embeds = torch.cat(patch_pos_embeds_permute)
-        return patch_pos_embeds
-
     @merge_with_config_defaults
     @capture_outputs
     def forward(
@@ -1836,7 +1699,12 @@ class Qwen3_5VisionModel(Qwen3_5PreTrainedModel):
         pos_embeds = self.fast_pos_embed_interpolate(
             grid_thw, total_output_tokens=total_output_tokens
         )
+        # FP32 position interpolation can promote the first block input.
+        # Match the FSDP compute dtype before checkpoint captures it for backward.
+        compute_dtype = hidden_states.dtype
         hidden_states = hidden_states + pos_embeds
+        if self.training:
+            hidden_states = hidden_states.to(compute_dtype)
 
         rotary_pos_emb = self.rot_pos_emb(
             grid_thw, total_output_tokens=total_output_tokens
@@ -2058,13 +1926,11 @@ class Qwen3_5Model(Qwen3_5PreTrainedModel):
     def __init__(self, config, use_selective_recompute: bool = False):
         r"""
         use_selective_recompute (`bool`, *optional*, defaults to `False`):
-            Enable selective activation recomputation in the vision and text modules.
+            Enable selective activation recomputation in the vision encoder.
         """
         super().__init__(config)
         if config.vision_config.model_type == "qwen3_5_dino_vision":
-            raise ValueError(
-                "DINO vision checkpoints are not supported by this Qwen3.5 release"
-            )
+            raise ValueError("WALL-OSS-1.0 requires standard Qwen3.5 vision")
         else:
             self.visual = Qwen3_5VisionModel._from_config(
                 config.vision_config,
@@ -2411,30 +2277,64 @@ class Qwen3_5Model(Qwen3_5PreTrainedModel):
                 spatial_merge_size=self.config.vision_config.spatial_merge_size,
             )
             self.rope_deltas = rope_deltas
-        # Use pre-calculated rope-deltas to infer correct 3D position ids
-        elif self.rope_deltas is not None:
-            batch_size, seq_length, _ = inputs_embeds.shape
+        elif (
+            past_key_values_length == 0
+            and image_grid_thw is None
+            and video_grid_thw is None
+        ):
+            # Fresh all-text forward: clear any prior batch's rope_deltas and
+            # build clean (3, B, S) text position_ids with zero delta.
+            self.rope_deltas = None
+            if inputs_embeds is not None:
+                batch_size, seq_length = inputs_embeds.shape[:2]
+                target_device = inputs_embeds.device
+            elif input_ids is not None:
+                batch_size, seq_length = input_ids.shape[:2]
+                target_device = input_ids.device
+            else:
+                return None
             if attention_mask is not None:
                 position_ids = attention_mask.long().cumsum(-1) - 1
                 position_ids = position_ids.masked_fill(attention_mask == 0, 0)
                 position_ids = (
                     position_ids.view(1, batch_size, -1)
                     .repeat(3, 1, 1)
-                    .to(inputs_embeds.device)
+                    .to(target_device)
                 )
             else:
                 position_ids = torch.arange(
-                    past_key_values_length, past_key_values_length + seq_length
+                    0, seq_length, device=target_device, dtype=torch.long
                 )
+                position_ids = position_ids.view(1, 1, -1).expand(3, batch_size, -1)
+        # Use pre-calculated rope-deltas to infer correct 3D position ids
+        elif past_key_values_length > 0 and self.rope_deltas is not None:
+            if inputs_embeds is not None:
+                batch_size, seq_length = inputs_embeds.shape[:2]
+                target_device = inputs_embeds.device
+            elif input_ids is not None:
+                batch_size, seq_length = input_ids.shape[:2]
+                target_device = input_ids.device
+            else:
+                return None
+            if attention_mask is not None:
+                position_ids = attention_mask.long().cumsum(-1) - 1
+                position_ids = position_ids.masked_fill(attention_mask == 0, 0)
                 position_ids = (
-                    position_ids.view(1, 1, -1)
-                    .expand(3, batch_size, -1)
-                    .to(inputs_embeds.device)
+                    position_ids.view(1, batch_size, -1)
+                    .repeat(3, 1, 1)
+                    .to(target_device)
                 )
+            else:
+                position_ids = torch.arange(
+                    past_key_values_length,
+                    past_key_values_length + seq_length,
+                    device=target_device,
+                )
+                position_ids = position_ids.view(1, 1, -1).expand(3, batch_size, -1)
             delta = self.rope_deltas.repeat_interleave(
                 batch_size // self.rope_deltas.shape[0], dim=0
             )
-            position_ids = position_ids + delta.to(device=inputs_embeds.device)
+            position_ids = position_ids + delta.to(device=target_device)
         else:
             # Can't build correct 3D positions. Let the model infer it from `cache_position`
             position_ids = None
@@ -2458,8 +2358,8 @@ class Qwen3_5Model(Qwen3_5PreTrainedModel):
         **kwargs: Unpack[TransformersKwargs],
     ) -> tuple | Qwen3_5ModelOutputWithPast:
         r"""
-        mm_token_type_ids (`torch.IntTensor` of shape `(batch_size, sequence_length)`, *optional*):
-            Modality IDs for each input token: text (0), image (1), or video (2).
+        mm_token_type_ids (`torch.IntTensor`, *optional*):
+            Modality identifiers for text and visual tokens.
         image_grid_thw (`torch.LongTensor` of shape `(num_images, 3)`, *optional*):
             The temporal, height and width of feature shape of each image in LLM.
         video_grid_thw (`torch.LongTensor` of shape `(num_videos, 3)`, *optional*):
@@ -2879,9 +2779,25 @@ class Qwen3_5ForConditionalGeneration(Qwen3_5PreTrainedModel, GenerationMixin):
             torch.int,
             torch.long,
         ]
+        _mm_tt_ids = model_kwargs.get("mm_token_type_ids")
+        if (
+            _mm_tt_ids is None
+            and is_input_ids
+            and (
+                model_kwargs.get("image_grid_thw") is not None
+                or model_kwargs.get("video_grid_thw") is not None
+            )
+        ):
+            _mm_tt_ids = torch.zeros_like(inputs_tensor, dtype=torch.int32)
+            _img_tid = getattr(self.config, "image_token_id", None)
+            if _img_tid is not None:
+                _mm_tt_ids = _mm_tt_ids.masked_fill(inputs_tensor == _img_tid, 1)
+            _vid_tid = getattr(self.config, "video_token_id", None)
+            if _vid_tid is not None:
+                _mm_tt_ids = _mm_tt_ids.masked_fill(inputs_tensor == _vid_tid, 2)
         if (
             is_input_ids
-            and model_kwargs.get("mm_token_type_ids") is not None
+            and _mm_tt_ids is not None
             and (
                 model_kwargs.get("image_grid_thw") is not None
                 or model_kwargs.get("video_grid_thw") is not None
@@ -2890,7 +2806,7 @@ class Qwen3_5ForConditionalGeneration(Qwen3_5PreTrainedModel, GenerationMixin):
             model_kwargs = {k: v for k, v in model_kwargs.items() if k != "input_ids"}
             vision_positions, rope_deltas = qwen35_get_rope_index_op(
                 inputs_tensor,
-                model_kwargs["mm_token_type_ids"],
+                _mm_tt_ids,
                 image_grid_thw=model_kwargs.get("image_grid_thw"),
                 video_grid_thw=model_kwargs.get("video_grid_thw"),
                 attention_mask=model_kwargs.get("attention_mask"),

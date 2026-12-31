@@ -2,7 +2,11 @@ from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
-from flash_attn import flash_attn_func
+
+try:
+    from flash_attn import flash_attn_func
+except ImportError:
+    flash_attn_func = None
 from transformers.cache_utils import Cache
 from transformers.modeling_flash_attention_utils import (
     is_flash_attn_greater_or_equal_2_10,
@@ -439,14 +443,24 @@ class JointQwen2VLAttention(nn.Module):
         self, query_states, key_states, cos, sin, unsqueeze_dim=1
     ):
         del unsqueeze_dim
-        query_states, key_states = m_rope(
+        # The stock embedding duplicates frequencies, while optimized
+        # producers may already supply the half-width CUDA layout.
+        sections = self.rope_scaling["mrope_section"]
+        width = sum(sections)
+        if (
+            cos.shape != sin.shape
+            or cos.size(-1) not in (width, 2 * width)
+            or query_states.size(-1) != 2 * width
+            or key_states.size(-1) != 2 * width
+        ):
+            raise ValueError("Incompatible Qwen2.5 MRoPE sections and head dimensions")
+        return m_rope(
             query_states.contiguous(),
             key_states.contiguous(),
-            cos[..., : (cos.size(3) // 2)].contiguous().float(),
-            sin[..., : (sin.size(3) // 2)].contiguous().float(),
-            self.rope_scaling["mrope_section"],
+            cos[..., :width].contiguous().float(),
+            sin[..., :width].contiguous().float(),
+            sections,
         )
-        return query_states, key_states
 
     def _generate_output(self, attn_output, masks):
         output = torch.zeros(
@@ -565,6 +579,10 @@ class JointQwen2VLFlashAttention(JointQwen2VLAttention):
         orig_shape: Optional[Tuple[int]] = None,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Optional[Tuple[torch.Tensor]]]:
 
+        if flash_attn_func is None:
+            raise ImportError(
+                "Flash attention requires the optional flash-attn package"
+            )
         if token_types is None:
             raise ValueError("token_types must not be empty")
         # This check will lead to cudastreamsync.

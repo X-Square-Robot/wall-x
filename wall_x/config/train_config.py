@@ -45,6 +45,24 @@ class TrainConfig:
     def propri_dim(self) -> int:
         return sum(self.task.agent_pos_config.values())
 
+    def build_processor_dict(self) -> Dict[str, Any]:
+        """Use the same state representation for LeRobot, the model and serving."""
+        flat = dataclasses.asdict(self.model)
+        data = self.build_data_loader_dict()["data"]
+        data["use_state_string_representation"] = (
+            self.task.use_state_string_representation
+        )
+        flat.update(
+            model_type=self.model_type,
+            data=data,
+            dof_config=self.task.dof_config,
+            agent_pos_config=self.task.agent_pos_config,
+            batch_size_per_gpu=self.hyperparams.batch_size_per_gpu,
+        )
+        if self.task.ar_dof_config is not None:
+            flat["ar_dof_config"] = self.task.ar_dof_config
+        return flat
+
     def build_data_loader_dict(self) -> Dict[str, Any]:
         """Build the raw dict consumed by backend-specific compatibility paths.
 

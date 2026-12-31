@@ -1,0 +1,33 @@
+# One node, eight A800 GPUs. Override the three paths before launching.
+checkpoint_path: /path/to/wall-oss-1.0
+output_dir: /path/to/runs/libero-panda
+dataset:
+  embodiment: libero_panda
+  fps: 20
+  root: /path/to/lerobot-libero
+  cameras:
+    front: observation.images.image
+    right_wrist: observation.images.image2
+seed: 42
+train_fraction: 0.95
+sampling:
+  horizons: [32]
+  hist_lens: [0]
+  rtc_prob: 0.0
+num_training_steps: 20000
+warmup_steps: 400
+learning_rate: 1.0e-5
+weight_decay: 1.0e-8
+max_grad_norm: 1.0
+micro_batch_size: 4
+gradient_accumulation_steps: 1
+gradient_checkpointing: true
+foreach: true
+dataloader:
+  num_workers: 4
+  persistent_workers: true
+  prefetch_factor: 2
+  pin_memory: true
+save_interval: 2000
+eval_interval: 500
+eval_samples_per_rank: 4

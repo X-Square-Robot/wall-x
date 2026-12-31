@@ -19,7 +19,8 @@ def resolve_normalizer_dataset_names(
 ):
     """Validate dataset names before indexing a normalizer ParameterDict.
 
-    The normalizer key is data-dependent. Callers should pass the
+    The normalizer key is data-dependent (for example RobotWin stats use
+    ``robotwin_*`` keys, not always ``x2_normal``). Callers should pass the
     dataset names carried by the batch/model inputs, matching the qact/VLA
     path. This helper intentionally only validates presence, batch-size
     alignment, and key membership; it does not remap unknown names or fall
@@ -78,7 +79,7 @@ def _normalizer_width(normalizer, dataset_names):
         return None
     if any(name not in normalizer.delta for name in names):
         return None
-    widths = [int(normalizer.delta[name].shape[0]) for name in names]
+    widths = [int(normalizer.delta[name].shape[-1]) for name in names]
     if not widths or len(set(widths)) != 1:
         return None
     return widths[0]
@@ -146,6 +147,19 @@ class Normalizer(nn.Module):
         instance.delta_key = "delta"
 
         ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        if "_normalizer_metadata" in ckpt:
+            from wall_x.inference.dual_head._dataset.common.torch_normalizer import (
+                TorchActionNormalizer,
+            )
+
+            return TorchActionNormalizer.from_state_dict(ckpt)
+        if any(
+            k == "asinh_k" or k.startswith(("method.", "center.", "scale."))
+            for k in ckpt
+        ):
+            raise ValueError(
+                "Unversioned asinh checkpoint: re-export with dataset normalizer metadata"
+            )
 
         for key, value in ckpt.items():
             # parse key: "min.robot_name" -> prefix="min", name="robot_name"
@@ -192,9 +206,7 @@ class Normalizer(nn.Module):
         """Build a Normalizer directly from precomputed per-dataset min/delta.
 
         ``min_by_key`` / ``delta_by_key`` are ``{dataset_name: 1-D array/tensor}``
-        with matching keys. Used by :func:`create_normalizers_from_v2_stats` so
-        the model-side normalizer carries the exact statistics the
-        internal_dataset_backend_v2 pipeline used.
+        with matching keys (also accepting per-step [T,D] tensors).
         """
         instance = cls.__new__(cls)
         nn.Module.__init__(instance)
@@ -320,9 +332,12 @@ class Normalizer(nn.Module):
         for x, dataset_name in zip(xs, dataset_names):
             # if dataset_name == "ex_normal":
             # dataset_name = "x2_normal"
-            delta = self.delta[dataset_name]
-            delta = torch.where(delta == 0, torch.ones_like(delta), delta)
-            x = (x - self.min[dataset_name]) / delta
+            stats = self.min[dataset_name]
+            if stats.ndim == 2 and (x.ndim < 2 or x.shape[-2] != stats.shape[0]):
+                raise ValueError(
+                    f"Per-step normalizer requires T={stats.shape[0]}, got {tuple(x.shape)}"
+                )
+            x = (x - self.min[dataset_name]) / (self.delta[dataset_name])
             x = x * 2 - 1
             x = torch.clamp(x, -1, 1)
             new_xs.append(x)
@@ -334,11 +349,21 @@ class Normalizer(nn.Module):
         dataset_names = [name for name in dataset_names if name != "x2_multimodal"]
         dof_mask = dof_mask if dof_mask is not None else [None] * len(xs)
         for x, dataset_name, mask in zip(xs, dataset_names, dof_mask):
+            stats = self.min[dataset_name]
+            if stats.ndim == 2 and (x.ndim < 2 or x.shape[-2] != stats.shape[0]):
+                raise ValueError(
+                    f"Per-step normalizer requires T={stats.shape[0]}, got {tuple(x.shape)}"
+                )
             x = (x + 1) / 2
             if mask is not None:
-                mask = mask[0].bool()
-                action_space_delta = self.delta[dataset_name][mask]
-                action_space_min = self.min[dataset_name][mask]
+                mask = mask.bool()
+                if mask.ndim > 1:
+                    rows = mask.reshape(-1, mask.shape[-1])
+                    if not torch.equal(rows, rows[:1].expand_as(rows)):
+                        raise ValueError("DOF selection must be identical across time")
+                    mask = rows[0]
+                action_space_delta = self.delta[dataset_name][..., mask]
+                action_space_min = self.min[dataset_name][..., mask]
             else:
                 action_space_delta = self.delta[dataset_name]
                 action_space_min = self.min[dataset_name]
@@ -442,8 +467,6 @@ def create_normalizers(config, action_statistic_dof=None):
 
 
 NORM_KEY_SEP = "/"
-V2_DEFAULT_MIN_KEY = "q001"
-V2_DEFAULT_DELTA_KEY = "delta_001"
 
 
 def make_norm_key(dataset_type, end_effector_type=None):
@@ -456,86 +479,3 @@ def make_norm_key(dataset_type, end_effector_type=None):
     if end_effector_type is None or end_effector_type == "":
         return dataset_type
     return f"{dataset_type}{NORM_KEY_SEP}{end_effector_type}"
-
-
-def _list_v2_end_effector_types(ds_stats, min_key, delta_key):
-    """List normalizer scopes under one dataset.
-
-    Supported layout:
-
-        stats[dataset_type][action_key] = stat_dict
-        stats[dataset_type][end_effector_type][action_key] = stat_dict
-
-    The flat / legacy scope is represented by None.
-
-    Example:
-        {
-            "follow_right_ee_cartesian_pos": {...},  # flat
-            "gripper-G": {
-                "follow_right_gripper": {...},
-            },
-            "gripper-H": {
-                "follow_right_gripper": {...},
-            },
-        }
-
-    Returns:
-        [None, "gripper-G", "gripper-H"]
-    """
-
-    if not isinstance(ds_stats, dict) or not ds_stats:
-        return [None]
-
-    def _is_stat_leaf(value):
-        if not isinstance(value, dict):
-            return False
-
-        return (
-            min_key in value or delta_key in value or "min" in value or "q001" in value
-        )
-
-    scopes = []
-
-    for key, value in ds_stats.items():
-        # ---------------------------------------------------------
-        # Flat / legacy:
-        #
-        # ds_stats[action_key] = stat_dict
-        # ---------------------------------------------------------
-        if _is_stat_leaf(value):
-            if None not in scopes:
-                scopes.append(None)
-            continue
-
-        # ---------------------------------------------------------
-        # End-effector-specific:
-        #
-        # ds_stats[ee_type][action_key] = stat_dict
-        # ---------------------------------------------------------
-        if isinstance(value, dict):
-            scopes.append(key)
-            continue
-
-        raise ValueError(
-            f"Invalid normalizer entry for key={key!r}: "
-            f"expected stat dict or end-effector dict, "
-            f"got {type(value).__name__}"
-        )
-
-    return scopes or [None]
-
-
-def normalizer_is_identity(normalizer):
-    """True if every dataset entry is the identity transform (min==0, delta==1)."""
-    min_dict = getattr(normalizer, "min", None)
-    delta_dict = getattr(normalizer, "delta", None)
-    if not min_dict or not delta_dict:
-        return False
-    for k in min_dict.keys():
-        if not torch.allclose(min_dict[k], torch.zeros_like(min_dict[k])):
-            return False
-        if k in delta_dict and not torch.allclose(
-            delta_dict[k], torch.ones_like(delta_dict[k])
-        ):
-            return False
-    return True

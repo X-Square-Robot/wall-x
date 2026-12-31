@@ -1,0 +1,310 @@
+"""Physical Dynamics row embeddings and output heads for the S and R fields.
+
+Both fields share rotary positions and use independent time conditioning.
+The load hook maps legacy parameter names to the current module names.
+"""
+
+from __future__ import annotations
+
+from contextlib import nullcontext
+from typing import Any
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from wall_x.model.physical_dynamics.config import (
+    PhysicalDynamicsConfig,
+    resolve_physical_dynamics_config,
+)
+
+DEFAULT_FIELD_DIM = 26
+ROLE_ABSENT = 0
+ROLE_KNOWN = 1
+ROLE_GEN = 2
+N_ROLES = 3
+N_TASKS = 4
+N_KINDS = 4
+N_CTRL = 3
+N_FIELDS = 2
+G_DIM = 39
+KIND_G = 0
+PD_PARAM_NAMES: tuple[str, ...] = (
+    "pd_w1_R",
+    "pd_out_R",
+    "pd_role",
+    "pd_task",
+    "pd_offset",
+    "pd_kind",
+    "pd_g",
+    "pd_ctrl",
+    "pd_field",
+)
+PD_TABLE_NAMES: tuple[str, ...] = (
+    "pd_role",
+    "pd_task",
+    "pd_offset",
+    "pd_kind",
+    "pd_ctrl",
+    "pd_field",
+)
+LEGACY_CB_TO_PD_MAP: dict[str, str] = {
+    f"cb_{name[3:]}": name for name in PD_PARAM_NAMES
+}
+LEGACY_OBSOLETE_CB_MODULES: tuple[str, ...] = (
+    "cb_time_delta",
+    "cb_gate_in_R",
+    "cb_gate_out_R",
+)
+
+
+def _install_ap_load_pre_hook(ap: nn.Module) -> None:
+    if getattr(ap, "_pd_load_pre_hook_registered", False):
+        return
+
+    def _pre_hook(
+        state_dict: dict[str, Any],
+        prefix: str,
+        _local_metadata: dict[str, Any],
+        _strict: bool,
+        _missing_keys: list[str],
+        _unexpected_keys: list[str],
+        _error_msgs: list[str],
+    ) -> None:
+        for key in list(state_dict.keys()):
+            if not key.startswith(prefix):
+                continue
+            rel = key[len(prefix) :]
+            if any((rel.startswith(f"{obs}.") for obs in LEGACY_OBSOLETE_CB_MODULES)):
+                state_dict.pop(key, None)
+                continue
+            for old_mod, new_mod in LEGACY_CB_TO_PD_MAP.items():
+                if rel.startswith(f"{old_mod}."):
+                    new_key = f"{prefix}{new_mod}.{rel[len(old_mod) + 1 :]}"
+                    val = state_dict.pop(key)
+                    if new_key not in state_dict:
+                        state_dict[new_key] = val
+                    break
+
+    ap._register_load_state_dict_pre_hook(_pre_hook)
+    ap._pd_load_pre_hook_registered = True
+
+
+def attach_physical_dynamics(
+    ap: nn.Module,
+    cfg: PhysicalDynamicsConfig | dict[str, Any] | None = None,
+    *,
+    l_max: int | None = None,
+    h_max: int | None = None,
+    field_dim: int | None = None,
+) -> nn.Module:
+    """Attach the 9 canonical ``pd_*`` modules onto an AdaRMS ``ActionProcessor``."""
+    pd_cfg = (
+        resolve_physical_dynamics_config(cfg)
+        if cfg is not None
+        else PhysicalDynamicsConfig(enabled=True)
+    )
+    L = int(pd_cfg.l_max if l_max is None else l_max)
+    H_max = int(pd_cfg.h_max if h_max is None else h_max)
+    D = int(pd_cfg.field_dim if field_dim is None else field_dim)
+    if not getattr(ap.config, "proj_with_mask", True):
+        raise ValueError(
+            "Physical Dynamics requires proj_with_mask=True (w1 expects [value ; mask])"
+        )
+    if not getattr(ap.config, "use_adarms", False):
+        raise ValueError(
+            "Physical Dynamics requires the AdaRMS action expert (use_adarms=True)"
+        )
+    if int(ap.action_dim) != D:
+        raise ValueError(
+            f"Physical Dynamics field_dim={D} must match action_processor.action_dim={ap.action_dim}"
+        )
+    H = int(ap.action_hidden_size)
+    ap.pd_l_max = L
+    ap.pd_h_max = H_max
+    ap.pd_field_dim = D
+    ap.pd_dual = True
+    ap.pd_r_input = "known"
+    ap.pd_r_init = "copy_s"
+    ap.pd_w1_R = nn.Linear(2 * D, H, bias=False)
+    ap.pd_out_R = nn.Linear(H, D, bias=False)
+    ap.pd_role = nn.Linear(2 * N_ROLES, H, bias=False)
+    ap.pd_task = nn.Embedding(N_TASKS, H)
+    ap.pd_offset = nn.Embedding(L + H_max + 1, H)
+    ap.pd_kind = nn.Embedding(N_KINDS, H)
+    ap.pd_compact_sr_tokens = pd_cfg.compact_sr_tokens
+    if not pd_cfg.drop_g_and_ctrl:
+        ap.pd_g = nn.Linear(2 * G_DIM, H, bias=False)
+        ap.pd_ctrl = nn.Embedding(N_CTRL, H)
+    ap.pd_field = nn.Embedding(N_FIELDS, H)
+    reset_physical_dynamics_parameters(ap)
+    _install_ap_load_pre_hook(ap)
+    return ap
+
+
+@torch.no_grad()
+def reset_physical_dynamics_parameters(ap: nn.Module) -> None:
+    """Zero-initialize all ``pd_*`` parameter weights."""
+    for name in PD_PARAM_NAMES:
+        mod = getattr(ap, name, None)
+        if mod is not None and hasattr(mod, "weight"):
+            mod.weight.zero_()
+
+
+def find_physical_dynamics_processor(model: nn.Module) -> nn.Module | None:
+    """Return the ``ActionProcessor`` carrying Physical Dynamics parameters, or ``None``."""
+    raw = model
+    while hasattr(raw, "module"):
+        raw = raw.module
+    for mod in raw.modules():
+        if hasattr(mod, "pd_field") and hasattr(mod, "pd_w1_R"):
+            return mod
+    return None
+
+
+def _autocast_fp32(device: torch.device):
+    if device.type == "cuda":
+        return torch.autocast("cuda", dtype=torch.float32)
+    return nullcontext()
+
+
+def _phi(ap: nn.Module, tau: torch.Tensor) -> torch.Tensor:
+    (B, R) = tau.shape
+    emb = ap.time_embed(tau.reshape(-1).float())
+    return emb.reshape(B, R, emb.shape[-1]).to(torch.float32)
+
+
+def _time_path(ap: nn.Module, phi: torch.Tensor) -> torch.Tensor:
+    t = phi.to(dtype=ap.time_mlp_in.weight.dtype)
+    t = ap.act_fn(ap.time_mlp_in(t))
+    return ap.act_fn(ap.time_mlp_out(t))
+
+
+def embed_rows(
+    ap: nn.Module,
+    z: torch.Tensor,
+    active: torch.Tensor,
+    tau: torch.Tensor,
+    role: torch.Tensor,
+    kind: torch.Tensor,
+    offset: torch.Tensor,
+    task: torch.Tensor,
+    G: torch.Tensor,
+    G_mask: torch.Tensor,
+    ctrl: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute dual-token Physical Dynamics embeddings and AdaRMS conditions ``[B, 2*R, H]``.
+
+    Every submodule on ``ap`` executes once per forward pass (even when ``B == 0``) so
+    FSDP2 / Pure-DMuon collectives remain strictly aligned across heterogeneous DP ranks.
+    """
+    with _autocast_fp32(z.device):
+        (B, R) = role.shape[:2]
+        wdt = ap.w1.weight.dtype
+        zS = torch.cat([z[:, :, 0], active[:, :, 0].to(z.dtype)], dim=-1).to(wdt)
+        zR = torch.cat([z[:, :, 1], active[:, :, 1].to(z.dtype)], dim=-1).to(
+            ap.pd_w1_R.weight.dtype
+        )
+        s_in = ap.w1(zS)
+        r_in = ap.pd_w1_R(zR)
+        r_in = r_in * (role[..., 1] == ROLE_KNOWN).unsqueeze(-1).to(r_in.dtype)
+        phi_flat = _phi(ap, tau.reshape(B, 2 * R).float())
+        phi = phi_flat.reshape(B, R, 2, phi_flat.shape[-1])
+        cond = _time_path(ap, phi)
+        oh = F.one_hot(role.long().clamp(0, N_ROLES - 1), N_ROLES)
+        zero = torch.zeros_like(oh[..., 0, :])
+        role_in = torch.stack(
+            [
+                torch.cat([oh[..., 0, :], zero], dim=-1),
+                torch.cat([zero, oh[..., 1, :]], dim=-1),
+            ],
+            dim=2,
+        )
+        e_role = ap.pd_role(role_in.to(ap.pd_role.weight.dtype))
+        off_idx = (offset.long() + int(ap.pd_l_max)).clamp(
+            0, ap.pd_offset.num_embeddings - 1
+        )
+        e_task = ap.pd_task(task.long())
+        e_kind = ap.pd_kind(kind.long())
+        common = e_task + ap.pd_offset(off_idx) + e_kind
+        field = ap.pd_field(
+            torch.arange(N_FIELDS, device=role.device).expand(B, R, N_FIELDS)
+        )
+        h = (
+            torch.stack([s_in, r_in.to(s_in.dtype)], dim=2)
+            + e_role
+            + common.unsqueeze(2)
+            + field
+        )
+        g_in = torch.cat([G, G_mask.to(G.dtype)], dim=-1).to(ap.pd_g.weight.dtype)
+        h_g = ap.pd_g(g_in)[:, None, :] + ap.pd_ctrl(ctrl.long()) + e_kind + e_task
+        h_S = torch.where((kind == KIND_G)[..., None], h_g, h[:, :, 0])
+        h = torch.stack([h_S, h[:, :, 1]], dim=2)
+    return (h.flatten(1, 2), cond.flatten(1, 2))
+
+
+def output_heads(
+    ap: nn.Module, h_rows: torch.Tensor, *, pd=None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Project dense or compact dual-token hidden states ``[B, T, >=H]`` to ``(x_S, x_R)`` each ``[B, R, D]`` fp32."""
+    with _autocast_fp32(h_rows.device):
+        x = h_rows[..., : ap.action_hidden_size].to(torch.float32)
+        if ap.pd_compact_sr_tokens:
+            # Both projections operate on the same compact stream. Scatter each
+            # field into physical rows so the Euler update stays in row space.
+            row = pd["pd_tok_row"].long().clamp_min(0)
+            field = pd["pd_tok_field"]
+            valid = pd["pd_tok_valid"]
+            outputs = []
+            for index, head in enumerate((ap.action_proj_back, ap.pd_out_R)):
+                projected = head(x.to(head.weight.dtype)).float()
+                mask = (valid & (field == index)).unsqueeze(-1)
+                dense = projected.new_zeros(
+                    (*pd["pd_role"].shape[:2], projected.size(-1))
+                )
+                outputs.append(
+                    dense.scatter_add(
+                        1, row.unsqueeze(-1).expand_as(projected), projected * mask
+                    )
+                )
+            return outputs[0], outputs[1]
+        x = x.reshape(*x.shape[:-2], x.shape[-2] // 2, 2, x.shape[-1])
+        (x_S_in, x_R_in) = (x[..., 0, :], x[..., 1, :])
+        out_S = ap.action_proj_back(x_S_in.to(ap.action_proj_back.weight.dtype)).float()
+        out_R = ap.pd_out_R(x_R_in.to(ap.pd_out_R.weight.dtype)).float()
+    return (out_S, out_R)
+
+
+def embed_compact(ap, pd, z, tau):
+    """Construct PD Clean tokens for active state and command slots only."""
+    with _autocast_fp32(z.device):
+        row = pd["pd_tok_row"].long().clamp_min(0)
+        field = pd["pd_tok_field"].long()
+        batch = torch.arange(z.shape[0], device=z.device)[:, None]
+        slots = batch, row, field
+        values = z[slots]
+        active = pd["pd_dim_valid"][slots]
+        role = pd["pd_role"][slots].long()
+        features = torch.cat((values, active.to(values.dtype)), dim=-1)
+        state = ap.w1(features.to(ap.w1.weight.dtype))
+        command = ap.pd_w1_R(features.to(ap.pd_w1_R.weight.dtype))
+        # Generated R receives time and role conditioning, not a known command.
+        command = command * (role == ROLE_KNOWN).unsqueeze(-1)
+        is_state = (field == 0).unsqueeze(-1)
+        values = torch.where(is_state, state, command.to(state.dtype))
+        cond = _time_path(ap, _phi(ap, tau[slots].float()))
+        one_hot = F.one_hot(role, N_ROLES)
+        zeros = torch.zeros_like(one_hot)
+        roles = torch.where(
+            is_state, torch.cat((one_hot, zeros), -1), torch.cat((zeros, one_hot), -1)
+        )
+        offset = pd["pd_offset"][batch, row].long() + ap.pd_l_max
+        hidden = (
+            values
+            + ap.pd_role(roles.to(ap.pd_role.weight.dtype))
+            + ap.pd_task(pd["pd_task"][batch, row].long())
+            + ap.pd_offset(offset)
+            + ap.pd_kind(pd["pd_kind"][batch, row].long())
+            + ap.pd_field(field)
+        )
+        return hidden * pd["pd_tok_valid"].unsqueeze(-1), cond

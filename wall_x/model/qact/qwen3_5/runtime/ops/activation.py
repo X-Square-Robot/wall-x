@@ -18,10 +18,6 @@ class SiluAndMulOp(OpsProxy):
     avoid writing into a view.
     """
 
-    @property
-    def _cuda_op_name(self):
-        return "silu_and_mul"
-
     def _pytorch_fallback(self, input1, input2=None, inplace=False):
         if input2 is None:
             if input1.size(-1) % 2 != 0:

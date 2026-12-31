@@ -7,8 +7,8 @@ data config required by preprocessing.
 
 from __future__ import annotations
 
-import os
 import logging
+import os
 
 import yaml
 
@@ -78,6 +78,9 @@ def resolve_state_bins(train_config: dict, default: int = 256) -> int:
     data = train_config.get("data") or {}
     if data.get("state_bins") is not None:
         return int(data["state_bins"])
+    raw = train_config.get("_raw_data") or {}
+    if raw.get("state_bins") is not None:
+        return int(raw["state_bins"])
     return default
 
 
@@ -127,8 +130,8 @@ def resolve_camera_label(cam_name: str, camera_name_mapping: dict | None = None)
     return mapping.get(cam_name, cam_name)
 
 
-def resolve_max_length(train_config: dict, default: int = 768) -> int:
-    """Read ``max_length`` from flat or nested train YAML (collator default 768)."""
+def resolve_max_length(train_config: dict, default: int = 2048) -> int:
+    """Allow room for three 448px views, state text and the action suffix."""
     data = train_config.get("data") or {}
     if train_config.get("max_length") is not None:
         return int(train_config["max_length"])
@@ -227,8 +230,11 @@ def load_train_config_with_ckpt_overlay(
     with open(train_config_path, "r") as f:
         train_config = yaml.load(f, Loader=yaml.FullLoader)
 
-    preprocessor_file = os.path.join(checkpoint_path, "preprocessor_config.json")
-    if os.path.exists(preprocessor_file):
+    # Transformers also saves combined multimodal processors as processor_config.json.
+    if os.path.isfile(os.path.join(checkpoint_path, "preprocessor_config.json")) or (
+        os.path.isfile(os.path.join(checkpoint_path, "processor_config.json"))
+        and os.path.isfile(os.path.join(checkpoint_path, "tokenizer.json"))
+    ):
         train_config["processor_path"] = checkpoint_path
 
     orig_action_tok = train_config.get("action_tokenizer_path", None)

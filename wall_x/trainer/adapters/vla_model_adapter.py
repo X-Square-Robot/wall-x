@@ -95,24 +95,7 @@ class VLAdapter(ModelAdapter):
 
     # ---- processor ----
     def _build_processor_dict(self) -> dict:
-        """Flat-dict shape expected by legacy ``load_wallx_processors`` /
-        ``update_model_config`` / prediction loops.
-
-        Derived from typed TrainConfig. Kept as the one-place adapter layer
-        between typed configs and legacy dict-based APIs; drop me when those
-        downstream APIs are typed-ified.
-        """
-        import dataclasses
-
-        flat = dataclasses.asdict(self.cfg.model)
-        flat["model_type"] = self.cfg.model_type
-        flat["data"] = dict(self.cfg._raw_data or {})
-        flat["dof_config"] = self.cfg.task.dof_config
-        flat["agent_pos_config"] = self.cfg.task.agent_pos_config
-        if self.cfg.task.ar_dof_config is not None:
-            flat["ar_dof_config"] = self.cfg.task.ar_dof_config
-        flat["batch_size_per_gpu"] = self.cfg.hyperparams.batch_size_per_gpu
-        return flat
+        return self.cfg.build_processor_dict()
 
     def load_processor(self, action_statistic_dof):
         processors_dict = load_wallx_processors_from_cfg(

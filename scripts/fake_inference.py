@@ -1,26 +1,17 @@
 #!/usr/bin/env python3
-"""Run one Wall-X VLA inference pass through the harrix adapter.
+"""Run one Wall-X VLA inference pass through the model adapter.
 
 This is a lightweight smoke test for the inference path. It builds a synthetic
-LIBERO-style observation, loads the checkpoint through harrix, and prints the
+LIBERO-style observation, loads the checkpoint, and prints the
 predicted action chunk shape.
 """
 
 from __future__ import annotations
 
 import argparse
-import sys
-from pathlib import Path
 
 import numpy as np
 import torch
-
-
-def _ensure_local_harrix_on_path() -> None:
-    repo_root = Path(__file__).resolve().parents[1]
-    harrix_python = repo_root / "third_party" / "harrix" / "python"
-    if harrix_python.is_dir():
-        sys.path.insert(0, str(harrix_python))
 
 
 def _right_gripper_dim_from_config(train_config: dict) -> int:
@@ -115,7 +106,6 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    _ensure_local_harrix_on_path()
 
     import wall_x._vendor.harrix.adapters  # noqa: F401  register model adapters
     from wall_x._vendor.harrix.adapters.registry import build_adapter

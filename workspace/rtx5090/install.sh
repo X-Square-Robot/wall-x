@@ -19,7 +19,6 @@ fi
 
 : "${CONDA_SH:?Set CONDA_SH in local/env.sh}"
 : "${CONDA_ENV:?Set CONDA_ENV in local/env.sh}"
-: "${LEROBOT_DIR:?Set LEROBOT_DIR in local/env.sh}"
 
 # shellcheck source=/dev/null
 source "${CONDA_SH}"
@@ -31,54 +30,19 @@ else
 fi
 
 if [[ ! -x "${PY}" ]]; then
-  echo "[1/6] Creating conda env: ${CONDA_ENV}"
+  echo "[1/3] Creating conda env: ${CONDA_ENV}"
   if [[ "${CONDA_ENV}" == */* ]]; then
-    conda create --prefix "${CONDA_ENV}" python=3.10 -y
+    conda create --prefix "${CONDA_ENV}" python=3.10 pip=24.3.1 -y
   else
-    conda create -n "${CONDA_ENV}" python=3.10 -y
+    conda create -n "${CONDA_ENV}" python=3.10 pip=24.3.1 -y
   fi
 else
-  echo "[1/6] Using existing env: ${CONDA_ENV}"
+  echo "[1/3] Using existing env: ${CONDA_ENV}"
 fi
 
-conda activate "${CONDA_ENV}"
-PY="${CONDA_PREFIX}/bin/python"
-PIP="${CONDA_PREFIX}/bin/pip"
-
-echo "[2/6] Installing requirements.txt (use env pip, not pyenv)"
-"${PIP}" install -r "${REPO_ROOT}/requirements.txt"
-
-echo "[3/6] Installing dmuon"
-"${PIP}" install "dmuon @ git+https://github.com/X-Square-Robot/dmuon.git"
-
-echo "[4/6] Installing lerobot==0.4.4"
-if [[ ! -d "${LEROBOT_DIR}/.git" ]]; then
-  git clone https://github.com/huggingface/lerobot.git "${LEROBOT_DIR}"
-fi
-git -C "${LEROBOT_DIR}" fetch --tags
-git -C "${LEROBOT_DIR}" checkout v0.4.4
-"${PIP}" install --no-deps -e "${LEROBOT_DIR}"
-
-echo "[5/6] Installing CUDA 12.8 nvcc (match torch cu128)"
-conda install -p "${CONDA_PREFIX}" -y -c conda-forge cuda-nvcc=12.8 cuda-cudart-dev=12.8 || true
-
-export CUDA_HOME="${CONDA_PREFIX}"
-export PATH="${CUDA_HOME}/bin:${PATH}"
-export CPATH="${CUDA_HOME}/targets/x86_64-linux/include:${CPATH:-}"
-export FLASH_ATTN_CUDA_ARCHS=120
-
-echo "[5b/6] Installing flash-attn (required for vision attention)"
-MAX_JOBS=4 "${PIP}" install flash-attn==2.8.3 --no-build-isolation
-
-echo "[6/6] Installing wall-x"
-cd "${REPO_ROOT}"
-MAX_JOBS=8 "${PIP}" install --no-build-isolation -e .
-
-echo "Done. Activate with:"
-if [[ "${CONDA_ENV}" == */* ]]; then
-  echo "  conda activate ${CONDA_ENV}"
-else
-  echo "  conda activate ${CONDA_ENV}"
-fi
-echo "Verify:"
-echo "  ${PY} -c \"import torch, flash_attn, lerobot, wall_x; print(torch.__version__, lerobot.__version__)\""
+conda activate "$CONDA_ENV"
+echo "[2/3] Installing CUDA 12.8 compiler and headers"
+conda install -p "$CONDA_PREFIX" -y -c conda-forge cuda-nvcc=12.8 cuda-cudart-dev=12.8
+export CUDA_HOME="$CONDA_PREFIX"
+echo "[3/3] Installing Wall-OSS-0.5 for SM120"
+TORCH_CUDA_ARCH_LIST=12.0 FLASH_ATTN_CUDA_ARCHS=120 bash "$REPO_ROOT/scripts/install_gpu.sh" oss05

@@ -4,11 +4,11 @@ This guide explains how to fine-tune, evaluate in simulation, and deploy on real
 
 > All commands below assume you are in the **repository root** (`wall-x/`).
 
-> **Note:** This open-source release targets **Wall-OSS-0.5**. If you are using **Wall-OSS-FLOW** or **Wall-OSS-FAST** instead, switch back to the previous codebase version:
->
-> ```bash
-> git checkout 97406f2ab5de414c79b091873f946c112d105c72
-> ```
+> This guide covers Wall-OSS-0.5. For WALL-OSS-1.0, use the
+> [dual-head guide](../docs/WALL_OSS_1_0.md) and the
+> [synthetic LeRobot walkthrough](../docs/WALL_OSS_1_0.md#synthetic-walkthrough).
+> Use `oss10` and the downloaded Hub root for that workflow.
+> Do not pass a Wall-OSS-0.5 training YAML to a dual-head server.
 
 ---
 
@@ -26,11 +26,14 @@ End-to-end examples (LeRobot data -> training -> inference deployment):
 
 ```bash
 # Training: copy the flower arrangement YAML from workspace/example/ and update the paths first
-torchrun --nproc_per_node=4 wall_x/trainer/fsdp_trainer/train_fsdp.py --config /path/to/my_flowers_train.yml
+torchrun --nproc_per_node=4 -m wall_x.trainer.fsdp_trainer.train_fsdp --config /path/to/my_flowers_train.yml
 
-# Inference: configure workspace/rtx5090/local/env.sh first
-bash workspace/rtx5090/install.sh
-bash workspace/rtx5090/run_server.sh
+# Local inference with a self-contained 0.5 checkpoint
+CKPT=/path/to/checkpoint
+ENABLE_FAST_PREPROCESS=false WALLX_VISION_ATTN_IMPLEMENTATION=flash_attention_2 \
+bash scripts/run_serving.sh --checkpoint-path "$CKPT" --train-config-path "$CKPT/config.yml" \
+  --host 127.0.0.1 --port 32195 --cuda-id 0 --robot-type quanta_x1_pro --serialize-actions \
+  --action-horizon 32
 ```
 
 Example configuration and cluster script: `workspace/example/arrange_3_flowers_wrc_red.yml`, `workspace/example/run_oss_wandb_local.sh`.
@@ -39,28 +42,10 @@ Example configuration and cluster script: `workspace/example/arrange_3_flowers_w
 
 ## Environment Setup
 
-```bash
-conda create --name wallx python=3.10
-conda activate wallx
-
-pip install -r requirements.txt
-pip install "dmuon @ git+https://github.com/X-Square-Robot/dmuon.git"
-
-git clone https://github.com/huggingface/lerobot.git
-cd lerobot
-pip install --no-deps -e .
-cd -
-
-# Optional: only needed for LIBERO simulator evaluation.
-pip install -r requirements-libero.txt
-mkdir -p third_party
-git clone https://github.com/Lifelong-Robot-Learning/LIBERO.git third_party/LIBERO
-
-# Install wall-x (from repo root)
-MAX_JOBS=8 pip install --no-build-isolation -e .
-```
-
----
+Follow the [Wall-OSS-0.5 GPU setup](../README.md#environment-setup).
+Use the wallx-oss05 environment for LeRobot training and deployment. For
+optional LIBERO simulation, create a different environment with NumPy 1.26.
+Keep the model server in its training environment.
 
 ## Part 1: Download Wall-OSS-0.5 Weights
 
@@ -69,8 +54,8 @@ Wall-OSS-0.5 is a VLA foundation model built on Qwen2.5-VL-3B. Fine-tuning requi
 ### 1.1 Download Wall-OSS-0.5
 
 ```bash
-# Option A: huggingface-cli
-huggingface-cli download X-Square-Robot/wall-oss-0.5 \
+# Option A: hf
+hf download X-Square-Robot/wall-oss-0.5 \
   --local-dir /path/to/wall-oss-0.5
 
 # Option B: Python
@@ -95,7 +80,7 @@ HuggingFace: <https://huggingface.co/X-Square-Robot/wall-oss-0.5>
 Set `model.processor_path` and `model.pretrained_path` to the Qwen2.5-VL processor directory:
 
 ```bash
-huggingface-cli download Qwen/Qwen2.5-VL-3B-Instruct \
+hf download Qwen/Qwen2.5-VL-3B-Instruct \
   --local-dir /path/to/Qwen2.5-VL-3B-Instruct
 ```
 
@@ -108,7 +93,7 @@ huggingface-cli download Qwen/Qwen2.5-VL-3B-Instruct \
 Download the LeRobot-format LIBERO dataset from HuggingFace:
 
 ```bash
-huggingface-cli download lerobot/libero \
+hf download lerobot/libero \
   --repo-type dataset \
   --local-dir /path/to/libero_all
 ```
@@ -167,13 +152,13 @@ Then set `data.norm_stats_path` to the generated JSON file.
 ```bash
 # Single GPU
 CUDA_VISIBLE_DEVICES=0 \
-  python wall_x/trainer/fsdp_trainer/train_fsdp.py \
+  torchrun --nproc_per_node=1 -m wall_x.trainer.fsdp_trainer.train_fsdp \
     --config /path/to/my_libero_config.yml
 
 # Multi-GPU (recommended)
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
   torchrun --nproc_per_node=4 \
-    wall_x/trainer/fsdp_trainer/train_fsdp.py \
+    -m wall_x.trainer.fsdp_trainer.train_fsdp \
     --config /path/to/my_libero_config.yml
 ```
 
@@ -192,7 +177,7 @@ Single-GPU training needs at least **48 GB** VRAM. For multi-GPU runs, enable `d
 `scripts/run_libero.sh` requires the optional LIBERO simulator stack:
 
 ```bash
-pip install -r requirements-libero.txt
+python -m pip install -r requirements.txt -r requirements-libero.txt
 mkdir -p third_party
 git clone https://github.com/Lifelong-Robot-Learning/LIBERO.git third_party/LIBERO
 ```
@@ -281,7 +266,7 @@ python scripts/compute_norm_stats.py \
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
   torchrun --nproc_per_node=4 \
-    wall_x/trainer/fsdp_trainer/train_fsdp.py \
+    -m wall_x.trainer.fsdp_trainer.train_fsdp \
     --config /path/to/my_robot_config.yml
 ```
 
@@ -320,7 +305,7 @@ python -m wall_x._vendor.harrix.serving.launch_serving \
   --model-config.action-horizon 32 \
   --model-config.robot-action-interpolate-multiplier 1 \
   --model-config.robot-action-end-ratio 1.0 \
-  --model-config.robot-type desktop
+  --model-config.robot-type teletwin_desktop
 ```
 
 Clients connect at `ws://127.0.0.1:32195` to send observations and receive predicted actions.
@@ -342,7 +327,7 @@ python scripts/draw_openloop_plot.py \
   --save-dir ./openloop_plots
 ```
 
-The script loads episodes from the LeRobot dataset, queries the WebSocket server frame by frame, and saves **predicted vs. ground-truth** comparison plots (PNG) under `--save-dir`.
+The script loads episodes from the LeRobot dataset, queries the WebSocket server frame by frame, and saves **predicted vs. ground-truth** comparison plots (JPEG) under `--save-dir`.
 `--dataset-root` and `--train-config` are both required; pass the same training
 config used for the checkpoint so dataset layouts and action dimensions match.
 

@@ -32,7 +32,6 @@ from wall_x.model.qact.qwen3_5.runtime.action.layout import (
     TwoExpertLayout,
     prepare_two_expert_layout,
 )
-from wall_x.model.qact.qwen3_5.runtime.ops import gated_rmsnorm as gated_rmsnorm_op
 from wall_x.model.qact.qwen3_5.runtime.ops import two_expert_pack, two_expert_unpack
 from wall_x.model.qact.qwen3_5.runtime.ops.attention_mask import find_first_last_ones
 from wall_x.model.qact.qwen3_5.runtime.ops.gated_delta import (
@@ -108,6 +107,14 @@ def _mot_two_expert_layout(
     _, action_segment = two_expert_layout.expert_segments
     total_action = action_segment[1] - action_segment[0]
     expected_action = int(action_embeds.shape[0]) * int(action_embeds.shape[1])
+    compaction = getattr(two_expert_layout, "compaction", None)
+    if compaction is not None:
+        if (
+            total_action != compaction.dense_count
+            or expected_action != compaction.kept_count
+        ):
+            raise RuntimeError("compaction action/layout token count mismatch")
+        return two_expert_layout
     if total_action != expected_action:
         raise RuntimeError(
             "qwen3.5 MoT two-expert layout/action mismatch: "
@@ -221,9 +228,8 @@ def _flash_mask_attention_forward(
             )
 
     # Native GQA: K/V stay at num_kv_heads — flash_mask accepts num_heads_k !=
-    # num_heads, so no repeat_kv materialization is needed. This is a hard
-    # requirement on the pinned internal flashmask build; an older build fails
-    # loudly here with a head-count kernel error (upgrade flashmask if so).
+    # num_heads, so no repeat_kv materialization is needed. This requires
+    # a FlashMask build with native GQA support.
 
     # flash_mask_attn_func expects [B, seq_len, num_heads, head_dim]
     # but query/key/value arrive as [B, num_heads, seq_len, head_dim]
@@ -235,6 +241,7 @@ def _flash_mask_attention_forward(
     # native GQA, flash_mask requires startend_row_indices' head dim to equal
     # num_heads_k (= key's head count), not the query head count. When native
     # GQA is disabled, key was repeated to num_heads so key.shape[2] == num_heads
+    # and this is unchanged.
     if attention_mask is not None and attention_mask.shape[1] == 1:
         num_heads_k = key.shape[2]
         attention_mask = attention_mask.expand(-1, num_heads_k, -1, -1).contiguous()
@@ -387,6 +394,8 @@ class Qwen3_5_VLA_Attention(nn.Module):
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
         batch_size, seq_len = input_shape
+        vlm_keep_idx = kwargs.pop("vlm_keep_idx", None)
+        kwargs.pop("vlm_gdn_idx", None)
 
         action_layout = None
         if self.config.vla_config.use_mot:
@@ -402,8 +411,14 @@ class Qwen3_5_VLA_Attention(nn.Module):
         # Fused VLA qkv-norm-replace: one op splits q/gate/k/v, applies the
         # zero-centered q/k RMSNorm (raw norm weights; the +1 is added inside),
         # and replaces the action-token rows with the action expert's, emitting a
-        # FlashMask-friendly layout. `qkv_norm_replace` dispatches to the compiled CUDA extension
-        # kernel when available (and CUDA), else the PyTorch fallback in ops —
+        # FlashMask-friendly layout.
+        _use_vlm_compact = (
+            vlm_keep_idx is not None
+            and past_key_values is None
+            and action_layout is not None
+            and action_embeds is not None
+            and action_layout.token_perm is None
+        )
         if (
             action_layout is not None
             and action_embeds is not None
@@ -411,14 +426,30 @@ class Qwen3_5_VLA_Attention(nn.Module):
         ):
             num_heads = self.q_proj.out_features // (self.head_dim * 2)
             num_kv_heads = self.k_proj.out_features // self.head_dim
-            text_qkv = torch.cat(
-                [
-                    self.q_proj(hidden_states),
-                    self.k_proj(hidden_states),
-                    self.v_proj(hidden_states),
-                ],
-                dim=-1,
-            )
+            if _use_vlm_compact:
+                total_tok = batch_size * seq_len
+                d_mod = hidden_states.shape[-1]
+                h_keep = hidden_states.reshape(total_tok, d_mod).index_select(
+                    0, vlm_keep_idx
+                )
+                tqkv_keep = torch.cat(
+                    [self.q_proj(h_keep), self.k_proj(h_keep), self.v_proj(h_keep)],
+                    dim=-1,
+                )
+                text_qkv = (
+                    tqkv_keep.new_zeros((total_tok, tqkv_keep.shape[-1]))
+                    .index_copy(0, vlm_keep_idx, tqkv_keep)
+                    .view(batch_size, seq_len, -1)
+                )
+            else:
+                text_qkv = torch.cat(
+                    [
+                        self.q_proj(hidden_states),
+                        self.k_proj(hidden_states),
+                        self.v_proj(hidden_states),
+                    ],
+                    dim=-1,
+                )
             action_qkv = torch.cat(
                 [
                     self.q_proj_action(action_embeds),
@@ -427,6 +458,9 @@ class Qwen3_5_VLA_Attention(nn.Module):
                 ],
                 dim=-1,
             )
+            compaction = getattr(action_layout, "compaction", None)
+            if compaction is not None:
+                action_qkv = compaction.scatter(action_qkv)
             query_states, key_states, value_states, gate = qkv_norm_replace(
                 text_qkv,
                 action_qkv,
@@ -474,11 +508,17 @@ class Qwen3_5_VLA_Attention(nn.Module):
             action_query = self.q_norm_action(
                 action_query.view(*action_shape, num_heads, self.head_dim)
             )
-            action_gate = action_gate.reshape(*action_shape, -1)
+            action_gate = action_gate.reshape(*action_shape, num_heads * self.head_dim)
             action_key = self.k_norm_action(
                 action_k.view(*action_shape, num_kv_heads, self.head_dim)
             )
             action_value = action_v.view(*action_shape, num_kv_heads, self.head_dim)
+            compaction = getattr(action_layout, "compaction", None)
+            if compaction is not None:
+                action_query = compaction.scatter(action_query)
+                action_gate = compaction.scatter(action_gate)
+                action_key = compaction.scatter(action_key)
+                action_value = compaction.scatter(action_value)
             query_states = _replace_action_tokens(
                 query_states, action_query, action_layout
             )
@@ -591,14 +631,33 @@ class Qwen3_5_VLA_Attention(nn.Module):
         attn_output = attn_output.reshape(*input_shape, -1).contiguous()
         attn_output = attn_output * torch.sigmoid(gate)
 
-        output = self.o_proj(attn_output)
+        if _use_vlm_compact:
+            total_tok = batch_size * seq_len
+            d_mod = hidden_states.shape[-1]
+            ao_keep = attn_output.reshape(total_tok, -1).index_select(0, vlm_keep_idx)
+            out_keep = self.o_proj(ao_keep)
+            output = (
+                out_keep.new_zeros((total_tok, d_mod))
+                .index_copy(0, vlm_keep_idx, out_keep)
+                .view(batch_size, seq_len, d_mod)
+            )
+        else:
+            output = self.o_proj(attn_output)
         output_action = None
         if action_layout is not None:
-            output_action = self.o_proj_action(
-                _packed_action_tokens(attn_output.contiguous(), action_layout)
+            action_tokens = _packed_action_tokens(
+                attn_output.contiguous(), action_layout
             )
+            compaction = getattr(action_layout, "compaction", None)
+            if compaction is not None:
+                action_tokens = compaction.pack(
+                    action_tokens.reshape(*compaction.dense_shape, -1)
+                ).squeeze(0)
+            output_action = self.o_proj_action(action_tokens)
             output_action = output_action.reshape(
-                action_embeds.shape[0], action_embeds.shape[1], -1
+                action_embeds.shape[0],
+                action_embeds.shape[1],
+                self.config.vla_config.dim_inputs[1],
             )
 
         return output, output_action, attn_weights
@@ -640,14 +699,7 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
         A = torch.empty(self.num_v_heads).uniform_(0, 16).clamp_(min=1e-4)
         self.A_log = nn.Parameter(torch.log(A))
 
-        # Prefer compiled CUDA extension fused gated RMSNorm (Qwen3_5RMSNormGated → gated_rmsnorm
-        # op). fla's FusedRMSNormGated only when explicitly requested + available.
-        # Capability chain: compiled CUDA extension gated_rmsnorm when the loaded build
-        # provides it; otherwise fla's fused kernel when installed; otherwise
-        # the wrapper's PyTorch fallback. No switches — availability decides.
-        _use_fla_gated = (
-            FusedRMSNormGated is not None and not gated_rmsnorm_op.has_cuda_kernel()
-        )
+        _use_fla_gated = FusedRMSNormGated is not None
         self.norm = (
             Qwen3_5RMSNormGated(self.head_v_dim, eps=self.layer_norm_epsilon)
             if not _use_fla_gated
@@ -732,10 +784,92 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
         action_mask: torch.Tensor | None = None,
         two_expert_layout: TwoExpertLayout | None = None,
         pack_cu_seqlens: torch.Tensor | None = None,
+        vlm_gdn_idx: torch.Tensor | None = None,
     ):
+        if (
+            vlm_gdn_idx is not None
+            and pack_cu_seqlens is None
+            and cache_params is None
+            and not self.action_linear_attention
+            and getattr(self.in_proj_qkv, "bias", None) is None
+        ):
+            batch_size, seq_len, d_mod = hidden_states.shape
+            total_tok = batch_size * seq_len
+            h_keep = hidden_states.reshape(total_tok, d_mod).index_select(
+                0, vlm_gdn_idx
+            )
+            qkv_keep = self.in_proj_qkv(h_keep)
+            z_keep = self.in_proj_z(h_keep)
+            b_keep = self.in_proj_b(h_keep)
+            a_keep = self.in_proj_a(h_keep)
+
+            mixed_qkv = (
+                qkv_keep.new_zeros((total_tok, qkv_keep.shape[-1]))
+                .index_copy(0, vlm_gdn_idx, qkv_keep)
+                .view(batch_size, seq_len, -1)
+                .transpose(1, 2)
+            )
+            b = (
+                b_keep.new_zeros((total_tok, b_keep.shape[-1]))
+                .index_copy(0, vlm_gdn_idx, b_keep)
+                .view(batch_size, seq_len, -1)
+            )
+            a = (
+                a_keep.new_zeros((total_tok, a_keep.shape[-1]))
+                .index_copy(0, vlm_gdn_idx, a_keep)
+                .view(batch_size, seq_len, -1)
+            )
+            output_action = (
+                action_embeds
+                if (action_embeds is not None and action_mask is not None)
+                else None
+            )
+            if self.causal_conv1d_fn is not None:
+                mixed_qkv = self.causal_conv1d_fn(
+                    x=mixed_qkv,
+                    weight=self.conv1d.weight.squeeze(1),
+                    bias=self.conv1d.bias,
+                    activation=self.activation,
+                    seq_idx=None,
+                )
+            else:
+                mixed_qkv = F.silu(self.conv1d(mixed_qkv)[:, :, :seq_len])
+
+            query, key, value, beta, g, use_qk_l2norm_in_kernel = (
+                preprocess_gated_delta_inputs(
+                    self, mixed_qkv, b, a, batch_size, seq_len
+                )
+            )
+            core_attn_out, _ = self.chunk_gated_delta_rule(
+                query,
+                key,
+                value,
+                g=g,
+                beta=beta,
+                initial_state=None,
+                output_final_state=False,
+                use_qk_l2norm_in_kernel=use_qk_l2norm_in_kernel,
+            )
+            core_keep = (
+                core_attn_out.reshape(total_tok, -1)
+                .index_select(0, vlm_gdn_idx)
+                .reshape(-1, self.head_v_dim)
+            )
+            out_keep = self.out_proj(
+                self.norm(core_keep, z_keep.reshape(-1, self.head_v_dim)).reshape(
+                    vlm_gdn_idx.numel(), -1
+                )
+            )
+            output = (
+                out_keep.new_zeros((total_tok, d_mod))
+                .index_copy(0, vlm_gdn_idx, out_keep)
+                .view(batch_size, seq_len, d_mod)
+            )
+            return output, output_action
+
         linear_attention_mask = attention_mask
         if not self.action_linear_attention and action_mask is not None:
-            # Treat action tokens as padding and combine masks before applying them once.
+            # Combine action and padding masks and apply them once.
             action_padding_mask = ~action_mask
             linear_attention_mask = (
                 action_padding_mask
@@ -783,7 +917,6 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
         a = self.in_proj_a(hidden_states)
 
         # MoT: replace action token projections with action-specific projections
-        # TODO: optimize this path.
         output_action = None
         if action_embeds is not None and action_mask is not None:
             if action_layout is not None:

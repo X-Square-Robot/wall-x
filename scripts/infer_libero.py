@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run LIBERO evaluation through harrix.
+"""Run LIBERO evaluation with a local Wall-X checkpoint.
 
-The script accepts either a full harrix EvalConfig YAML or a checkpoint path
+The script accepts either a full EvalConfig YAML or a checkpoint path
 plus common command-line overrides. It intentionally bypasses the legacy
 Wall-X inference stack.
 """
@@ -9,9 +9,7 @@ Wall-X inference stack.
 from __future__ import annotations
 
 import argparse
-import sys
 import tempfile
-from pathlib import Path
 
 import yaml
 
@@ -22,13 +20,6 @@ LIBERO_DEFAULT_MAX_INFER_TIMES = {
     "libero_10": 52,
     "libero_90": 40,
 }
-
-
-def _ensure_local_harrix_on_path() -> None:
-    repo_root = Path(__file__).resolve().parents[1]
-    harrix_python = repo_root / "third_party" / "harrix" / "python"
-    if harrix_python.is_dir():
-        sys.path.insert(0, str(harrix_python))
 
 
 def _parse_task_indices(value: str | None) -> list[int] | None:
@@ -164,9 +155,7 @@ def _load_or_build_raw_config(args: argparse.Namespace) -> dict:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--config", default=None, help="Optional harrix EvalConfig YAML."
-    )
+    parser.add_argument("--config", default=None, help="Optional EvalConfig YAML.")
     parser.add_argument("--checkpoint-path", default=None)
     parser.add_argument("--train-config-path", default=None)
     parser.add_argument("--norm-key", default="libero_all")
@@ -209,7 +198,6 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    _ensure_local_harrix_on_path()
 
     from wall_x._vendor.harrix.eval_config import (
         autofill_from_checkpoint,

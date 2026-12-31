@@ -30,7 +30,7 @@ export CUDA_HOME="${CONDA_PREFIX}"
 export PATH="${CUDA_HOME}/bin:${PATH}"
 export CPATH="${CUDA_HOME}/targets/x86_64-linux/include:${CPATH:-}"
 export PYTHON_BIN="${CONDA_PREFIX}/bin/python"
-export HOST="0.0.0.0"
+export WALLX_HOST="${WALLX_HOST:-127.0.0.1}"
 
 export ENABLE_FAST_PREPROCESS="${ENABLE_FAST_PREPROCESS:-false}"
 export WALLX_VISION_ATTN_IMPLEMENTATION="${WALLX_VISION_ATTN_IMPLEMENTATION:-flash_attention_2}"
@@ -43,7 +43,7 @@ exec bash scripts/run_serving.sh \
   --train-config-path "${CHECKPOINT_PATH}/config.yml" \
   --port "${PORT}" \
   --cuda-id "${CUDA_ID}" \
-  --robot-type ex001 \
+  --robot-type quanta_x1_pro \
   --serialize-actions \
   --enable-cuda-graph \
   --enable-experimental-engine \

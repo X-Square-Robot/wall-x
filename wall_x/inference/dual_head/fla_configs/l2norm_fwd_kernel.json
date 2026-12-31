@@ -1,0 +1,22 @@
+{
+  "kernel_name": "l2norm_fwd_kernel",
+  "autotune_entries": {
+    "878a9638751a7375a0fb15d3a7767659": {
+      "autotune_key": [
+        128,
+        1,
+        "torch.bfloat16",
+        "torch.bfloat16",
+        "torch.float32"
+      ],
+      "config": {
+        "kwargs": {
+          "BT": 8
+        },
+        "num_warps": 8,
+        "num_ctas": 1,
+        "num_stages": 3
+      }
+    }
+  }
+}

@@ -1,10 +1,10 @@
 torch==2.10.0
 torchvision==0.25.0
 torchaudio==2.10.0
-transformers==5.2.0
+transformers==4.57.6
 accelerate==1.13.0
 peft==0.18.1
-numpy>=1.26,<2
+numpy>=1.26,<2.3
 numba>=0.60,<0.62
 datasets>=2.20,<5
 pyarrow>=14,<23
@@ -19,7 +19,7 @@ torchdiffeq==0.2.5
 qwen_vl_utils==0.0.11
 websockets>=13.0,<16
 msgpack-numpy>=0.4.8,<0.5
-numpydantic>=1.8,<2
+numpydantic==1.8.1
 tqdm>=4.67,<5
 tyro>=0.9.0,<1.0
 wandb>=0.23,<0.25

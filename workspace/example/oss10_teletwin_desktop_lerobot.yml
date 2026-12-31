@@ -1,0 +1,46 @@
+# WALL-OSS-1.0 synchronous Task B. Use the original release and trusted recordings.
+checkpoint_path: /path/to/wall-oss-1.0
+output_dir: /path/to/runs/wall-oss-1.0_01
+dataset:
+  root: /path/to/lerobot
+  embodiment: teletwin_desktop
+  fps: 20
+  cameras:
+    front: observation.images.front
+    left_wrist: observation.images.left_wrist
+    right_wrist: observation.images.right_wrist
+  # Left then right, each XYZ in metres, first two rotation rows, grip in radians.
+  state: {key: observation.state, rotation: row6d}
+  action: {key: action, rotation: row6d}
+  alignment:
+    action_offset: 0  # action[i] is the command at observation i + offset.
+  # Controller metadata is optional and is not embedded.
+  gripper_calibration: {enabled: false}
+  cache:
+    auto_prepare: true  # Defaults to data_cache inside output_dir.
+seed: 42
+sampling:
+  horizons: [8, 16, 32]
+  horizon_probs: [0.3333333333333333, 0.3333333333333333, 0.3333333333333333]
+  hist_lens: [0, 2, 4]
+  hist_probs: [0.35, 0.25, 0.40]
+  rtc_prob: 0.0
+train_fraction: 0.95
+num_training_steps: 10000
+warmup_steps: 200
+learning_rate: 1.0e-5
+weight_decay: 1.0e-8
+max_grad_norm: 1.0
+# Four samples per rank per optimizer update. Use 1 x 4 for small datasets.
+micro_batch_size: 4
+gradient_accumulation_steps: 1
+gradient_checkpointing: true
+foreach: true
+dataloader:
+  num_workers: 4
+  persistent_workers: true
+  prefetch_factor: 2
+  pin_memory: true
+save_interval: 5000
+eval_interval: 1000
+eval_samples_per_rank: 4

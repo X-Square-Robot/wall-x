@@ -118,9 +118,6 @@ export LD_LIBRARY_PATH="/usr/lib/x86_64-linux-gnu:/usr/local/nvidia/lib:/usr/loc
 # headless EGL stacks, so default to the first requested physical GPU id.
 FIRST_CUDA_ID="${CUDA_IDS%%,*}"
 export MUJOCO_EGL_DEVICE_ID="${MUJOCO_EGL_DEVICE_ID:-${FIRST_CUDA_ID:-0}}"
-if [[ -d "${SOURCE_ROOT}/third_party/harrix/python" ]]; then
-    export PYTHONPATH="${SOURCE_ROOT}/third_party/harrix/python:${PYTHONPATH:-}"
-fi
 if [[ -d "${SOURCE_ROOT}/wall_x" ]]; then
     export PYTHONPATH="${SOURCE_ROOT}:${PYTHONPATH:-}"
 fi

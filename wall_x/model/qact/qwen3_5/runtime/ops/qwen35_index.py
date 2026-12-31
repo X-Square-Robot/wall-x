@@ -17,10 +17,6 @@ class Qwen35GetRopeIndexOp(OpsProxy):
         -> (position_ids, mrope_position_deltas)
     """
 
-    @property
-    def _cuda_op_name(self):
-        return "qwen35_get_rope_index"
-
     def _pytorch_fallback(
         self,
         input_ids: torch.LongTensor,

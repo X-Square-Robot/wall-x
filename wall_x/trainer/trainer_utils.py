@@ -10,9 +10,9 @@ import torch
 import torch.nn.functional as F
 from safetensors.torch import load_file
 from torch.optim.lr_scheduler import LambdaLR
-from transformers import AutoProcessor
 
 from wall_x.model.core.action.normalizer import Normalizer
+from wall_x.model.qact.qwen25_processor import load_processor
 from wall_x.model.qact.tokenizer_mixin import get_action_tokenizer_mixin
 from wall_x.utils.metrics import dtw_distance, frechet_distance, get_action_accuracy
 
@@ -42,7 +42,7 @@ def load_wallx_processors(
             - num_added_tokens: number of added tokens
             - tokenizer_mixin: ActionTokenizerMixin instance
     """
-    processor = AutoProcessor.from_pretrained(config["processor_path"], use_fast=True)
+    processor = load_processor(config["processor_path"])
     # pad side = left
     processor.tokenizer.padding_side = "left"
 
@@ -156,18 +156,8 @@ def load_wallx_processors_from_cfg(
     TrainConfig sub-configs, then delegates. Callers using TrainConfig
     can use this directly instead of hand-flattening.
     """
-    import dataclasses
-
-    flat = dataclasses.asdict(cfg.model)
-    flat["model_type"] = cfg.model_type
-    flat["data"] = dict(cfg._raw_data or {})
-    flat["dof_config"] = cfg.task.dof_config
-    flat["agent_pos_config"] = cfg.task.agent_pos_config
-    if cfg.task.ar_dof_config is not None:
-        flat["ar_dof_config"] = cfg.task.ar_dof_config
-    flat["batch_size_per_gpu"] = cfg.hyperparams.batch_size_per_gpu
     return load_wallx_processors(
-        flat,
+        cfg.build_processor_dict(),
         normalizer=normalizer,
         action_statistic_dof=action_statistic_dof,
         device=device,

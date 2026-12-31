@@ -1,0 +1,11 @@
+# Wall-OSS-0.5 with local LeRobot v3 datasets, Python 3.10.
+-r requirements.txt
+lerobot==0.4.4
+huggingface-hub==0.35.3
+datasets==4.8.5
+pyarrow==22.0.0
+av==15.1.0
+torchcodec==0.10.0
+# LeRobot pulls in rerun-sdk (NumPy 2). Keep simulation in a separate env.
+numpy==2.2.6
+setuptools==80.9.0

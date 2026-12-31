@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from wall_x.model.qact.qwen3_5.runtime.action.head import SinusoidalPosEmb
+from wall_x.model.core.action.head import SinusoidalPosEmb
 from wall_x.model.qact.qwen3_5.runtime.action.normalizer import print_rank_last
 
 

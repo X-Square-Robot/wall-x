@@ -1,19 +1,23 @@
 import base64
 import logging
-from typing import Dict, Any, List
+import threading
+from functools import wraps
+from typing import Any, Dict, List
 
 import cv2
 import numpy as np
 import torch
-from wall_x._vendor.harrix.serving.websocket_policy_server import BasePolicy
+
 from wall_x._vendor.harrix.serving._wallx_infer.infer_config import InferConfig
 from wall_x._vendor.harrix.serving._wallx_infer.model_wrapper import WallxModelWrapper
 from wall_x._vendor.harrix.serving._wallx_infer.robot import (
     DesktopRobotPreprocessor,
-    TurtleRobotPreprocessor,
     EX001RobotPreprocessor,
+    TurtleRobotPreprocessor,
 )
 from wall_x._vendor.harrix.serving.policy._smoothing import apply_smoothing
+from wall_x._vendor.harrix.serving.websocket_policy_server import BasePolicy
+from wall_x.robot_types import public_robot_type
 from wall_x.utils.timers import ScopeTimer
 
 logger = logging.getLogger(__name__)
@@ -31,6 +35,15 @@ ACTION_INFER_MODES = (
     INFER_MODE_DLLM_FLOW,
     INFER_MODE_DLLM_DD,
 )
+
+
+def _serialized(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return locked
 
 
 class WallXPolicy(BasePolicy):
@@ -52,6 +65,7 @@ class WallXPolicy(BasePolicy):
             serialize_actions: If True, actions are serialized via robot_preprocessor;
                 if False, raw model output is returned directly.
         """
+        self._lock = threading.RLock()
         self.config = config
         self.model_wrapper = WallxModelWrapper(config)
         self.robot_preprocessor = self._register_robot_preprocessor()
@@ -62,7 +76,11 @@ class WallXPolicy(BasePolicy):
             "Image passing mode: %s, robot_type: %s, default_infer_mode: %s, "
             "serialize_actions: %s, smooth_action: %s, smooth_gripper: %s",
             self.image_passing_mode,
-            config.robot_type,
+            (
+                "turtle"
+                if config.robot_type == "turtle"
+                else public_robot_type(config.robot_type)
+            ),
             self.default_infer_mode,
             self.serialize_actions,
             config.smooth_action,
@@ -89,6 +107,7 @@ class WallXPolicy(BasePolicy):
             raise ValueError("Failed to decode base64 image payload")
         return cv2.cvtColor(decoded_img, cv2.COLOR_BGR2RGB)
 
+    @_serialized
     def reset(self) -> None:
         """Reset the policy state."""
         self.action_buffer = []
@@ -191,6 +210,7 @@ class WallXPolicy(BasePolicy):
             f"Unsupported infer_mode={mode!r}, expected one of {ACTION_INFER_MODES}"
         )
 
+    @_serialized
     def infer(self, obs: Dict) -> Dict:
         """Infer action from observation.
 
@@ -264,6 +284,7 @@ class WallXPolicy(BasePolicy):
         observation = self.robot_preprocessor.get_observation(state, views)
         return observation, instruction
 
+    @_serialized
     def infer_batch(
         self, obs_list: List[Dict[str, Any]], skip_serialize: bool = False
     ) -> List[Dict[str, Any]]:

@@ -1,0 +1,97 @@
+# One optimizer step. Each arm has xyz, rotation 6D and gripper, left first.
+# The final six model channels are padding. Use absolute poses on disk.
+model_type: qwen2_5
+task:
+  action_horizon: 32
+  action_horizon_flow: 32
+  agent_pos_config:
+    follow_left_ee_cartesian_pos: 3
+    follow_left_ee_rotation_6D: 6
+    follow_left_gripper: 1
+    follow_right_ee_cartesian_pos: 3
+    follow_right_ee_rotation_6D: 6
+    follow_right_gripper: 1
+    action_padding: 6
+  ar_dof_config:
+    follow_left_ee_cartesian_pos_relative: 3
+    follow_left_ee_rotation_6D_relative: 6
+    follow_left_gripper: 1
+    follow_right_ee_cartesian_pos_relative: 3
+    follow_right_ee_rotation_6D_relative: 6
+    follow_right_gripper: 1
+    action_padding: 6
+  dof_config:
+    follow_left_ee_cartesian_pos_relative: 3
+    follow_left_ee_rotation_6D_relative: 6
+    follow_left_gripper: 1
+    follow_right_ee_cartesian_pos_relative: 3
+    follow_right_ee_rotation_6D_relative: 6
+    follow_right_gripper: 1
+    action_padding: 6
+  use_state_string_representation: true
+model:
+  backbone: qwen2_5
+  attn_implementation: flash_attention_2
+  attn_deterministic: true
+  use_ema: false
+  flow_loss_weight: 1.0
+  config_path: /path/to/wall-oss-0.5/config.json
+  processor_path: /path/to/wall-oss-0.5
+  pretrained_path: null
+hyperparams:
+  algorithm: sl
+  batch_size_per_gpu: 1
+  deterministic_algorithms: false
+  gradient_accumulation_steps: 1
+  num_epoch: 1
+  optimizer:
+    adamw_lr: 5.0e-05
+    enable_grad_clip: true
+    learning_rate: 5.0e-05
+    max_grad_norm: 1.0
+    muon_lr: 5.0e-05
+    optimizer_type: dmuon
+  scheduler:
+    min_lr: 1.0e-06
+    num_training_steps: 1
+    num_warmup_steps: 0
+    scheduler_type: cosine
+  seed: 10222
+distributed:
+  bf16: true
+  use_fsdp: true
+  use_gradient_checkpointing: true
+  use_mixed_precision: true
+data:
+  dataset_type: lerobot
+  key_mappings:
+    action: action
+    camera:
+      observation.images.faceImg: face_view
+      observation.images.leftImg: left_wrist_view
+      observation.images.rightImg: right_wrist_view
+    state: observation.state
+  max_length: 2048
+  num_workers: 1
+  resolution:
+    face_view: 448
+    left_wrist_view: 448
+    right_wrist_view: 448
+  train_test_split: 0.95
+  state_bins: 512
+  use_fast_tokenizer: false
+  lerobot_config:
+    repo_id: /path/to/lerobot
+  norm_stats_path: /path/to/stats.json
+logging:
+  log_name: smoke
+  use_wandb: false
+  enable_validation: false
+  log_interval: 1
+  save_interval: 1
+  ignore_until_interval: 0
+  log_project: wallx_public
+checkpoint:
+  resume_from: /path/to/wall-oss-0.5/model.safetensors
+  resume_optimizer_state: false
+  save_path: /path/to/output
