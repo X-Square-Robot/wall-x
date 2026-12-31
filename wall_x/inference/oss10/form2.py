@@ -159,7 +159,15 @@ def _physical(value):
     return array.astype(np.float64, copy=False)
 
 
-def _state(frame, *, mobile=False, current=None, profile=_ARMS_PROFILE, wire=False):
+def _state(
+    frame,
+    *,
+    mobile=False,
+    current=None,
+    profile=_ARMS_PROFILE,
+    wire=False,
+    clamp_zero=True,
+):
     # Command and follow histories may omit any body channels. Only the
     # observation is required to supply the entire EX001 state.
     required = (*ARMS, *BODY) if mobile and current is None else ARMS
@@ -179,8 +187,15 @@ def _state(frame, *, mobile=False, current=None, profile=_ARMS_PROFILE, wire=Fal
         if not np.isfinite(row).all():
             raise ValueError(f"Non-finite {arm} reading")
         lo, hi = profile.gripper_range
-        if not lo <= row[-1] <= hi:
-            raise ValueError(f"Gripper outside [{lo}, {hi}] {profile.gripper_unit}")
+        tol = profile.gripper_zero_tolerance
+        grip_val = float(row[-1])
+        if not lo - tol <= grip_val <= hi:
+            raise ValueError(
+                f"Gripper {arm} {grip_val:.6g} outside [{lo - tol:g}, {hi:g}] "
+                f"{profile.gripper_unit} (nominal [{lo:g}, {hi:g}], zero_tolerance={tol:g})"
+            )
+        if grip_val < lo and clamp_zero:
+            row[-1] = lo
         if profile.yam_grasp_frame and not wire:
             from wall_x.inference.dual_head.wire import yam_pose
 
@@ -200,7 +215,7 @@ def _state(frame, *, mobile=False, current=None, profile=_ARMS_PROFILE, wire=Fal
     return out
 
 
-def _history_rows(rows, current=None, profile=_ARMS_PROFILE):
+def _history_rows(rows, current=None, profile=_ARMS_PROFILE, *, clamp_zero=True):
     if isinstance(rows, dict):
         _fields(rows, ARMS, BODY if current is not None else ())
         sizes = set()
@@ -228,7 +243,13 @@ def _history_rows(rows, current=None, profile=_ARMS_PROFILE):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 4:
         raise ValueError("Provide 1 to 4 past rows, oldest first")
     return [
-        _state(row, mobile=current is not None, current=current, profile=profile)
+        _state(
+            row,
+            mobile=current is not None,
+            current=current,
+            profile=profile,
+            clamp_zero=clamp_zero,
+        )
         for row in rows
     ]
 
@@ -309,10 +330,17 @@ def to_internal(
         raise RequestError(
             "invalid_image", "Expected base64 or JPEG bytes for all three views"
         )
+    clamp_follow = "follow_gripper_zero" not in payload
     with validate(
         "invalid_state", "Invalid arm or body state, dimensions or gripper range"
     ):
-        state = _state(obs["state"], mobile=mobile, profile=profile, wire=True)
+        state = _state(
+            obs["state"],
+            mobile=mobile,
+            profile=profile,
+            wire=True,
+            clamp_zero=clamp_follow,
+        )
     current = state if mobile else None
     block = {}
     with validate(
@@ -341,7 +369,9 @@ def to_internal(
                 raise ValueError(
                     "Expected enabled explicit follow history without reset"
                 )
-            block["hist_follow"] = _history_rows(history["follow"], current, profile)
+            block["hist_follow"] = _history_rows(
+                history["follow"], current, profile, clamp_zero=clamp_follow
+            )
             if "command" in history:
                 block["hist_cmd"] = _history_rows(history["command"], current, profile)
                 if len(block["hist_cmd"]) != len(block["hist_follow"]):

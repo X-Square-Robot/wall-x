@@ -23,6 +23,7 @@ class EmbodimentProfile:
     row_dt_s: float
     default_fps: float
     nominal_gripper_range: tuple[float, float] | None = None
+    gripper_zero_tolerance: float = 0.0
     gripper_unit: str = "rad"
     ctrl_id: int = 1
     yam_grasp_frame: bool = False
@@ -85,7 +86,12 @@ class EmbodimentProfile:
             raise ValueError("Mask enables absent degrees of freedom")
         if any(
             isinstance(x, bool) or not isinstance(x, (int, float)) or not isfinite(x)
-            for x in (*self.gripper_range, self.row_dt_s, self.default_fps)
+            for x in (
+                *self.gripper_range,
+                self.gripper_zero_tolerance,
+                self.row_dt_s,
+                self.default_fps,
+            )
         ):
             raise ValueError("Expected finite physical limits and timing")
         if (
@@ -93,6 +99,8 @@ class EmbodimentProfile:
             or self.gripper_range[0] >= self.gripper_range[1]
         ):
             raise ValueError("Invalid gripper range")
+        if self.gripper_zero_tolerance < 0:
+            raise ValueError("Invalid gripper zero tolerance")
         if (
             not isinstance(self.valid_rows, int)
             or isinstance(self.valid_rows, bool)

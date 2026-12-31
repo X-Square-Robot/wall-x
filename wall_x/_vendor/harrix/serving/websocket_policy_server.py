@@ -213,9 +213,21 @@ class WebsocketPolicyServer:
                     recoverable = isinstance(exc, RequestError)
                     if recoverable:
                         code, message = exc.code, str(exc)
-                        logger.warning(
-                            "Rejected request_id=%s code=%s", request_id, code
-                        )
+                        detail = exc.__cause__
+                        if detail is not None:
+                            logger.warning(
+                                "Rejected request_id=%s code=%s detail=%s",
+                                request_id,
+                                code,
+                                detail,
+                            )
+                        else:
+                            logger.warning(
+                                "Rejected request_id=%s code=%s reason=%s",
+                                request_id,
+                                code,
+                                message,
+                            )
                     else:
                         logger.exception("Inference failed request_id=%s", request_id)
                         code, message = "internal_error", "Inference failed"

@@ -93,3 +93,57 @@ def test_control_table_checksum(tmp_path):
     table.write_bytes(b"[]")
     with pytest.raises(ValueError, match="sha256 mismatch"):
         check_table_sha256(table, digest, "ctrl")
+
+
+@pytest.mark.parametrize("name", form2.PUBLIC_PROFILES)
+def test_gripper_zero_tolerance(name):
+    p = form2.requested_profile(name)
+    lo, hi = p.gripper_range
+    tol = p.gripper_zero_tolerance
+    assert tol > 0
+    frame = {
+        k: dict(position=[0.0, 0.0, 0.0], rotation_rpy=[0.0, 0.0, 0.0], gripper=lo - tol)
+        for k in form2.ARMS
+    }
+    state = form2._state(frame, profile=p)
+    assert state["follow1_pos"][6] == lo
+    assert state["follow2_pos"][6] == lo
+    raw_state = form2._state(frame, profile=p, clamp_zero=False)
+    assert raw_state["follow1_pos"][6] == pytest.approx(lo - tol)
+    frame["left_ee"]["gripper"] = lo - tol - 0.001
+    with pytest.raises(ValueError, match=r"Gripper left_ee"):
+        form2._state(frame, profile=p)
+
+
+def test_real_robot_negative_gripper_zero_offset_clamped():
+    p = form2.requested_profile("teletwin_desktop/gripper-g")
+    payload = dict(
+        embodiment="teletwin_desktop/gripper-g",
+        instruction="Put 1 ball into the large test tube.",
+        observation=dict(
+            images={"front": b"f", "left_wrist": b"l", "right_wrist": b"r"},
+            state=dict(
+                left_ee=dict(
+                    position=[0.3, 0.1, 0.2],
+                    rotation_rpy=[0.0, 0.0, 0.0],
+                    gripper=-0.000954,
+                ),
+                right_ee=dict(
+                    position=[0.3, -0.1, 0.2],
+                    rotation_rpy=[0.0, 0.0, 0.0],
+                    gripper=-0.000572,
+                ),
+            ),
+        ),
+    )
+    obs = form2.to_internal(payload, None, supported=form2.PUBLIC_PROFILES)
+    assert obs["state"]["follow1_pos"][6] == 0.0
+    assert obs["state"]["follow2_pos"][6] == 0.0
+    payload["observation"]["state"]["left_ee"]["gripper"] = -(
+        p.gripper_zero_tolerance + 0.01
+    )
+    with pytest.raises(form2.RequestError) as exc:
+        form2.to_internal(payload, None, supported=form2.PUBLIC_PROFILES)
+    assert exc.value.code == "invalid_state"
+    assert exc.value.__cause__ is not None
+    assert "left_ee" in str(exc.value.__cause__)
