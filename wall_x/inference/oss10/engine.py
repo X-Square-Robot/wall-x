@@ -81,6 +81,10 @@ class OSS10Engine(DualHeadEngine):
             )
         if accelerate not in ("none", "cached", "cuda_graph"):
             raise ValueError("Unknown acceleration mode")
+        if internal_robot_type(robot_type) == "libero_panda":
+            raise ValueError(
+                "LIBERO requires WallOSSPolicy or scripts/eval_libero_oss10.py, not the robot WebSocket service"
+            )
         self.accelerate = accelerate
         form2.check_mode(robot_type, control_mode)
         self.control_mode = control_mode
@@ -207,7 +211,11 @@ class OSS10Engine(DualHeadEngine):
                     "unsupported_embodiment",
                     "No matching normalization scope in this checkpoint",
                 )
-            context = self._context(profile, body)
+        # Lazy context construction is server work, not a request conversion.
+        context = self._context(profile, body)
+        with protocol.validate(
+            "invalid_request", "Invalid Form 2 request or unsupported fields"
+        ):
             scope = (profile.name, body, request.get("instruction"))
             prefix = self.plans.begin(request, scope) if self.plans else None
             sid = request.get("session_id") if self.plans else None

@@ -156,32 +156,6 @@ def test_verified_training_step_bound_to_run(tmp_path):
         verified_training_step(step, norm)
 
 
-def test_only_desktop_scopes_survive():
-    from wall_x.inference.dual_head.bundle import SCOPES
-    from wall_x.trainer.dual_head.export import desktop_normalizer, desktop_shapes
-
-    meta = {"scopes": dict.fromkeys((*SCOPES, "other"), {}), "skipped": ["other"]}
-    shared = torch.arange(100, dtype=torch.float32)
-    ref = {f"min.{s}": shared[i : i + 2] for i, s in enumerate(meta["scopes"])}
-    shapes = {PREFIX + NORMALIZERS[0] + "." + k: tuple(v.shape) for k, v in ref.items()}
-    kept = desktop_shapes({**shapes, EMBED: (4, 2)})
-    assert set(kept) == {
-        EMBED,
-        *(PREFIX + NORMALIZERS[0] + ".min." + s for s in SCOPES),
-    }
-    key = "_normalizer_metadata"
-    ref[key] = torch.tensor(list(json.dumps(meta).encode()), dtype=torch.uint8)
-    compact = desktop_normalizer(ref)
-    assert json.loads(bytes(compact.pop(key).tolist())) == {
-        "scopes": dict.fromkeys(SCOPES, {}),
-        "skipped": [],
-    }
-    assert set(compact) == {"min." + s for s in SCOPES}
-    for k, v in compact.items():
-        assert torch.equal(v, ref[k])
-        assert v.untyped_storage().nbytes() == v.numel() * v.element_size()
-
-
 def test_resume_keeps_legacy_snapshot_only_for_matching_scales(tmp_path):
     from wall_x.trainer.dual_head.prepare import resume_statistics
 

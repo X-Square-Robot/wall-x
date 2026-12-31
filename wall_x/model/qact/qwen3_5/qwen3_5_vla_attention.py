@@ -696,7 +696,7 @@ class Qwen3_5_VLA_GatedDeltaNet(nn.Module):
         # instantiate once and copy inv_dt in init_weights of PretrainedModel
         self.dt_bias = nn.Parameter(torch.ones(self.num_v_heads))
 
-        A = torch.empty(self.num_v_heads).uniform_(0, 16)
+        A = torch.empty(self.num_v_heads).uniform_(0, 16).clamp_(min=1e-4)
         self.A_log = nn.Parameter(torch.log(A))
 
         _use_fla_gated = FusedRMSNormGated is not None

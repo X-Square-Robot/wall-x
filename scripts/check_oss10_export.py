@@ -98,7 +98,6 @@ def main():
     if len(requests) != cases or len(requests) != manifest["cases"]:
         raise ValueError(f"Expected all {cases} {robot} regression cases")
     engine_options = {"robot_type": robot}
-    from wall_x.inference.dual_head.bundle import NORMALIZERS, SCOPES
     from wall_x.inference.oss10.bundle import read_manifest
     from wall_x.inference.oss10.engine import OSS10Engine, run_selfcheck
 
@@ -106,22 +105,19 @@ def main():
         from wall_x.inference.oss10.panda import PandaEngine
 
         engine_cls = PandaEngine
-        SCOPES = (robot, robot + "/gripper")
         engine_options = {}
     else:
         engine_cls = OSS10Engine
         engine_options["robot_id"] = cfg["prompt_robot_id"]
-    prefixes = tuple(f"model.action_processor.{key}." for key in NORMALIZERS)
-    with safe_open(args.base / "model.safetensors", framework="pt") as base:
-        expected_keys = {
-            key
-            for key in base.keys()
-            if not key.startswith(prefixes) or key.rsplit(".", 1)[-1] in SCOPES
-        }
-    with safe_open(args.package / "model.safetensors", framework="pt") as package:
-        if set(package.keys()) != expected_keys:
-            raise AssertionError("Exported model keys differ from expected projection")
-    tensor_count = len(expected_keys)
+
+    def shapes(root):
+        with safe_open(root / "model.safetensors", framework="pt") as file:
+            return {k: file.get_slice(k).get_shape() for k in file.keys()}
+
+    expected = shapes(args.base)
+    if shapes(args.package) != expected:
+        raise AssertionError("Exported tensor keys or shapes differ from the base")
+    tensor_count = len(expected)
     reference = engine_cls(args.base, device, **engine_options)
     golden = (
         run_selfcheck(reference, args.fixture)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import copy
 import logging
 import os
@@ -103,6 +102,7 @@ class DualHeadEngine:
 
         self._lock = threading.RLock() if shared_engine is None else shared_engine._lock
         self.config = InferConfig(
+            _shared_config=None if shared_engine is None else shared_engine.config,
             checkpoint_path=str(Path(checkpoint_path).resolve()),
             model_device=device,
             robot_type=self.robot_type,
@@ -211,13 +211,12 @@ class DualHeadEngine:
             if name in source_views and alias in source_views:
                 raise ValueError(f"Provide only one of {name} and {alias}")
             value = source_views.get(name, source_views.get(alias))
-            if isinstance(value, str):
-                value = cv2.imdecode(
-                    np.frombuffer(base64.b64decode(value, validate=True), np.uint8),
-                    cv2.IMREAD_COLOR,
-                )
-            elif isinstance(value, bytes):
-                value = cv2.imdecode(np.frombuffer(value, np.uint8), cv2.IMREAD_COLOR)
+            if isinstance(value, (str, bytes)):
+                from wall_x.inference.oss10.form2 import decode_views
+
+                encoded = {name: value}
+                decode_views({"views": encoded})
+                value = encoded[name]
             else:
                 value = np.asarray(value)
                 if value.ndim == 4 and value.shape[0] == 1:
@@ -227,6 +226,7 @@ class DualHeadEngine:
                 or value.ndim != 3
                 or value.shape[2] != 3
                 or value.dtype != np.uint8
+                or value.shape[0] * value.shape[1] > 4096 * 2160
                 or not value.size
             ):
                 raise ValueError(

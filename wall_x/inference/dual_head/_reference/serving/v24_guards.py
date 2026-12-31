@@ -568,18 +568,15 @@ def apply_base_onset_shift_guard(
     max_arm_disp = 0.0
     max_arm_thresh = float(os.environ.get("SERVE_BASE_ONSET_ARM_DISP_MAX_M", "0.025"))
     for arm_start in (0, 10):
-        if (
-            bool(dm[arm_start])
-            and np.isfinite(obs_vec[arm_start : arm_start + 3]).all()
-        ):
-            arm_pts = pred[:6, arm_start : arm_start + 3]
-            if np.isfinite(arm_pts).all():
-                disp = float(
-                    np.linalg.norm(
-                        arm_pts - obs_vec[arm_start : arm_start + 3][None, :], axis=-1
-                    ).max()
-                )
-                max_arm_disp = max(max_arm_disp, disp)
+        if bool(dm[arm_start]):
+            # The action already stores displacement in the observed tool frame.
+            # Its norm is rotation invariant. The observation itself is absolute.
+            delta = pred[:6, arm_start : arm_start + 3]
+            if not np.isfinite(delta).all():
+                return False
+            max_arm_disp = max(
+                max_arm_disp, float(np.linalg.norm(delta, axis=-1).max())
+            )
     if max_arm_disp >= max_arm_thresh:
         return False
 

@@ -317,3 +317,34 @@ def test_only_final_and_hub_precedence(tmp_path):
     (tmp_path / "model").mkdir()
     (tmp_path / "model/mot.json").touch()
     assert bundle.model_directory(tmp_path) == tmp_path / "model"
+
+
+@pytest.mark.parametrize(
+    "device", [("--model-device", "cuda:2"), ("--model-device=cuda:2",)]
+)
+def test_device_does_not_reset_nfe(dual, device):
+    cfg = parse(dual, "--num-inference-timesteps", "6", *device).model_config
+    assert (cfg.model_device, cfg.num_inference_timesteps) == ("cuda:2", 6)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("--num-inference-timesteps",),
+        ("--num-inference-timesteps=",),
+        ("--num-inference-timesteps", "--model-device", "cuda"),
+    ],
+)
+def test_missing_nfe(dual, extra):
+    with pytest.raises(subprocess.CalledProcessError):
+        parse(dual, *extra)
+
+
+def test_libero_is_not_a_robot_websocket(dual):
+    with pytest.raises(ValueError, match="WallOSSPolicy"):
+        engine.OSS10Engine(dual, robot_type="libero_panda")
+    config = serving.ServerModelConfig(
+        checkpoint_path=str(dual), robot_type="libero_panda"
+    )
+    with pytest.raises(ValueError, match="eval_libero_oss10"):
+        serving.get_wallx_policy(config, None)

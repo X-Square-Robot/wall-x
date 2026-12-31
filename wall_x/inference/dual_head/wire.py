@@ -212,7 +212,11 @@ def _guard_generated_action_slew_rate(
 
 
 def _unwrap_serialized_euler_trajectories(
-    serialized: Dict[str, Any], anchor_state: Dict[str, Any] | None
+    serialized: Dict[str, Any],
+    anchor_state: Dict[str, Any] | None,
+    *,
+    committed_d=0,
+    expected_action_horizon=32,
 ) -> Dict[str, Any]:
     """Unwrap 3-axis Euler RPY trajectories continuously from current state anchor without altering SO(3)."""
     if os.environ.get("SERVE_UNWRAP_ACTION_EULER", "1").strip().lower() in (
@@ -249,7 +253,13 @@ def _unwrap_serialized_euler_trajectories(
             prev = arr[0, 3:6].copy()
         out_arr = arr.copy()
         changed = False
-        for i in range(out_arr.shape[0]):
+        # The horizon-only form has already dropped the committed anchor.
+        start = min(
+            len(arr), max(0, committed_d - int(len(arr) == expected_action_horizon))
+        )
+        if start:
+            prev = arr[start - 1, 3:6].copy()
+        for i in range(start, out_arr.shape[0]):
             rpy = out_arr[i, 3:6]
             cand_a = _wrap_near(rpy, prev)
             best = cand_a
@@ -297,7 +307,12 @@ def finalize(serialized, request, norm_key, horizon=32, *, committed=None):
         _guard_generated_action_slew_rate(
             serialized, committed_d=d, expected_action_horizon=horizon
         )
-        _unwrap_serialized_euler_trajectories(serialized, request.get("state"))
+        _unwrap_serialized_euler_trajectories(
+            serialized,
+            request.get("state"),
+            committed_d=d,
+            expected_action_horizon=horizon,
+        )
         v24_guards.clamp_gripper_g_serialized(
             serialized,
             norm_key=norm_key,

@@ -1,10 +1,8 @@
 """Distributed training checkpoints: model, AdamW, scheduler and per-rank RNG."""
 
 import json
-import random
 from pathlib import Path
 
-import numpy as np
 import torch
 import torch.distributed as dist
 import torch.distributed.checkpoint as dcp
@@ -13,6 +11,8 @@ from torch.distributed.checkpoint.state_dict import (
     get_state_dict,
     set_state_dict,
 )
+
+from wall_x.trainer.rng import capture_rng, restore_rng
 
 
 def sampler_contract(contract):
@@ -64,15 +64,7 @@ def save_checkpoint(
     folder.mkdir(parents=True, exist_ok=True)
     ms, opt = get_state_dict(model, optimizer)
     dcp.save({"model": ms, "optimizer": opt}, checkpoint_id=str(folder / "distributed"))
-    torch.save(
-        {
-            "torch": torch.get_rng_state(),
-            "cuda": torch.cuda.get_rng_state(),
-            "numpy": np.random.get_state(),
-            "python": random.getstate(),
-        },
-        folder / f"rng_rank_{rank}.pt",
-    )
+    torch.save(capture_rng(), folder / f"rng_rank_{rank}.pt")
     if rank == 0:
         torch.save(scheduler.state_dict(), folder / "scheduler.pt")
         (folder / "trainer.json").write_text(
@@ -137,9 +129,5 @@ def load_checkpoint(model, optimizer, scheduler, path, contract):
         options=StateDictOptions(strict=True),
     )
     scheduler.load_state_dict(torch.load(path / "scheduler.pt", weights_only=True))
-    rng = torch.load(path / f"rng_rank_{dist.get_rank()}.pt", weights_only=False)
-    torch.set_rng_state(rng["torch"])
-    torch.cuda.set_rng_state(rng["cuda"])
-    np.random.set_state(rng["numpy"])
-    random.setstate(rng["python"])
+    restore_rng(path / f"rng_rank_{dist.get_rank()}.pt")
     return state["step"], state["epoch"], state["cursor"]

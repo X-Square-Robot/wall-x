@@ -173,16 +173,22 @@ while [[ $# -gt 0 ]]; do
             ROBOT_ACTION_END_RATIO="${1#*=}"
             shift
             ;;
-        --num-inference-timesteps) NFE="$2"; shift 2 ;;
-        --num-inference-timesteps=*) NFE="${1#*=}"; shift ;;
+        --num-inference-timesteps|--num-inference-timesteps=*)
+            if [[ "$1" == --num-inference-timesteps ]]; then
+                NFE="${2:?missing value for --num-inference-timesteps}"
+                shift 2
+            else
+                NFE="${1#*=}"
+                shift
+            fi
+            [[ "$NFE" =~ ^[1-9][0-9]*$ ]] || { echo "Expected a positive value for --num-inference-timesteps" >&2; exit 2; }
+            ;;
         --model-device)
-            NFE=10
-MODEL_DEVICE="${2:?missing value for --model-device}"
+            MODEL_DEVICE="${2:?missing value for --model-device}"
             shift 2
             ;;
         --model-device=*)
-            NFE=10
-MODEL_DEVICE="${1#*=}"
+            MODEL_DEVICE="${1#*=}"
             shift
             ;;
         --max-batch-size)
@@ -271,6 +277,7 @@ case "$ROBOT_TYPE" in
     desktop) ROBOT_TYPE=teletwin_desktop ;;
     ex001) ROBOT_TYPE=quanta_x1_pro ;;
     teletwin_desktop|quanta_x1_pro|turtle) ;;
+    libero_panda) echo "LIBERO requires WallOSSPolicy or scripts/eval_libero_oss10.py" >&2; exit 2 ;;
     *) echo "Expected --robot-type teletwin_desktop, quanta_x1_pro or turtle" >&2; exit 2 ;;
 esac
 

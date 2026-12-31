@@ -241,3 +241,11 @@ def test_fast_tokenizer_trust_comes_only_from_environment(
         factory.assert_called_with("fast", trust_remote_code=False)
         assert collator.train_action_tokenizer is not old_tokenizer
         assert collator.processor is not old_processor
+
+
+def test_joint_requires_flash_only_at_forward(monkeypatch):
+    from wall_x.model.core.attention import joint
+
+    monkeypatch.setattr(joint, "flash_attn_func", None)
+    with pytest.raises(ImportError, match="flash-attn"):
+        joint.JointQwen2VLFlashAttention.forward(None, None)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -14,26 +15,31 @@ CACHE_SCHEMA_TAG = "desktop-v1"
 PD_BLOCK_KEYS = ("physical_dynamics", "cerebellum")
 
 
+@lru_cache(maxsize=1)
+def _private_cache():
+    return tempfile.TemporaryDirectory(prefix=f"wall-x-{CACHE_SCHEMA_TAG}-")
+
+
 def _cache_root() -> Path:
     explicit = os.environ.get("HARRIX_REFERENCE_CACHE_DIR", "").strip()
     if explicit:
         root = Path(explicit).expanduser()
     else:
-        uid = getattr(os, "getuid", lambda: 0)()
-        root = (
-            Path(tempfile.gettempdir())
-            / f"wall_x.inference.dual_head._reference_ref_cache_{uid}_{CACHE_SCHEMA_TAG}"
-        )
+        root = Path(_private_cache().name)
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
 def _atomic_write_bytes(dst: Path, data: bytes) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.tmp.{os.getpid()}")
-    tmp.write_bytes(data)
-    os.chmod(tmp, 0o644)
-    tmp.replace(dst)
+    tmp = tempfile.NamedTemporaryFile(dir=dst.parent, delete=False)
+    path = Path(tmp.name)
+    try:
+        with tmp:
+            tmp.write(data)
+        path.replace(dst)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def _atomic_write_text(dst: Path, text: str) -> None:
@@ -46,33 +52,22 @@ def _resolve_existing_path(
     src_dir: Optional[Path] = None,
     ckpt_dir: Optional[Path] = None,
 ) -> Optional[Path]:
-    """Resolve ``cur_val`` if it exists on disk, checking ``src_dir`` and ``ckpt_dir`` first for relative paths."""
+    """Resolve files only inside the selected package, including symlink targets."""
     if not isinstance(cur_val, str) or not cur_val.strip():
         return None
-    p = Path(cur_val).expanduser()
-    if p.is_absolute():
-        return p.resolve() if p.is_file() else None
-    search_bases: List[Path] = []
-    if src_dir is not None:
-        search_bases.append(src_dir)
-    if ckpt_dir is not None:
-        search_bases.extend(
-            [
-                ckpt_dir,
-                ckpt_dir / "assets",
-                ckpt_dir.parent,
-                ckpt_dir.parent / "assets",
-                *sorted(ckpt_dir.parent.glob("assets-*")),
-                ckpt_dir.parent.parent,
-                ckpt_dir.parent.parent / "assets",
-            ]
-        )
-    for base in search_bases:
-        cand = base / p
-        if cand.is_file():
-            return cand.resolve()
-    if p.is_file():
-        return p.resolve()
+    path = Path(cur_val)
+    root = ckpt_dir or src_dir
+    if root is None:
+        # Standalone callers must supply an explicit absolute config path.
+        if not path.is_absolute():
+            return None
+        root = path.parent
+    root = root.resolve()
+    for base in (src_dir, root, root / "assets"):
+        if base is not None:
+            candidate = (base / path).resolve()
+            if candidate.is_relative_to(root) and candidate.is_file():
+                return candidate
     return None
 
 
@@ -224,7 +219,10 @@ def heal_missing_infer_config_paths(
     proc = Path(value).expanduser()
     if checkpoint and not proc.is_absolute():
         proc = checkpoint / proc
-    if not (proc / "processor_config.json").is_file():
+    config_file = (proc / "processor_config.json").resolve()
+    if (
+        checkpoint and not config_file.is_relative_to(checkpoint)
+    ) or not config_file.is_file():
         raise FileNotFoundError(f"Missing WALL-OSS-1.0 processor config in {proc}")
     train_config["processor_path"] = model["processor_path"] = str(proc.resolve())
     if typed_cfg is not None:

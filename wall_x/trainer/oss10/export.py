@@ -21,7 +21,6 @@ from wall_x.inference.oss10.bundle import (
 )
 from wall_x.trainer.dual_head.export import (
     canonicalize,
-    desktop_shapes,
     read_model,
     verified_training_step,
     write_desktop_weights,
@@ -64,9 +63,21 @@ def _exchange(left, right):
     raise OSError(error, os.strerror(error), str(right))
 
 
-def _publish(root, out, overwrite):
-    if out.is_symlink() or (out.exists() and not overwrite):
+def _check_destination(out, overwrite):
+    if out.is_symlink():
         raise FileExistsError(out)
+    if out.parent.is_symlink():
+        raise ValueError(f"Refusing to publish through a symbolic link: {out}")
+    if out.exists():
+        if not overwrite:
+            raise FileExistsError(out)
+        manifest = out / "mot.json"
+        if manifest.is_symlink() or not manifest.is_file():
+            raise FileExistsError(f"Refusing to replace a non-package directory: {out}")
+
+
+def _publish(root, out, overwrite):
+    _check_destination(out, overwrite)
     if not out.exists():
         root.rename(out)
         return
@@ -92,8 +103,7 @@ def export(base=None, step=None, out=None, overwrite=False):
         raise ValueError("Provide a training step directory")
     step = Path(step)
     out = Path(out) if out is not None else step.parent / "inference" / step.name
-    if out.is_symlink() or (out.exists() and not overwrite):
-        raise FileExistsError(out)
+    _check_destination(out, overwrite)
     base = model_directory(_recorded_base(step) if base is None else base)
     target = out.resolve()
     if (
@@ -133,15 +143,7 @@ def export(base=None, step=None, out=None, overwrite=False):
             if name != WEIGHTS:
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(base / name, root / name)
-        write_desktop_weights(
-            state,
-            root,
-            (
-                shapes
-                if manifest.get("embodiment") == "libero_panda/gripper"
-                else desktop_shapes(shapes)
-            ),
-        )
+        write_desktop_weights(state, root, shapes)
         manifest["files"] = asset_hashes(root)
         manifest["finetune_step"] = trainer["step"]
         # Older checkpoints carry no evidence of full-row RTC training.

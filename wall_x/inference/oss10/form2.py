@@ -124,7 +124,7 @@ def metadata(
         ),
         protocol_version=PROTOCOL,
         model_version=package.get("model_id", MODEL_ID),
-        **{"model_id": MODEL_ID, **package},
+        **{"model_id": MODEL_ID, "trained_max_inference_delay": 0, **package},
         embodiments=(
             [QUANTA_GRIPPER]
             if robot_type == QUANTA
@@ -139,7 +139,6 @@ def metadata(
         serialized_horizon=wire_rows(response_profile, horizon),
         terminal_repeat_rows=wire_rows(response_profile, horizon) - (horizon - 1),
         anchor_rows=0,
-        trained_max_inference_delay=0,
     )
 
 
@@ -493,6 +492,8 @@ def decode_views(request):
                         "data:image/jpg;base64",
                     ):
                         raise ValueError
+                if len(value) > 8 * 1024**2:
+                    raise ValueError
                 value = base64.b64decode(value, validate=True)
             if not value or len(value) > 6 * 1024**2:
                 raise ValueError

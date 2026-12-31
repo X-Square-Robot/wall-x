@@ -8,7 +8,7 @@ import yaml
 from safetensors.torch import save_file
 
 from wall_x.inference.dual_head._dataset.physical_dynamics.fetch import MODEL_DT_SEC
-from wall_x.inference.dual_head.bundle import NORMALIZERS, SCOPES, WEIGHTS, sha256
+from wall_x.inference.dual_head.bundle import NORMALIZERS, WEIGHTS, sha256
 
 from .data import fingerprint
 
@@ -95,28 +95,6 @@ def canonicalize(state, base):
                 raise ValueError(f"Normalizer mismatch: {name}.{key}")
         del state[prefix + "_normalizer_metadata"]
     return state
-
-
-def desktop_shapes(shapes):
-    prefixes = tuple(PREFIX + name + "." for name in NORMALIZERS)
-    return {
-        k: shape
-        for k, shape in shapes.items()
-        if not k.startswith(prefixes) or k.rsplit(".", 1)[-1] in SCOPES
-    }
-
-
-def desktop_normalizer(ref):
-    """Rebuild metadata and storage so omitted scopes leave no serialized bytes."""
-    key = "_normalizer_metadata"
-    meta = json.loads(bytes(ref[key].tolist()))
-    meta["scopes"] = {s: meta["scopes"][s] for s in SCOPES}
-    meta["skipped"] = [s for s in meta["skipped"] if s in SCOPES]
-    result = {key: torch.tensor(list(json.dumps(meta).encode()), dtype=torch.uint8)}
-    for name, value in ref.items():
-        if name.rsplit(".", 1)[-1] in SCOPES:
-            result[name] = value.clone()
-    return result
 
 
 def write_desktop_weights(state, root, shapes):

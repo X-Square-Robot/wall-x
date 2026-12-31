@@ -2,7 +2,6 @@
 
 import hashlib
 
-SCOPES = ("ex_normal", "ex_normal/gripper-G")
 WEIGHTS = "model.safetensors"
 PROCESSOR = (
     "tokenizer.json",

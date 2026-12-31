@@ -39,10 +39,6 @@ def _prune(current, keep):
 
 
 def _export(step, out):
-    if out.is_symlink() or out.parent.is_symlink():
-        raise ValueError(f"Refusing to publish through a symbolic link: {out}")
-    if out.exists() and not (out / "mot.json").is_file():
-        raise FileExistsError(f"Refusing to replace a non-package directory: {out}")
     export(step=step, out=out, overwrite=True)
 
 

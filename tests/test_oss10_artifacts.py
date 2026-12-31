@@ -51,7 +51,7 @@ def test_retention_and_legacy_contract():
         )
 
 
-def tiny_run(tmp_path, monkeypatch, panda):
+def tiny_run(tmp_path, monkeypatch, panda, extra_scopes=()):
     """Real model-only DCP, tensor serialization and bundle verification."""
     run = tmp_path / "run"
     root = run / "libero_base" if panda else tmp_path / "hub"
@@ -67,6 +67,10 @@ def tiny_run(tmp_path, monkeypatch, panda):
             key: torch.ones(1),
             "_normalizer_metadata": torch.tensor([1], dtype=torch.uint8),
         }
+        for i, label in enumerate(extra_scopes):
+            field = "min." + label
+            normalizer[field] = torch.tensor([float(i)])
+            weights[PREFIX + name + "." + field] = normalizer[field]
         torch.save(normalizer, base / (name + ".pth"))
         state.update({PREFIX + name + "." + k: v for k, v in normalizer.items()})
         weights[PREFIX + name + "." + key] = normalizer[key]
@@ -268,3 +272,53 @@ def test_failed_export_does_not_prune(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="disk full"):
         artifacts.after_save(cfg, step, 0, "group")
     assert old.exists() and step.exists()
+
+
+def test_full_normalizers_survive_two_exports(tmp_path, monkeypatch):
+    from safetensors.torch import load_file
+
+    extra = (
+        "ex_normal/gripper-H",
+        "x1/gripper-G",
+        "x1/gripper-H",
+        "agilex/gripper",
+        "yam/gripper",
+    )
+    run, base, save = tiny_run(tmp_path, monkeypatch, False, extra)
+    root = base / "model"
+    expected = load_file(root / "model.safetensors")
+    for i in (1, 2):
+        step = save(i)
+        record = step / "trainer.json"
+        trainer = json.loads(record.read_text())
+        trainer["contract"]["config"].update(
+            checkpoint_path=str(root),
+            base_manifest_sha256=bundle.sha256(root / "mot.json"),
+        )
+        record.write_text(json.dumps(trainer))
+        export.export(step=step)
+        root = run / "inference" / step.name
+        bundle.verify_public(root)
+        actual = load_file(root / "model.safetensors")
+        assert actual.keys() == expected.keys()
+        for name in NORMALIZERS:
+            ref = torch.load(root / (name + ".pth"), weights_only=True)
+            assert len(ref) == 7
+            for key, value in ref.items():
+                if key != "_normalizer_metadata":
+                    assert torch.equal(value, actual[PREFIX + name + "." + key])
+
+
+def test_direct_export_refuses_unrelated_directories(tmp_path):
+    keep = tmp_path / "keep"
+    keep.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(keep, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic"):
+        export.export(step=tmp_path, out=link / "pkg", overwrite=True)
+    with pytest.raises(FileExistsError, match="non-package"):
+        export.export(step=tmp_path, out=keep, overwrite=True)
+    (keep / "mot.json").symlink_to(__file__)
+    with pytest.raises(FileExistsError):
+        export.export(step=tmp_path, out=keep, overwrite=True)
+    assert keep.exists()

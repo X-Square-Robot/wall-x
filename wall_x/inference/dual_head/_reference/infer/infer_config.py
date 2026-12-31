@@ -179,6 +179,7 @@ class InferConfig:
         artifact_path_remaps: dict[str, str] | None = None,
         enable_experimental_engine: bool | None = None,
         enable_cuda_graph: bool | None = None,
+        _shared_config: "InferConfig | None" = None,
     ):
         assert checkpoint_path is not None
         self._checkpoint_path = checkpoint_path
@@ -240,6 +241,9 @@ class InferConfig:
             self.robot_type, self.robot_id, self.norm_key
         )
         self.embodiment_type = resolve_embodiment_type(self.robot_type, self.norm_key)
+        self._verified_root = (
+            _shared_config._verified_root if _shared_config is not None else None
+        )
         self._load_all_configs(train_config_path)
 
     @property
@@ -312,7 +316,9 @@ class InferConfig:
             raise ValueError(
                 "WALL-OSS-1.0 uses only the configuration in its model directory"
             )
-        verify_release(checkpoint)
+        if self._verified_root != checkpoint:
+            verify_release(checkpoint)
+            self._verified_root = checkpoint
         raw = yaml.safe_load((checkpoint / "config.yml").read_text())
         raw["model"]["config_path"] = str(checkpoint / "config.json")
         raw["model"]["processor_path"] = str(checkpoint / "processor")

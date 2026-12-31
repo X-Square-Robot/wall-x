@@ -320,3 +320,21 @@ def test_local_environment_and_metadata(quanta, monkeypatch):
     protocol.normalize(req, nfe=6, horizon=16)
     with pytest.raises(protocol.RequestError):
         protocol.normalize(req, nfe=5, horizon=16)
+
+
+def test_finetuned_rtc_metadata(quanta):
+    engine, _ = quanta("auto")
+    engine.package_identity.update(finetune_step=42, trained_max_inference_delay=3)
+    engine.trained_delay = 3
+    assert engine.metadata["trained_max_inference_delay"] == 3
+    assert engine.metadata["finetune_step"] == 42
+
+
+def test_server_context_errors_are_not_request_errors(engine, monkeypatch):
+    def fail(*args):
+        raise ValueError("server error")
+
+    monkeypatch.setattr(engine, "_context", fail)
+    with pytest.raises(ValueError, match="server error") as error:
+        engine.infer(payload())
+    assert not isinstance(error.value, protocol.RequestError)

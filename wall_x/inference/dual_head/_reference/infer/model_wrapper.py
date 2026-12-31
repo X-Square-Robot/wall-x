@@ -877,6 +877,7 @@ class WallxModelWrapper:
             dataset_key=_eff_ds,
             follow_abs=_follow_abs,
         )
+        # Arm xyz is still relative here. Only the observed base velocity is absolute.
         v24_guards.apply_base_onset_shift_guard(
             model_output["predict_action"],
             state,

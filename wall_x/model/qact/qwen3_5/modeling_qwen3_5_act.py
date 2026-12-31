@@ -856,7 +856,8 @@ class Qwen3_5_VLAModel(Qwen3_5Model, ActionModelMixMin):
         if isinstance(module, Qwen3_5_VLA_GatedDeltaNet):
             init.ones_(module.dt_bias)
             init.copy_(
-                module.A_log, torch.empty_like(module.A_log).uniform_(0, 16).log_()
+                module.A_log,
+                torch.empty_like(module.A_log).uniform_(0, 16).clamp_(min=1e-4).log_(),
             )
         elif isinstance(module, Qwen3_5AdaptiveRMSNorm):
             init.zeros_(module.weight)

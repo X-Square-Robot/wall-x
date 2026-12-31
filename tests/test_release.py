@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 _FORBIDDEN = re.compile(
+    rb"weights_only\s*=\s*false\b|"
     rb"mot"
     rb"2612|"
     rb"2612-"
@@ -39,6 +40,7 @@ def _check_public_file(name, data):
 @pytest.mark.parametrize(
     "example",
     [
+        b"weights_only=" b"False",
         b"MoT" b"2612",
         b"2612-" b"mot",
         b"TR0" b"72",

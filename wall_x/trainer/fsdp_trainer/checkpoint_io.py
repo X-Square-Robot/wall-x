@@ -5,12 +5,10 @@ from __future__ import annotations
 import gc
 import logging
 import os
-import random
 import shutil
 import time
 from typing import Callable, Optional, Tuple
 
-import numpy as np
 import torch
 import torch.distributed as dist
 import yaml
@@ -24,6 +22,7 @@ from torch.distributed.checkpoint.state_dict import (
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from wall_x.trainer.optimizer.dmuon import is_dmuon_model
+from wall_x.trainer.rng import capture_rng, restore_rng
 
 
 def _noop_log(_msg: str, **_kw) -> None:
@@ -210,13 +209,7 @@ def _save_training_checkpoint_metadata(
     # RNG state (rank-0 snapshot; every rank restores the same state on
     # resume, matching the existing seed_all(seed) convention where every
     # rank is seeded identically).
-    rng_state = {
-        "torch": torch.get_rng_state(),
-        "numpy": np.random.get_state(),
-        "python": random.getstate(),
-    }
-    if torch.cuda.is_available():
-        rng_state["cuda"] = torch.cuda.get_rng_state()
+    rng_state = capture_rng()
     torch.save(rng_state, os.path.join(ckpt_path, "rng_state.pt"))
 
     # GradScaler state (fp16 AMP only).
@@ -501,7 +494,7 @@ def load_weights(
         log_fn(f"Loading model from safetensors: {src}")
         state_dict = load_file(src)
     elif src.endswith(".pth"):
-        checkpoint = torch.load(src, map_location="cpu", weights_only=False)
+        checkpoint = torch.load(src, map_location="cpu", weights_only=True)
         state_dict = checkpoint["model_state_dict"]
     else:
         raise ValueError(f"Unsupported checkpoint format: {src}")
@@ -808,10 +801,10 @@ def _load_fsdp2_or_dmuon_full(
     if os.path.exists(optim_path):
         if is_dmuon:
             # Same rationale as model_sd: every rank needs full optim state.
-            optim_sd = torch.load(optim_path, map_location="cpu", weights_only=False)
+            optim_sd = torch.load(optim_path, map_location="cpu", weights_only=True)
             _strip_fused_flags(optim_sd)
         elif is_main:
-            optim_sd = torch.load(optim_path, map_location="cpu", weights_only=False)
+            optim_sd = torch.load(optim_path, map_location="cpu", weights_only=True)
             _strip_fused_flags(optim_sd)
         else:
             optim_sd = {}
@@ -858,7 +851,7 @@ def _load_fsdp2_or_dmuon_full(
     if os.path.exists(sched_path):
         try:
             lr_scheduler.load_state_dict(
-                torch.load(sched_path, map_location="cpu", weights_only=False)
+                torch.load(sched_path, map_location="cpu", weights_only=True)
             )
             log_fn("[Checkpoint] Scheduler state loaded.")
         except (ValueError, RuntimeError, TypeError, KeyError) as e:
@@ -879,9 +872,7 @@ def _resume_ddp_optimizer_scheduler(
     optimizer_path = os.path.join(checkpoint_path, "optimizer.pt")
     if os.path.exists(optimizer_path):
         try:
-            optim_sd = torch.load(
-                optimizer_path, map_location="cpu", weights_only=False
-            )
+            optim_sd = torch.load(optimizer_path, map_location="cpu", weights_only=True)
             _strip_fused_flags(optim_sd)
             optimizer.load_state_dict(optim_sd)
             log_fn("[Checkpoint] Optimizer state loaded (single file).")
@@ -896,7 +887,7 @@ def _resume_ddp_optimizer_scheduler(
     if os.path.exists(sched_path):
         try:
             lr_scheduler.load_state_dict(
-                torch.load(sched_path, map_location="cpu", weights_only=False)
+                torch.load(sched_path, map_location="cpu", weights_only=True)
             )
             log_fn(f"[Checkpoint] Scheduler state loaded ({sched_path}).")
         except (ValueError, RuntimeError, KeyError, TypeError) as e:
@@ -954,15 +945,7 @@ def _resume_rng(checkpoint_path: str, log_fn: Callable) -> None:
         )
         return
     try:
-        sd = torch.load(path, map_location="cpu", weights_only=False)
-        if "torch" in sd:
-            torch.set_rng_state(sd["torch"])
-        if "cuda" in sd and torch.cuda.is_available():
-            torch.cuda.set_rng_state(sd["cuda"])
-        if "numpy" in sd:
-            np.random.set_state(sd["numpy"])
-        if "python" in sd:
-            random.setstate(sd["python"])
+        restore_rng(path)
         log_fn("[Checkpoint] RNG state restored.")
     except (RuntimeError, ValueError, TypeError, KeyError) as e:
         log_fn(
@@ -981,7 +964,7 @@ def _resume_grad_scaler(checkpoint_path: str, grad_scaler, log_fn: Callable) -> 
         return
     try:
         grad_scaler.load_state_dict(
-            torch.load(path, map_location="cpu", weights_only=False)
+            torch.load(path, map_location="cpu", weights_only=True)
         )
         log_fn("[Checkpoint] GradScaler state restored.")
     except (RuntimeError, ValueError, TypeError, KeyError) as e:
@@ -1011,7 +994,7 @@ def _load_weights_into_model(
             if src.endswith(".safetensors"):
                 state_dict = load_file(src)
             else:
-                state_dict = torch.load(src, map_location="cpu", weights_only=False)
+                state_dict = torch.load(src, map_location="cpu", weights_only=True)
                 if isinstance(state_dict, dict) and "model_state_dict" in state_dict:
                     state_dict = state_dict["model_state_dict"]
             state_dict = _drop_checkpoint_normalizer_state(state_dict, log_fn)

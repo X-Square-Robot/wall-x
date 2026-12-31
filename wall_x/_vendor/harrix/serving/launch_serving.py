@@ -46,6 +46,10 @@ def get_wallx_policy(
     if dual is None:
         dual = is_oss10_checkpoint(model_config.checkpoint_path)
     if dual:
+        if model_config.robot_type == "libero_panda":
+            raise ValueError(
+                "LIBERO requires WallOSSPolicy or scripts/eval_libero_oss10.py"
+            )
         if not serialize_actions:
             raise ValueError("WALL-OSS-1.0 requires serialized commands")
         defaults = ServerModelConfig()
