@@ -967,15 +967,26 @@ def save_episode_report(save_root, summary, pred, gt, plot_rotation_6d):
     instruction = summary["instruction"]
     if pred.shape != gt.shape:
         raise ValueError(f"Unaligned rows: {pred.shape} vs {gt.shape}")
-    valid_mask = ~np.isnan(pred).any(axis=1)
-    action_l1 = float(np.mean(np.abs(pred[valid_mask] - gt[valid_mask])))
+    # A row contributes only if both prediction and target are finite.
+    valid_mask = np.isfinite(pred).all(axis=1) & np.isfinite(gt).all(axis=1)
+    valid_count = int(valid_mask.sum())
+    action_l1 = (
+        float(np.abs(pred[valid_mask].astype(np.float64) - gt[valid_mask]).mean())
+        if valid_count
+        else None
+    )
     summary["mean_l1"] = action_l1
+    summary["evaluated_finite_rows"] = valid_count
+    summary["excluded_nonfinite_rows"] = len(gt) - valid_count
     summary_path = save_root / f"{ep_tag}_summary.json"
     summary_path.write_text(
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    logger.info("Episode %d mean L1 = %.6f", ep_idx, action_l1)
+    if action_l1 is None:
+        logger.warning("Episode %d: no finite aligned action rows.", ep_idx)
+    else:
+        logger.info("Episode %d mean L1 = %.6f", ep_idx, action_l1)
 
     ml = len(gt)
     if ml < 3:
@@ -991,9 +1002,17 @@ def save_episode_report(save_root, summary, pred, gt, plot_rotation_6d):
         action_l1=action_l1,
     )
     if plot_rotation_6d:
-        gt_rot6d = follow_pos_14d_to_rotation_6d(gt)
-        pred_rot6d = follow_pos_14d_to_rotation_6d(pred)
-        rot6d_l1 = float(np.mean(np.abs(pred_rot6d - gt_rot6d)))
+        # Keep the original timeline, but do not pass invalid rows into geometry
+        # or include them in the rotation metric.
+        gt_rot6d = np.full((len(gt), 12), np.nan, dtype=np.float32)
+        pred_rot6d = np.full_like(gt_rot6d, np.nan)
+        rot6d_l1 = None
+        if valid_count:
+            gt_rot6d[valid_mask] = follow_pos_14d_to_rotation_6d(gt[valid_mask])
+            pred_rot6d[valid_mask] = follow_pos_14d_to_rotation_6d(pred[valid_mask])
+            rot6d_l1 = float(
+                np.mean(np.abs(pred_rot6d[valid_mask] - gt_rot6d[valid_mask]))
+            )
         plot_openloop(
             pred_rot6d,
             gt_rot6d,
