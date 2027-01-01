@@ -436,8 +436,11 @@ window at the episode boundary.
 
 Each episode produces an aligned NPZ (including native commands), JSON
 summary and the existing trajectory plot. The mean L1 averages all 14
-coordinates across frames, mixing meters and radians. The optional 6D plot
-represents rotations by the first two rows of each rotation matrix. The
+coordinates across finite paired frames, mixing meters and radians. The JSON
+reports `evaluated_finite_rows` and `excluded_nonfinite_rows`; when no paired
+frame is finite, `mean_l1` is `null`. The optional 6D plot represents rotations
+by the first two rows of each rotation matrix and uses the same finite-row
+mask for its mean L1. The
 [client implementation](../wall_x/inference/oss10/openloop.py) shows
 request construction and response checks.
 
